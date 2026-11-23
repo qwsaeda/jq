@@ -7395,3 +7395,24 @@ GPU `render_ok`、非黑 98.9% / 340 色，`rust_all.sh --device` 全 PASS。
 
 **保留边界（非能力不足，是风险收益决策）**：`s_native_ok` 12 处 `if-gtz` 紧邻标签的空守卫——
 正常 so 在位无影响，改 dex 控制流风险高于收益，维持记录不动；JNI 像素数组每帧分配属设计层开销。
+
+## 2026-11-23 wgpu window surface 攻坚（根因定位 + 真机可选开关）
+**旧结论纠正**：此前 `create_surface_unsafe_err` 被归为 houdini 环境限制。加诊断钩子拿到完整错误：
+`CreateSurfaceError { inner: Hal(MissingDisplayHandle) }`（GL/PRIMARY 都如此）——
+**根因是只给了 window handle、没给 Android EGL Display handle**，不是环境限制。
+
+**修法**：`SurfaceTargetUnsafe::RawHandle` 同时给 `AndroidDisplayHandle` + `AndroidNdkWindowHandle`
+→ 真机 `surface_ok, adapter=true`，surface 可 configure，render pass + present 不报错
+（`jq.gpu_surface=presented`）。
+
+**但**：surface 模式下把清屏改亮红做决定性验证，截图仍全黑 →
+**houdini 下 EGL window surface 的呈现链到不了屏幕**（create/present 成功 ≠ 可见）。
+因此默认仍走已验证的 offscreen GPU render + readback + Canvas，surface 代码保留为**真 ARM64 设备可选开关**：
+`echo 1 > /data/local/tmp/jq_wgpu_surface` 后重启即可启用，无需重编。
+
+**判据**：默认路径 `rust_all.sh --device` 32 项 PASS（so `86abe9d5`）；
+诊断钩子已移除（新属性名被 selinux 拒写、日志改走 logcat tag `junqi_rs`）。
+
+**教训**：① 错误必须保留完整文本，`Err(_) => "failed"` 会永久掩盖可修根因；
+② surface 能创建/能 present 不等于出屏，必须像素级验证（亮红清屏测试）；
+③ 新属性名/新文件在该设备被 selinux 拒写，诊断优先用已有 logcat tag 或已存在的属性。

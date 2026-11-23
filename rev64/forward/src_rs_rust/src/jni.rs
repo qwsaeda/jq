@@ -126,7 +126,7 @@ mod android_impl {
     /// 棋盘快照（渲染线程读，供 cpu_board_rgba 画棋子）
     /// ★ 真机验证钩子（对齐 C setprop jq.movetest 范式）：OnUpdate 每帧检查，触发后写结果属性 + 清钩子
     /// 补 5 条验证深度：① cfg 组合 ② 终局逐项 ③ 悔棋 ④ 复盘 ⑤ 存档磁盘 I/O
-    pub fn run_test_hooks() {
+    pub fn run_test_hooks(_env: *mut jni::sys::JNIEnv) {
         // ① cfg 组合钩子：jq.cfgtest=1 → 切 cfg 开关组合并验证走子合法性变化
         if crate::log::hook_triggered("cfgtest") {
             with_lock(|st, _u, _c| {
@@ -432,7 +432,7 @@ mod android_impl {
             let je = match unsafe { jni::JNIEnv::from_raw(env) } { Ok(e) => e, Err(_) => return 0 };
             if je.exception_check().unwrap_or(false) { let _ = je.exception_clear(); }
         }
-        run_test_hooks();
+        run_test_hooks(env);
         1
     }
 
@@ -983,7 +983,7 @@ pub fn board_snapshot() -> Option<()> { None }
 #[cfg(target_os = "android")]
 pub use android_impl::run_test_hooks;
 #[cfg(not(target_os = "android"))]
-pub fn run_test_hooks() {}
+pub fn run_test_hooks(_env: *mut ()) {}
 
 #[cfg(target_os = "android")]
 pub(crate) use android_impl::render_size;

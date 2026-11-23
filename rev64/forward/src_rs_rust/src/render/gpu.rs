@@ -48,7 +48,65 @@ struct VSOut {
 }
 "#;
 
+/// ★ 真机实证（2026-11-23）：GLES create_surface 失败根因 = MissingDisplayHandle。
+///   RawHandle 同时给 Android EGL Display + ANativeWindow → surface_ok, adapter=true。
+fn create_surface_and_device(
+    win: *mut std::ffi::c_void, w: u32, h: u32,
+) -> Option<(wgpu::Instance, wgpu::Surface<'static>, wgpu::Device, wgpu::Queue, wgpu::SurfaceConfiguration)> {
+    use raw_window_handle::{AndroidDisplayHandle, AndroidNdkWindowHandle, RawDisplayHandle, RawWindowHandle};
+    use pollster::FutureExt;
+    let nwin = std::ptr::NonNull::new(win as *mut ())?;
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::GL,
+        flags: wgpu::InstanceFlags::default(),
+        memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
+        backend_options: wgpu::BackendOptions::default(),
+        display: None,
+    });
+    let target = wgpu::SurfaceTargetUnsafe::RawHandle {
+        raw_display_handle: Some(RawDisplayHandle::Android(AndroidDisplayHandle::new())),
+        raw_window_handle: RawWindowHandle::AndroidNdk(AndroidNdkWindowHandle::new(nwin.cast())),
+    };
+    let surface = unsafe { instance.create_surface_unsafe(target) }.ok()?;
+    let adapter = instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::LowPower,
+        force_fallback_adapter: false,
+        compatible_surface: Some(&surface),
+        apply_limit_buckets: false,
+    }).block_on().ok()?;
+    let caps = surface.get_capabilities(&adapter);
+    let format = *caps.formats.first()?;
+    let (device, queue) = adapter.request_device(&wgpu::DeviceDescriptor {
+        label: Some("junqi-rs-surface"),
+        required_features: wgpu::Features::empty(),
+        required_limits: wgpu::Limits::default(),
+        experimental_features: wgpu::ExperimentalFeatures::default(),
+        memory_hints: wgpu::MemoryHints::default(),
+        trace: wgpu::Trace::default(),
+    }).block_on().ok()?;
+    let config = wgpu::SurfaceConfiguration {
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        format,
+        width: w.max(1), height: h.max(1),
+        present_mode: wgpu::PresentMode::AutoVsync,
+        alpha_mode: *caps.alpha_modes.first()?,
+        view_formats: vec![],
+        color_space: wgpu::SurfaceColorSpace::Srgb,
+        desired_maximum_frame_latency: 2,
+    };
+    surface.configure(&device, &config);
+    Some((instance, surface, device, queue, config))
+}
+
+/// surface 直出屏是否启用（wgpu_thread 据此跳过 Java Canvas，避免双写同一 Surface）
+static SURFACE_MODE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(crate) fn surface_mode() -> bool { SURFACE_MODE.load(std::sync::atomic::Ordering::Acquire) }
+
 pub(crate) struct GpuRenderer {
+    _instance: Option<wgpu::Instance>,                  // surface/device 句柄归属它，必须保活
+    surface: Option<(wgpu::Surface<'static>, wgpu::SurfaceConfiguration)>,
+    window: Option<*mut std::ffi::c_void>,              // ANativeWindow 强引用，Drop 时释放
+    target_format: wgpu::TextureFormat,
     device: wgpu::Device,
     queue: wgpu::Queue,
     pipeline: wgpu::RenderPipeline,
@@ -92,11 +150,30 @@ fn create_wgpu_device() -> Option<(wgpu::Device, wgpu::Queue)> {
 }
 
 impl GpuRenderer {
-    /// 创建 device + pipeline + 纹理（app 生命周期内一次），失败返回 None（调用方降级 CPU）
-    pub(crate) fn init() -> Option<Self> {
-        let (device, queue) = match create_wgpu_device() {
-            Some(v) => v,
-            None => { setprop("jq.gpu_state", "device_fail"); return None; }
+    /// 创建 surface/device + pipeline + 纹理（app 生命周期内一次），失败返回 None（调用方降级 CPU）
+    pub(crate) fn init(win: *mut std::ffi::c_void, w: u32, h: u32) -> Option<Self> {
+        // ★ 优先 window surface 直出屏；失败退回 offscreen readback → Canvas（已验证可用路径）
+        // ★ houdini 实证：surface 能 create/present 但画面到不了屏幕（亮红清屏仍全黑）。
+        //   默认走已验证 offscreen；真 ARM64 设备可 `echo 1 > /data/local/tmp/jq_wgpu_surface`
+        //   开启 window surface 直出屏验证，无需重编。
+        let surface_opt_in = std::path::Path::new("/data/local/tmp/jq_wgpu_surface").exists();
+        let (instance, surface, device, queue, target_format) = if surface_opt_in && !win.is_null() {
+            match create_surface_and_device(win, w, h) {
+                Some(v) => {
+                    setprop("jq.gpu_surface", "surface_ok");
+                    SURFACE_MODE.store(true, std::sync::atomic::Ordering::Release);
+                    let fmt = v.4.format;
+                    (Some(v.0), Some((v.1, v.4)), v.2, v.3, fmt)
+                }
+                None => {
+                    setprop("jq.gpu_surface", "surface_fail");
+                    let (d, q) = create_wgpu_device()?;
+                    (None, None, d, q, wgpu::TextureFormat::Rgba8Unorm)
+                }
+            }
+        } else {
+            let (d, q) = create_wgpu_device()?;
+            (None, None, d, q, wgpu::TextureFormat::Rgba8Unorm)
         };
         setprop("jq.gpu_state", "device_ok");
 
@@ -164,7 +241,7 @@ impl GpuRenderer {
                 entry_point: Some("fs"),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    format: target_format,
                     // ★ WGPU_RENDER_DESIGN §3 ⑤ blend 必须真生效（C 22bbc7ff 第四型假绿：透明区画成黑底）
                     blend: Some(wgpu::BlendState::ALPHA_BLENDING),
                     write_mask: wgpu::ColorWrites::ALL,
@@ -189,6 +266,8 @@ impl GpuRenderer {
             mapped_at_creation: false,
         });
         let mut r = Self {
+            _instance: instance, surface, window: if SURFACE_MODE.load(std::sync::atomic::Ordering::Acquire)
+                { Some(win) } else { None }, target_format,
             device, queue, pipeline, sampler, bgl,
             bind_groups: HashMap::new(), tex_sizes: HashMap::new(),
             vbuf, vbuf_bytes: 4096,
@@ -259,98 +338,114 @@ impl GpuRenderer {
 
     fn upload_texture(device: &wgpu::Device, queue: &wgpu::Queue,
                       rgba: &[u8], w: u32, h: u32, tex: Tex) -> wgpu::TextureView {
-        let bpr = ((w * 4 + 255) / 256) * 256;
-        let mut padded = vec![0u8; (bpr * h) as usize];
-        for y in 0..h as usize {
-            let src = &rgba[y * w as usize * 4..(y + 1) * w as usize * 4];
-            padded[y * bpr as usize..y * bpr as usize + w as usize * 4].copy_from_slice(src);
-        }
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some(match tex { Tex::BoardBg => "junqi-board-bg", _ => "junqi-asset" }),
-            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-            mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &texture, mip_level: 0, origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            &padded,
-            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(bpr), rows_per_image: Some(h) },
-            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-        );
-        texture.create_view(&wgpu::TextureViewDescriptor::default())
-    }
-
-    /// 按 quad 列表渲染一帧 offscreen RGBA（w×h）
-    pub(crate) fn render_frame(&mut self, quads: &[Quad], w: u32, h: u32) -> Option<Vec<u8>> {
-        if quads.is_empty() { return None; }
-        let verts = self.build_vertices(quads, w, h)?;
-        let need = (verts.len() * std::mem::size_of::<Vertex>()) as u64;
-        if need > self.vbuf_bytes {
-            self.vbuf = self.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("junqi-vbuf"),
-                size: need.max(4096),
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            self.vbuf_bytes = need.max(4096);
-        }
-        self.queue.write_buffer(&self.vbuf, 0, unsafe {
-            std::slice::from_raw_parts(verts.as_ptr() as *const u8, verts.len() * std::mem::size_of::<Vertex>())
-        });
-
-        // offscreen texture 按需重建（OnGraphChange 尺寸同步）
-        let size_changed = self.offscreen.as_ref().map(|(_, ow, oh)| *ow != w || *oh != h).unwrap_or(true);
-        if size_changed {
-            let tex = self.device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("junqi-offscreen"),
+            let bpr = ((w * 4 + 255) / 256) * 256;
+            let mut padded = vec![0u8; (bpr * h) as usize];
+            for y in 0..h as usize {
+                let src = &rgba[y * w as usize * 4..(y + 1) * w as usize * 4];
+                padded[y * bpr as usize..y * bpr as usize + w as usize * 4].copy_from_slice(src);
+            }
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(match tex { Tex::BoardBg => "junqi-board-bg", _ => "junqi-asset" }),
                 size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
                 mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
                 format: wgpu::TextureFormat::Rgba8Unorm,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
             });
-            self.offscreen = Some((tex, w, h));
-        }
-        let (offscreen, _, _) = self.offscreen.as_ref().unwrap();
-        let view = offscreen.create_view(&wgpu::TextureViewDescriptor::default());
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &texture, mip_level: 0, origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &padded,
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(bpr), rows_per_image: Some(h) },
+                wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            );
+            texture.create_view(&wgpu::TextureViewDescriptor::default())
+    }
 
-        let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
-        {
-            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("junqi-scene-pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view, resolve_target: None, depth_slice: None,
-                    ops: wgpu::Operations {
-                        // C glClearColor 对齐：清黑，背景纹理随后铺满
-                        load: wgpu::LoadOp::Clear(wgpu::Color { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None, timestamp_writes: None,
-                occlusion_query_set: None, multiview_mask: None,
-            });
-            pass.set_pipeline(&self.pipeline);
-            // 按纹理连续段分组提交（保持图层顺序 + 减少 bind/draw 次数）
-            for (tex, start, count) in super::quad::quad_batches(quads) {
-                let Some(bg) = self.bind_groups.get(&tex) else {
-                    setprop("jq.gpu_err", "missing_bindgroup");
-                    return None;
-                };
-                pass.set_bind_group(0, bg, &[]);
-                let vs = start * 6;
-                let vc = count * 6;
-                let off = (vs * std::mem::size_of::<Vertex>()) as u64;
-                let len = (vc * std::mem::size_of::<Vertex>()) as u64;
-                pass.set_vertex_buffer(0, self.vbuf.slice(off..off + len));
-                pass.draw(0..vc as u32, 0..1);
+    /// 按 quad 列表渲染一帧（surface 直出屏 或 offscreen readback）
+        pub(crate) fn render_frame(&mut self, quads: &[Quad], w: u32, h: u32) -> Option<Vec<u8>> {
+            if quads.is_empty() { return None; }
+            let verts = self.build_vertices(quads, w, h)?;
+            let need = (verts.len() * std::mem::size_of::<Vertex>()) as u64;
+            if need > self.vbuf_bytes {
+                self.vbuf = self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("junqi-vbuf"),
+                    size: need.max(4096),
+                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                self.vbuf_bytes = need.max(4096);
             }
-        }
+            self.queue.write_buffer(&self.vbuf, 0, unsafe {
+                std::slice::from_raw_parts(verts.as_ptr() as *const u8, verts.len() * std::mem::size_of::<Vertex>())
+            });
+
+            // ★ surface 直出屏：拿当前交换链纹理；尺寸变化时重新 configure（OnGraphChange 真值）
+            let surface_tex = if let Some((surface, config)) = self.surface.as_mut() {
+                if config.width != w || config.height != h {
+                    config.width = w; config.height = h;
+                    surface.configure(&self.device, config);
+                }
+                match surface.get_current_texture() {
+                    wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => Some(t),
+                    _ => { setprop("jq.gpu_surface", "acquire_fail"); return None; }
+                }
+            } else { None };
+
+            // offscreen 兜底：texture 按需重建（surface 模式不创建）
+            if surface_tex.is_none() {
+                let size_changed = self.offscreen.as_ref().map(|(_, ow, oh)| *ow != w || *oh != h).unwrap_or(true);
+                if size_changed {
+                    let tex = self.device.create_texture(&wgpu::TextureDescriptor {
+                        label: Some("junqi-offscreen"),
+                        size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                        mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
+                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                        view_formats: &[],
+                    });
+                    self.offscreen = Some((tex, w, h));
+                }
+            }
+            let view = match &surface_tex {
+                Some(t) => t.texture.create_view(&wgpu::TextureViewDescriptor::default()),
+                None => self.offscreen.as_ref().unwrap().0.create_view(&wgpu::TextureViewDescriptor::default()),
+            };
+
+            let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+            let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+            {
+                let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("junqi-scene-pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view, resolve_target: None, depth_slice: None,
+                        ops: wgpu::Operations {
+                            // C glClearColor 对齐：清黑，背景纹理随后铺满
+                            load: wgpu::LoadOp::Clear(wgpu::Color { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None, timestamp_writes: None,
+                    occlusion_query_set: None, multiview_mask: None,
+                });
+                pass.set_pipeline(&self.pipeline);
+                // 按纹理连续段分组提交（保持图层顺序 + 减少 bind/draw 次数）
+                for (tex, start, count) in super::quad::quad_batches(quads) {
+                    let Some(bg) = self.bind_groups.get(&tex) else {
+                        setprop("jq.gpu_err", "missing_bindgroup");
+                        return None;
+                    };
+                    pass.set_bind_group(0, bg, &[]);
+                    let vs = start * 6;
+                    let vc = count * 6;
+                    let off = (vs * std::mem::size_of::<Vertex>()) as u64;
+                    let len = (vc * std::mem::size_of::<Vertex>()) as u64;
+                    pass.set_vertex_buffer(0, self.vbuf.slice(off..off + len));
+                    pass.draw(0..vc as u32, 0..1);
+                }
+            }
         let bpr = ((w * 4 + 255) / 256) * 256;
         let rb_bytes = (bpr * h) as u64;
         if self.readback.as_ref().map(|b| b.size() != rb_bytes).unwrap_or(true) {
@@ -362,24 +457,32 @@ impl GpuRenderer {
             self.readback_bytes = rb_bytes;
         }
         let rb = self.readback.as_ref().unwrap();
-        enc.copy_texture_to_buffer(
-            wgpu::TexelCopyTextureInfo {
-                texture: offscreen, mip_level: 0, origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            wgpu::TexelCopyBufferInfo {
-                buffer: rb,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0, bytes_per_row: Some(bpr), rows_per_image: Some(h),
+        if surface_tex.is_none() {
+            enc.copy_texture_to_buffer(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.offscreen.as_ref().unwrap().0, mip_level: 0, origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
                 },
-            },
-            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-        );
+                wgpu::TexelCopyBufferInfo {
+                    buffer: rb,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0, bytes_per_row: Some(bpr), rows_per_image: Some(h),
+                    },
+                },
+                wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            );
+        }
         self.queue.submit(Some(enc.finish()));
         if let Some(e) = pollster::block_on(scope.pop()) {
             setprop("jq.gpu_err", &format!("render:{:?}", e).chars().take(60).collect::<String>());
             setprop("jq.gpu_state", "render_err");
             return None;
+        }
+        if surface_tex.is_some() {
+            drop(surface_tex); // SurfaceTexture Drop = present（wgpu 30 无显式 present）
+            setprop("jq.gpu_surface", "presented");
+            setprop("jq.gpu_state", "render_ok");
+            return Some(Vec::new()); // 空 RGBA = surface 直出屏，wgpu_thread 跳过 Java Canvas
         }
 
         let (tx, rx) = std::sync::mpsc::channel();
@@ -443,6 +546,80 @@ const ALL_TEX: &[Tex] = &[
 ];
 
 
+
+/// ★ 诊断钩子：尝试从 ANativeWindow 创建 wgpu window surface，返回完整错误文本。
+///   旧实现 `Err(_) => setprop("create_surface_unsafe_err")` 把错误吞掉，只剩"失败"无法定位。
+///   只在 jq_hook_surfprobe 触发时调用，不进正常启动链。
+#[allow(dead_code)] // 真机 surface 攻坚诊断保留，按需由钩子调用
+pub(crate) fn probe_window_surface(win: *mut std::ffi::c_void) -> String {
+    if win.is_null() { return "null_window".to_string(); }
+    use raw_window_handle::{
+        AndroidDisplayHandle, AndroidNdkWindowHandle, HasWindowHandle,
+        RawDisplayHandle, RawWindowHandle, WindowHandle,
+    };
+    let nwin = match std::ptr::NonNull::new(win as *mut ()) {
+        Some(n) => n, None => return "null_nonnull".to_string(),
+    };
+    struct WinHandle(std::ptr::NonNull<()>);
+    impl HasWindowHandle for WinHandle {
+        fn window_handle(&self) -> Result<WindowHandle<'_>, raw_window_handle::HandleError> {
+            Ok(unsafe { WindowHandle::borrow_raw(RawWindowHandle::AndroidNdk(AndroidNdkWindowHandle::new(self.0.cast()))) })
+        }
+    }
+    let wh = WinHandle(nwin);
+    let mut out = String::new();
+    for backend in [wgpu::Backends::GL, wgpu::Backends::PRIMARY] {
+        let tag = if backend == wgpu::Backends::GL { "gl" } else { "primary" };
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: backend,
+            flags: wgpu::InstanceFlags::default(),
+            memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
+            backend_options: wgpu::BackendOptions::default(),
+            display: None,
+        });
+        let target = match unsafe { wgpu::SurfaceTargetUnsafe::from_window(&wh) } {
+            Ok(t) => t,
+            Err(e) => { out.push_str(&format!("{tag}:from_window_err={e:?}; ")); continue; }
+        };
+        match unsafe { instance.create_surface_unsafe(target) } {
+            Ok(s) => {
+                let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                    power_preference: wgpu::PowerPreference::LowPower,
+                    force_fallback_adapter: false, compatible_surface: Some(&s),
+                    apply_limit_buckets: false,
+                }));
+                out.push_str(&format!("{tag}:surface_ok,adapter={}; ", adapter.is_ok()));
+            }
+            Err(e) => out.push_str(&format!("{tag}:create_err={e:?}; ")),
+        }
+    }
+    // ★ 关键策略：GLES 后端要求 DisplayHandle（MissingDisplayHandle 实证）。
+    //   from_window 只给 window handle → 必失败；RawHandle 同时给 Android EGL display + window。
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::GL,
+        flags: wgpu::InstanceFlags::default(),
+        memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
+        backend_options: wgpu::BackendOptions::default(),
+        display: None,
+    });
+    let target = wgpu::SurfaceTargetUnsafe::RawHandle {
+        raw_display_handle: Some(RawDisplayHandle::Android(AndroidDisplayHandle::new())),
+        raw_window_handle: RawWindowHandle::AndroidNdk(AndroidNdkWindowHandle::new(nwin.cast())),
+    };
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe { instance.create_surface_unsafe(target) })) {
+        Ok(Ok(surface)) => {
+            let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::LowPower,
+                force_fallback_adapter: false, compatible_surface: Some(&surface),
+                apply_limit_buckets: false,
+            }));
+            out.push_str(&format!("rawhandle:surface_ok,adapter={}; ", adapter.is_ok()));
+        }
+        Ok(Err(e)) => out.push_str(&format!("rawhandle:create_err={e:?}; ")),
+        Err(_) => out.push_str("rawhandle:PANIC; "),
+    }
+    if out.is_empty() { "no_result".to_string() } else { out }
+}
 
 /// 渲染一帧的便捷入口：GPU 失败时返回 None（调用方按 jq.gpu_state 决定是否降级）
 pub(crate) fn render_scene(r: &mut GpuRenderer, w: u32, h: u32,

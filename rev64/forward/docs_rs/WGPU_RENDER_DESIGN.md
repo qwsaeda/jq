@@ -120,3 +120,10 @@ Rust so `libjunqi_rs.so`（469968B，14 JNI 符号）+ STORE + v1+v2+v3 三签�
 - ③ **5 判据已真机执行**：`rust_all.sh --device` PASS（10.0.182.152）；新增 GPU 消费点判据
   （`jq.gpu_state=render_ok` + 量化色数 ≥ 6，启动/重进各一次，防 CPU 兜底与纯色帧假绿）。
 - 残留边界：真 ARM64 GPU 驱动 A/B 未测（设备 x86_64+houdini）；32 位硬件缺口不变（Rust 锁定纯 64 位）。
+
+## 10. window surface 根因定位（2026-11-23，so `86abe9d5`）
+- 旧 `create_surface_unsafe_err` 根因 = **MissingDisplayHandle**，非环境限制：
+  `RawHandle { raw_display_handle: Android, raw_window_handle: AndroidNdk }` 可创建 surface + adapter。
+- 但 houdini 下 present 不产生可见画面（亮红清屏截图仍全黑）→ 默认保持 offscreen GPU render + readback + Canvas。
+- surface 直出屏代码保留为真 ARM64 设备可选开关：`/data/local/tmp/jq_wgpu_surface` 存在即启用。
+- 默认路径真机 32 项判据全 PASS。

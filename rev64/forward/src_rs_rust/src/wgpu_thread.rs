@@ -62,15 +62,8 @@ mod imp {
         };
         crate::log::setprop("jq.wgpu_state3", "attached");
 
-        // ★ wgpu GPU 渲染管线（WGPU_RENDER_DESIGN §3）：device + pipeline + 纹理一次性初始化。
-        //   失败显式写 jq.gpu_state 并降级 CPU 合成，禁止"没画还报成功"（CODE_STYLE §9/§10）。
-        let mut gpu = match crate::render::gpu::GpuRenderer::init() {
-            Some(g) => Some(g),
-            None => {
-                crate::log::setprop("jq.gpu_state", "cpu_fallback");
-                None
-            }
-        };
+        #[allow(unused_assignments)]
+        let mut gpu: Option<crate::render::gpu::GpuRenderer> = None;
 
         // ① 轮询等 Surface 有效（setContentView 后异步创建）
         let mut window: *mut std::ffi::c_void = std::ptr::null_mut();
@@ -104,6 +97,13 @@ mod imp {
         }
         crate::log::setprop("jq.wgpu_state3", "window_ok");
 
+        // ★ GPU 渲染管线初始化（必须在拿到 ANativeWindow 后——surface 直出屏需要 window handle）
+        let (iw, ih) = crate::jni::render_size();
+        gpu = match crate::render::gpu::GpuRenderer::init(window, iw, ih) {
+            Some(g) => Some(g),
+            None => { crate::log::setprop("jq.gpu_state", "cpu_fallback"); None }
+        };
+
         // ② ★ P1 修复：删除无用的 wgpu device 创建门槛。
         //   旧代码在此 request_adapter/request_device，但 _dev/_q 后续完全未使用——
         //   实际出屏走 asset::compose_board_rgba(CPU) + canvas::draw_rgba_to_surface(Java Canvas)，
@@ -113,7 +113,9 @@ mod imp {
         crate::log::setprop("jq.wgpu_state3", "device_unneeded");
         // ★ 不再缓存 Surface global ref：系统回收/重建后旧 ref 失效会让 lockCanvas abort。
         //   改为每帧从 view 重取当前 Surface（见下方渲染循环）。
-        crate::log::window_release(window); // 释放轮询时的临时 ANativeWindow 引用
+        if !crate::render::gpu::surface_mode() {
+            crate::log::window_release(window); // 释放轮询时的临时 ANativeWindow 引用
+        } // surface 模式由 GpuRenderer 持有并释放
 
         // ③ 渲染循环：wgpu offscreen RGBA → Java Surface.lockCanvas 显示
         // ★ 崩溃根治：每帧从 view 重取当前 Surface（系统回收/重建后自动恢复），
@@ -125,7 +127,7 @@ mod imp {
             //   会挂到本帧 → 下次 JNI 调用 "No pending exception expected" abort。
             //   每帧开头清一次，保证帧间异常不累积（canvas.rs 内部也清 lockCanvas 异常）。
             if env.exception_check().unwrap_or(false) { let _ = env.exception_clear(); }
-            crate::jni::run_test_hooks(); // 真机验证钩子（setRenderer 移除后 OnUpdate 不调，改由此线程驱动）
+            crate::jni::run_test_hooks(env.get_raw()); // 真机验证钩子（setRenderer 移除后 OnUpdate 不调，改由此线程驱动）
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 // ★ 真实 surface 尺寸：OnGraphChange → jni::render_size 为主；
                 //   但真机实证 App.OnGraphChange 未被回调（jq.graph_size=NONE，smali 链断裂），
@@ -165,7 +167,10 @@ mod imp {
                             // ★ 状态属性反映"当前帧"结果：成功写 rendering、失败写 canvas_err。
                             //   旧实现只在 frame==3 写一次 rendering、失败才写 err →
                             //   一次偶发失败就把属性永久卡在 canvas_err（画面其实正常），判据假 FAIL。
-                            if crate::canvas::draw_rgba_to_surface(env, surface, &rgba, rw as i32, rh as i32).is_ok() {
+                            if crate::render::gpu::surface_mode() {
+                                // wgpu 已直接 present 到 ANativeWindow，禁止 Java Canvas 再写同一 Surface
+                                crate::log::setprop("jq.wgpu_state3", "surface_presented");
+                            } else if crate::canvas::draw_rgba_to_surface(env, surface, &rgba, rw as i32, rh as i32).is_ok() {
                                 crate::log::setprop("jq.wgpu_state3", "rendering");
                             } else {
                                 crate::log::setprop("jq.wgpu_state3", "canvas_err");
