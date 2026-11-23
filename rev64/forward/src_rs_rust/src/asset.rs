@@ -44,6 +44,12 @@ pub(crate) enum Tex {
     ExitText,
     SoundText,
     GameInfoText, // datah_050 对局信息弹窗文字（标题+复盘/删除/返回）
+    // ★ 原版 UI 位图皮肤（2026-11-23 接入，替代自绘纯色——用户"UI都是自己瞎画的"）：
+    BtnNormal,   // datah_207 蓝渐变圆角按钮 9-patch (24×64)
+    BtnPressed,  // datah_208 蓝渐变按下态 9-patch (24×64)
+    BtnGray,     // datah_209 灰色圆角按钮 9-patch (24×64)
+    PopupPanel,  // popup.png 原版弹窗面板 9-patch (320×80)
+    BtnColor2,   // btn_color2.png 4 块渐变圆角彩色按钮 (244×61, 每块61×61)
     /// 1×1 白色（用 tint 承载纯色矩形颜色）
     White,
 }
@@ -108,6 +114,11 @@ mod imp {
     static EXIT_TEXT_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
     static SOUND_TEXT_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
     static GAMEINFO_TEXT_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
+    static BTN_NORMAL_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
+    static BTN_PRESSED_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
+    static BTN_GRAY_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
+    static POPUP_PANEL_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
+    static BTN_COLOR2_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
 
     /// GPU 上传入口：按逻辑纹理名取解码后的 RGBA（只解码一次，跨帧复用）
     pub(crate) fn texture_rgba(tex: Tex) -> Option<&'static (Vec<u8>, u32, u32)> {
@@ -127,6 +138,11 @@ mod imp {
             Tex::ExitText => &EXIT_TEXT_CACHE,
             Tex::SoundText => &SOUND_TEXT_CACHE,
             Tex::GameInfoText => &GAMEINFO_TEXT_CACHE,
+            Tex::BtnNormal => &BTN_NORMAL_CACHE,
+            Tex::BtnPressed => &BTN_PRESSED_CACHE,
+            Tex::BtnGray => &BTN_GRAY_CACHE,
+            Tex::PopupPanel => &POPUP_PANEL_CACHE,
+            Tex::BtnColor2 => &BTN_COLOR2_CACHE,
             Tex::White => return None, // 白纹理由 GPU 侧 1×1 常量生成
         };
         type DecodeFn = fn() -> Option<(Vec<u8>, u32, u32)>;
@@ -146,6 +162,11 @@ mod imp {
             Tex::ExitText => || decode_png(include_bytes!("../assets/exit_text_atlas.png")),
             Tex::SoundText => || decode_png(include_bytes!("../assets/sound_text_atlas.png")),
             Tex::GameInfoText => || decode_png(include_bytes!("../assets/gameinfo_text_atlas.png")),
+            Tex::BtnNormal => || decode_png(include_bytes!("../assets/btn_normal.png")),
+            Tex::BtnPressed => || decode_png(include_bytes!("../assets/btn_pressed.png")),
+            Tex::BtnGray => || decode_png(include_bytes!("../assets/btn_gray.png")),
+            Tex::PopupPanel => || decode_png(include_bytes!("../assets/popup_panel.png")),
+            Tex::BtnColor2 => || decode_png(include_bytes!("../assets/btn_color2.png")),
             Tex::White => unreachable!(),
         };
         slot.get_or_init(init).as_ref()
@@ -277,6 +298,35 @@ mod imp {
 
     use crate::render::coord::ViewTransform;
 
+    /// ★ 原版 9-patch 九宫格拉伸（2026-11-23 接入原版按钮/面板皮肤，替代自绘纯色）。
+    ///   把源图按 (l,t,r,b) 边距切 9 块：4 角原尺寸、4 边单轴拉伸、中心双轴拉伸。
+    ///   原版按钮皮肤 datah_207/208/209 (24×64) 边距 = 左8/上16/右8/下16（中间 8×32）。
+    #[allow(clippy::too_many_arguments)]
+    fn blit_9slice<T: DrawTarget>(t: &mut T, tex: Tex, dx: usize, dy: usize,
+                                  dw: usize, dh: usize, l: u32, top: u32, r: u32, b: u32,
+                                  tint: [u8; 4]) {
+        let Some((_, sw, sh)) = texture_rgba(tex) else { return };
+        let (sw, sh) = (*sw, *sh);
+        let (l, top, r, b) = (l.min(sw/2), top.min(sh/2), r.min(sw/2), b.min(sh/2));
+        let (src_mid_w, src_mid_h) = (sw - l - r, sh - top - b);
+        let dst_mid_w = dw.saturating_sub((l + r) as usize).max(1);
+        let dst_mid_h = dh.saturating_sub((top + b) as usize).max(1);
+        // 源 9 区 (sx,sy,sw9,sh9) → 目标 9 区 (dx,dy,dw9,dh9)
+        let cols_src = [(0u32, l), (l, src_mid_w), (l + src_mid_w, r)];
+        let rows_src = [(0u32, top), (top, src_mid_h), (top + src_mid_h, b)];
+        let cols_dst = [(0usize, l as usize), (l as usize, dst_mid_w), (l as usize + dst_mid_w, r as usize)];
+        let rows_dst = [(0usize, top as usize), (top as usize, dst_mid_h), (top as usize + dst_mid_h, b as usize)];
+        for (cy, (sy, sh9)) in rows_src.iter().enumerate() {
+            for (cx, (sx, sw9)) in cols_src.iter().enumerate() {
+                if *sw9 == 0 || *sh9 == 0 { continue; }
+                let (ox, ow) = cols_dst[cx];
+                let (oy, oh) = rows_dst[cy];
+                t.blit(tex, *sx, *sy, *sw9, *sh9,
+                       dx + ox, dy + oy, ow, oh, tint);
+            }
+        }
+    }
+
     /// base(x,y,w,h) rect → 画布像素（唯一变换：720 基准等比 + letterbox，CODE_STYLE 正向真值）
     #[inline]
     fn base_rect(vt: &ViewTransform, x: f32, y: f32, w: f32, h: f32) -> (usize, usize, usize, usize) {
@@ -404,10 +454,14 @@ mod imp {
                         if c.is_empty() { continue; }
                         let image_row = 11 - device_row;
                         let (cx, cy) = vt.to_view(BG_COL0_CX + col as f32 * BG_COL_W, bg_row_cy(image_row));
-                        let cell_w = (aw / 4) as usize;
-                        let cell_h = (ah / 7) as usize;
-                        let ph = (BG_ROW_H * vt.s * 0.92) as usize;
-                        let pw = if cell_h > 0 { (ph as f32 * cell_w as f32 / cell_h as f32) as usize } else { 0 };
+                        let cell_w = (aw / 4) as usize;   // 图集切片宽（src UV 用）
+                        let cell_h = (ah / 7) as usize;   // 图集切片高（src UV 用）
+                        // ★ 2026-11-23 棋子尺寸接原版真值（C render.c:10535）：
+                        //   piece_w = 格宽×0.59 / piece_h = 格高×0.82（原版截图实测间隙比例，
+                        //   横向41%/纵向18%）。旧 ph=0.92×row_h + 图集宽高比算 pw 是自创，
+                        //   棋子比原版大约13%——用户"UI瞎画"实锤之一。
+                        let ph = (BG_ROW_H * vt.s * 0.82) as usize;
+                        let pw = (BG_COL_W * vt.s * 0.59) as usize;
                         // 兜底色取棋子图集实际色（红(222,132,51)/蓝(82,137,179)），贴图透明边露出时与原版一致
                         let base: [u8; 3] = if c.side == crate::state::SIDE_RED { [222,132,51] } else { [82,137,179] };
                         let hidden = st.mode == crate::state::MODE_FLIP && !c.revealed;
@@ -428,8 +482,11 @@ mod imp {
             let p = &crate::ui::SETTINGS_PANEL;
             popup_shell(t, w, h, p.x as f32, p.y as f32, p.w as f32, p.h as f32, &vt);
             for (i, &(x0,y0,x1,y1)) in crate::ui::GAMESET_BTNS_ORIG.iter().enumerate() {
-                let c = if i == 4 { [58,103,189,255] } else if i == 5 { [160,160,160,255] } else { [80,190,140,255] };
-                { let (a,b,cw,ch) = base_rect(&vt, x0 as f32, y0 as f32, (x1-x0) as f32, (y1-y0) as f32); t.fill(a,b,cw,ch,c); }
+                let (a,b,cw,ch) = base_rect(&vt, x0 as f32, y0 as f32, (x1-x0) as f32, (y1-y0) as f32);
+                // ★ 原版皮肤：确定=蓝渐变 / 取消=灰 / 开关=btn_color2 绿块（替代自绘纯色）
+                if i == 5 { blit_9slice(t, Tex::BtnGray, a,b,cw,ch, 8,16,8,16, [255,255,255,255]); }
+                else if i == 4 { blit_9slice(t, Tex::BtnNormal, a,b,cw,ch, 8,16,8,16, [255,255,255,255]); }
+                else { t.blit(Tex::BtnColor2, 122,0,61,61, a,b,cw,ch, [255,255,255,255]); }
             }
             if let Some(&(_, _, th)) = texture_rgba(Tex::GameSetText) {
                 // ★ F-01：坐标统一为中心语义（旧左上角值 + dw/2,dh/2 → 文字中心）
@@ -449,8 +506,10 @@ mod imp {
             let p = &crate::ui::SETTINGS_PANEL_ORIG;
             popup_shell(t, w, h, p.x as f32, p.y as f32, p.w as f32, p.h as f32, &vt);
             for (i, &(x0,y0,x1,y1)) in crate::ui::SETTINGS_BTNS_ORIG.iter().enumerate() {
-                let c = if i == 3 { [58,103,189,255] } else if i == 4 { [160,160,160,255] } else { [80,190,140,255] };
-                { let (a,b,cw,ch) = base_rect(&vt, x0 as f32, y0 as f32, (x1-x0) as f32, (y1-y0) as f32); t.fill(a,b,cw,ch,c); }
+                let (a,b,cw,ch) = base_rect(&vt, x0 as f32, y0 as f32, (x1-x0) as f32, (y1-y0) as f32);
+                if i == 4 { blit_9slice(t, Tex::BtnGray, a,b,cw,ch, 8,16,8,16, [255,255,255,255]); }
+                else if i == 3 { blit_9slice(t, Tex::BtnNormal, a,b,cw,ch, 8,16,8,16, [255,255,255,255]); }
+                else { t.blit(Tex::BtnColor2, 122,0,61,61, a,b,cw,ch, [255,255,255,255]); }
             }
             if let Some(&(_, _, th)) = texture_rgba(Tex::SoundText) {
                 // ★ F-01：坐标统一为中心语义（旧左上角值 + dw/2,dh/2）
@@ -495,8 +554,9 @@ mod imp {
         if screen == crate::ui::Screen::NewGame {
             popup_shell(t, w, h, 135.0, 482.0, 450.0, 315.0, &vt);
             for (i, &(x0,y0,x1,y1)) in crate::ui::NEWGAME_BTNS_ORIG.iter().enumerate() {
-                let c = if i == 0 { [58,103,189,255] } else if i == 1 { [160,160,160,255] } else { [95,95,215,255] };
-                { let (a,b,cw,ch) = base_rect(&vt, x0 as f32, y0 as f32, (x1-x0) as f32, (y1-y0) as f32); t.fill(a,b,cw,ch,c); }
+                let (a,b,cw,ch) = base_rect(&vt, x0 as f32, y0 as f32, (x1-x0) as f32, (y1-y0) as f32);
+                if i == 1 { blit_9slice(t, Tex::BtnGray, a,b,cw,ch, 8,16,8,16, [255,255,255,255]); }
+                else { blit_9slice(t, Tex::BtnNormal, a,b,cw,ch, 8,16,8,16, [255,255,255,255]); }
             }
             if let Some(&(_, _, th)) = texture_rgba(Tex::NewGameText) {
                 // ★ F-01：坐标统一为中心语义（旧左上角值 + dw/2,dh/2；5/6 确定/取消落在按钮中心 255/465）
@@ -511,10 +571,12 @@ mod imp {
         if screen == crate::ui::Screen::Difficulty {
             let p = crate::ui::DIFFICULTY_PANEL;
             popup_shell(t, w, h, p.x as f32, p.y as f32, p.w as f32, p.h as f32, &vt);
-            // ★ 原版配色（difficulty_orig_vs_fw.png 左半实锤）：布局列蓝(58,103,189) / 翻棋列紫(128,80,190)
-            for (i, &(x0,y0,x1,y1)) in crate::ui::DIFF_BTNS_ORIG.iter().enumerate() {
-                let c = if i % 2 == 0 { [58,103,189,255] } else { [128,80,190,255] };
-                { let (a,b,cw,ch) = base_rect(&vt, x0 as f32, y0 as f32, (x1-x0) as f32, (y1-y0) as f32); t.fill(a,b,cw,ch,c); }
+            // ★ 2026-11-23 接原版按钮皮肤（C render.c:1920-1922 实锤：原版 btn.png 蓝渐变 9-patch，
+            //   替换旧的"布局蓝/翻棋紫"自创纯色——datah_041 XML 无颜色属性）。
+            //   datah_207 蓝渐变正常态 / datah_208 稍亮按下态，9-patch 边距 8/16/8/16。
+            for &(x0,y0,x1,y1) in crate::ui::DIFF_BTNS_ORIG.iter() {
+                let (dx, dy, dw, dh) = base_rect(&vt, x0 as f32, y0 as f32, (x1-x0) as f32, (y1-y0) as f32);
+                blit_9slice(t, Tex::BtnNormal, dx, dy, dw, dh, 8, 16, 8, 16, [255,255,255,255]);
             }
             if let Some(&(_, _, th)) = texture_rgba(Tex::DiffText) {
                 let mut rows = Vec::new();
@@ -558,11 +620,13 @@ mod imp {
         // 退出确认 datah_025
         if screen == crate::ui::Screen::ExitConfirm {
             popup_shell(t, w, h, 135.0, 530.0, 450.0, 220.0, &vt);
-            for &(rect, r, g, b) in &[
-                (crate::ui::EXIT_BTN_QUIT, 60u8, 110u8, 200u8),
-                (crate::ui::EXIT_BTN_STAY, 145u8, 145u8, 150u8),
+            // 原版皮肤：退出(确定)=蓝渐变 / 继续(取消)=灰
+            for (rect, skin) in &[
+                (crate::ui::EXIT_BTN_QUIT, Tex::BtnNormal),
+                (crate::ui::EXIT_BTN_STAY, Tex::BtnGray),
             ] {
-                { let (rx,ry,rw,rh) = base_rect(&vt, rect.x as f32, rect.y as f32, rect.w as f32, rect.h as f32); t.fill(rx,ry,rw,rh,[r,g,b,255]); }
+                let (rx,ry,rw,rh) = base_rect(&vt, rect.x as f32, rect.y as f32, rect.w as f32, rect.h as f32);
+                blit_9slice(t, *skin, rx,ry,rw,rh, 8,16,8,16, [255,255,255,255]);
             }
             if let Some(&(_, _, th)) = texture_rgba(Tex::ExitText) {
                 // ★ F-01：坐标统一为中心语义（旧左上角值 + dw/2,dh/2；3/4 落在按钮中心 255/465,695）
@@ -589,7 +653,8 @@ mod imp {
             for (bx0, by0, bx1, by1) in [(25.0f32,295.0f32,135.0f32,355.0f32),
                                           (155.0,295.0,265.0,355.0),
                                           (285.0,295.0,395.0,355.0)] {
-                { let (a,b,cw,ch) = base_rect(&vt, px+bx0, py+by0, bx1-bx0, by1-by0); t.fill(a,b,cw,ch,[58,103,189,255]); }
+                let (a,b,cw,ch) = base_rect(&vt, px+bx0, py+by0, bx1-bx0, by1-by0);
+                blit_9slice(t, Tex::BtnNormal, a,b,cw,ch, 8,16,8,16, [255,255,255,255]);
             }
             if let Some(&(_, _, th)) = texture_rgba(Tex::GameInfoText) {
                 // ★ 真值（C render.c:4385-4405）：标题(360,473)；Info 4 行标签 蓝方(360,560)/

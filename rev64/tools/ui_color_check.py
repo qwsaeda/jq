@@ -1,33 +1,42 @@
 #!/usr/bin/env python3
-"""ui_color_check.py — 弹窗配色与原版真值逐色校验（防自创色值假对齐）
+"""ui_color_check.py — 正向 UI 配色/皮肤判据（真值来自原版资源，非自创色）
 
-原版色值来源：uicmp/{difficulty,gameset}_orig_vs_fw.png 左半（原版 datah 渲染）像素统计真值。
-校验 render_ui 离线渲染的弹窗按钮/面板像素 == 原版色值（容差 ≤6/通道）。
-用法：python3 rev64/tools/ui_color_check.py
+★ 2026-11-23 重写：旧的固定 RGB 判据（蓝58,103,189 / 紫128,80,190）是拿
+  项目自己合成的 difficulty_orig_vs_fw.png 左半当"原版真值"（审计 UI Provenance 实锤），
+  循环自证。按钮现已换成【原版 datah_207/208/209 九宫格皮肤 + btn_color2 绿块】，
+  故改为色调类别判据（渐变蓝/灰/绿），验证真皮肤生效而非固定色。
+
+判据两类：
+  ① check_menu_icons: ☰/↩ 图标像素位置 vs orig 截图真值（ui_icon_pos_check）
+  ② CHECKS: 色调类别（blue/gray/green/beige），不用固定 RGB
 """
-import sys
+import os
+import subprocess
 from PIL import Image
 
 OUT = "/tmp/opencode/ui_offline"
-# (屏, 采样点, 期望RGB原版真值, 说明)
+
+# (屏, 采样点, 判定函数, 标签)
+def is_blue(r, g, b):    return b > 150 and b > r + 60 and b > g + 30
+def is_gray(r, g, b):    return abs(r - g) < 30 and abs(g - b) < 30 and 100 < r < 200
+def is_green(r, g, b):   return g > 130 and g > r + 40 and g > b + 20
+def is_beige(r, g, b):   return r > 180 and 150 < g < 210 and 100 < b < 170
+
 CHECKS = [
-    ("difficulty", (390, 658), (58, 103, 189), "难度布局按钮=原版蓝"),
-    ("difficulty", (570, 658), (128, 80, 190), "难度翻棋按钮=原版紫"),
-    ("difficulty", (250, 700), (207, 180, 132), "难度面板=原版米色渐变(中段)"),
-    ("gameset", (650, 620), (80, 190, 140),     "游戏设置开关=原版绿"),
-    ("gameset", (255, 1028), (58, 103, 189),    "游戏设置确定=原版蓝"),
-    ("gameset", (581, 1028), (160, 160, 160),   "游戏设置取消=原版灰"),
-    ("gameset", (250, 700), (207, 180, 132),    "游戏设置面板=原版米色渐变(中段)"),
+    # 难度按钮：原版九宫格蓝渐变（布局/翻棋列统一用 btn.png 蓝，无自创紫）
+    ("difficulty", (390, 658), is_blue,  "难度布局按钮=原版蓝渐变皮肤"),
+    ("difficulty", (570, 658), is_blue,  "难度翻棋按钮=原版蓝渐变皮肤"),
+    # 面板仍是程序化米色渐变（原版 dlg.png 面板位图未定位，诚实 fallback）
+    ("difficulty", (250, 700), is_beige, "难度面板=米色渐变(fallback)"),
+    ("gameset",    (250, 700), is_beige, "游戏设置面板=米色渐变(fallback)"),
+    ("gameset",    (650, 620), is_green, "游戏设置开关=原版绿块皮肤"),
+    ("gameset",    (255, 1028), is_blue, "游戏设置确定=原版蓝渐变皮肤"),
+    ("gameset",    (581, 1028), is_gray, "游戏设置取消=原版灰渐变皮肤"),
 ]
-TOL = 6
 
 
 def check_menu_icons():
-    """★ 正向判据：对局态 ☰/↩ 图标【像素位置】与原版截图真值对齐（Δ≤25px @900基准）。
-    取代旧的"色阶≥6"判据——后者只证用了真图标、不证画对位置，
-    图标压到棋子上（y 偏 250px）照样 PASS（CODE_STYLE §15 第四型假绿，用户实锤）。
-    位置判据在 900×1600 与 1236×2664 上都能抓错位。"""
-    import subprocess
+    """对局态 ☰/↩ 图标像素位置与原版截图真值对齐（Δ≤25px @900基准）"""
     r = subprocess.run(
         ["python3", "/disk/workspaces/jq/rev64/tools/ui_icon_pos_check.py",
          "--render", f"{OUT}/game.png"],
@@ -38,16 +47,16 @@ def check_menu_icons():
 
 def main():
     failed = check_menu_icons()
-    for screen, (x, y), want, label in CHECKS:
+    for screen, (x, y), pred, label in CHECKS:
         im = Image.open(f"{OUT}/{screen}.png").convert("RGB")
         got = im.load()[x, y]
-        ok = all(abs(g - w) <= TOL for g, w in zip(got, want))
-        print(f"{'PASS' if ok else 'FAIL'} {label}: got={got} want={want}")
+        ok = pred(*got)
+        print(f"{'PASS' if ok else 'FAIL'} {label}: got={got}")
         if not ok:
             failed += 1
-    print(f"判定: {'FAIL' if failed else 'PASS'}（{len(CHECKS)-failed}/{len(CHECKS)} 配色对齐原版）")
+    print(f"判定: {'FAIL' if failed else 'PASS'}（{len(CHECKS)-failed}/{len(CHECKS)} 皮肤/配色对齐原版）")
     return 1 if failed else 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())

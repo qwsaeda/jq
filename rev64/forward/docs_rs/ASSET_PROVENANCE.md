@@ -27,3 +27,18 @@ cmp rev64/forward/src_rs_rust/assets/piece_atlas.png \
 # 逐像素：board_bg vs datax_177
 python3 -c "from PIL import Image,ImageChops; a=Image.open('rev64/forward/src_rs_rust/assets/board_bg.png').convert('RGBA'); b=Image.open('/tmp/spak_verify/out/datax_177_a94374ff3a9f01c9.bin').convert('RGBA'); print(ImageChops.difference(a,b).getbbox())"  # None
 ```
+
+## 2026-11-23 新增：5 个原版 UI 皮肤资源接入（替代自绘纯色）
+用户实锤"UI 没对齐，都是自己瞎画的"。审计 UI Provenance 确认：骨架（几何/棋盘/棋子图集）是原版，皮肤（弹窗渐变/按钮纯色/文字PIL烘焙）全是自创。本轮接入以下**原版位图资源**替代自绘：
+
+| Rust asset | 原版来源 | 用途 | 证据 |
+|---|---|---|---|
+| `btn_normal.png` (24×64) | `datah_207_ec646c1f…bin` | 弹窗确定/主操作按钮 9-patch 蓝渐变 | C render.c:1920-1922 实锤 btn.png=datah_207 正常态；解码图为蓝渐变圆角 |
+| `btn_pressed.png` (24×64) | `datah_208_8c0c41cb…bin` | 按下态 9-patch（稍亮蓝）| C 同处；datah_208 |
+| `btn_gray.png` (24×64) | `datah_209_42d62578…bin` | 取消按钮 9-patch 灰渐变 | datah_209；解码图灰色 |
+| `btn_color2.png` (244×61) | `spak_res/btn_color2.png`（datax_195）| 开关绿块（第3块 61×61）| C render.c:854-860 实锤 4 块渐变圆角橙/紫/绿/蓝 |
+| `popup_panel.png` (320×80) | `spak_res/popup.png` | 暂未用于面板（该图实为 4 色按钮条，非面板皮肤）| 审计：原版 dlg.png 面板位图从未定位，面板暂保留程序化米色渐变 fallback |
+
+实现：`asset.rs::blit_9slice()` 通用九宫格（边距 8/16/8/16），Difficulty 8 按钮 + GameSet/Settings/NewGame/Exit/Stats 按钮全部换成原版皮肤。棋子尺寸改用原版真值 `格宽×0.59 / 格高×0.82`（C render.c:10535，旧 0.92 自创大 13%）。
+
+**诚实边界**：弹窗面板皮肤（原版 dlg.png）仍未定位，保留自绘米色渐变 fallback；所有文字图集仍为 PIL 用原版字体自烘焙（原版 32 个 text_atlas 存在但未逐字替换）；终局横幅/复盘条颜色无原版截图证据自绘。这些是本轮未覆盖的"皮肤自创"残留，不包装成已对齐。
