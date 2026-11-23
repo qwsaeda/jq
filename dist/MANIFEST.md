@@ -16,6 +16,15 @@
   (★ R23-P1: P1 批次修复 (OOME 守卫/flip 界检/n 语义/注释漂移) 重编 2026-11-17, 旧基准 790fb19a/2bf57a5b/25667502/59465d97 全过期)
 - 64 位 so: `rev64/forward/src_rs/dist/libjunqi_rs.so` (R18 渲染修复后, make so 0 告警)
 
+## Rust 正向交付物基准（★ 2026-11-23 补录，关闭"MANIFEST 无 Rust APK 基准"边界）
+| 项 | 值 |
+|---|---|
+| APK | `dist/phase_rs_rust.apk` md5 = **763bc0d4d3f6be114ce9e91ea7837f96**（27MB，包名 `com.qwsaeda.junqirs`） |
+| arm64 so（APK 内） | `lib/arm64-v8a/libjunqi.so` md5 = **f1ea43571655e4f644e36de5a1e7d260**（Rust `src_rs_rust` 交叉编译，14 `Java_com_qwsaeda_App_*`） |
+| 签名 | v1+v2+v3 true（apksigner verify 实锤，1 signer） |
+| 设备对账判据 | `rust_all.sh --device` 以**本 APK 内 so** 为基准比对设备装机 so（并发编译时本地 target/so 会刷新，不作基准） |
+| 真机实证 | 10.0.182.152 全判据 PASS：GPU `render_ok` + `jq.render_size == wm size` + 走子/悔棋/终局/重进/切后台回前台 + 0 Fatal |
+
 ## 包名口径注 (★ R21 P1-1 登记)
 - 4 阶段 apk 包名 = **com.cnvcs 旧口径** (dec_dual 树, 演进链 `com.cnvcs → com.zxj → com.qwsaeda` 的起点)
 - 红线规范: 逆向 app = com.zxj.junqirs / 正向 app = com.qwsaeda.junqirs
