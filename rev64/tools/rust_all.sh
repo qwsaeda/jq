@@ -25,6 +25,14 @@ done
 
 fail=0
 log(){ echo "[rust_all] $*"; }
+# ★ ROUND_02 D2-01/02/03 修复：cargo test 结果统一严谨判据——
+#   旧 `echo "$T"|grep -q 'test result: ok'` 管道吞退出码 + 子串匹配（0 passed/单binary失败）假 PASS。
+#   改为：捕获命令真退出码 + 排 FAILED/error + ok 且 passed>0，三者一致才 PASS。
+test_ok(){ local out=$1 rc=$2
+  [ "$rc" -eq 0 ] || return 1
+  echo "$out" | grep -qE 'test result: FAILED|error\[' && return 1
+  echo "$out" | grep -qE 'test result: ok\. [1-9][0-9]* passed'
+}
 
 log "=== [1/4] cargo test --release（全测试）==="
 T=$(cd "$RUST" && cargo test --release 2>&1); TEST_RC=$?
@@ -73,13 +81,13 @@ if [ "$QUICK" = 0 ]; then
   # ★ P0-1 根因修复：原版真值表直接测生产 ai::ai_score（篡改生产函数必检出）
   log "=== [4a] ai_score_orig_bridge（原版154case→生产ai::ai_score，P0-1根因）==="
   python3 "$WS/rev64/tools/gen_ai_score_bridge_test.py" >/dev/null 2>&1
-  BT=$(cd "$RUST" && cargo test --release --test ai_score_orig_bridge 2>&1)
-  echo "$BT" | grep -q 'test result: ok' && log "PASS 生产ai_score对齐原版真值" || { echo "$BT" | tail -8; log "FAIL 生产ai_score桥接测试"; fail=1; }
+  BT=$(cd "$RUST" && cargo test --release --test ai_score_orig_bridge 2>&1); BT_RC=$?
+  test_ok "$BT" "$BT_RC" && log "PASS 生产ai_score对齐原版真值" || { echo "$BT" | tail -8; log "FAIL 生产ai_score桥接测试"; fail=1; }
   # ★ 轮6：rule_probe_bridge —— 补 rprobe 缺失的 11 个 case（A2/D2/E3-E9/F3/G1），
   #   64 位真值直接测生产规则函数，消除"生产规则在这 11 场景无判据"的盲区
   log "=== [4c] rule_probe_bridge（原版11 case→生产规则函数）==="
-  RP=$(cd "$RUST" && cargo test --release --test rule_probe_bridge 2>&1)
-  echo "$RP" | grep -q 'test result: ok' && log "PASS 生产规则对齐原版11 case（rprobe 补盲）" || { echo "$RP" | tail -8; log "FAIL rule_probe_bridge"; fail=1; }
+  RP=$(cd "$RUST" && cargo test --release --test rule_probe_bridge 2>&1); RP_RC=$?
+  test_ok "$RP" "$RP_RC" && log "PASS 生产规则对齐原版11 case（rprobe 补盲）" || { echo "$RP" | tail -8; log "FAIL rule_probe_bridge"; fail=1; }
   # ★ 轮8：弹窗配色原版真值校验（UI 元素非自创色值，取自原版 datah 渲染截图实采样）
   log "=== [4d] ui_offline_check（先生成PNG）+ ui_color_check/ui_icon_pos_check（后校验）==="
   # ★ ROUND_01 D2-02 修复：先跑 ui_offline_check 生成 /tmp/opencode/ui_offline/*.png，
@@ -93,8 +101,8 @@ if [ "$QUICK" = 0 ]; then
   [ $GC_RC -eq 0 ] && log "PASS $(echo "$GC" | tail -1)" || { echo "$GC"; log "FAIL geometry_const_check"; fail=1; }
   # ★ 轮13：ai_pick 选着决策真值（C jni_bridge.c:309 逐分支）— 补"ai_score 对但选着错"盲区
   log "=== [4e] ai_pick_decision_check（C 选着语义→生产 ai_pick）==="
-  AP=$(cd "$RUST" && cargo test --release --test ai_pick_decision_check 2>&1)
-  echo "$AP" | grep -q 'test result: ok' && log "PASS 生产ai_pick选着对齐C语义（6分支）" || { echo "$AP" | tail -8; log "FAIL ai_pick_decision_check"; fail=1; }
+  AP=$(cd "$RUST" && cargo test --release --test ai_pick_decision_check 2>&1); AP_RC=$?
+  test_ok "$AP" "$AP_RC" && log "PASS 生产ai_pick选着对齐C语义（6分支）" || { echo "$AP" | tail -8; log "FAIL ai_pick_decision_check"; fail=1; }
   # ★ P2-9 口径修正：不写死 case 数（脚本随审计增补，历史 950→272 漂移造成输出与判据不符）
   log "=== [4b] rust_geom_check（几何6函数，case 数见脚本输出）+ rp_desktop_compare（32/64双端）==="
   G=$(python3 "$WS/rev64/tools/rust_geom_check.py" 2>&1); GR=$?

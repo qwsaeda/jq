@@ -86,19 +86,20 @@ case "$MODE" in
     ;;
   status)
     log "审计流水线进度（目标 $ROUNDS 轮 × $PER 候选）"
-    local done=0 total_true=0
+    done=0; total_true=0
     for r in $(seq 1 "$ROUNDS"); do
       f="$AUDIT/ROUND_$(printf '%02d' $r).md"
       if [ -f "$f" ]; then
         done=$((done+1))
-        n=$(grep -cE '^\| *(R|[0-9]+) *\|' "$f" 2>/dev/null || echo 0)
+        # ★ ROUND_02 D2-08：候选行格式为 `| D1-01 |` / `| R-01 |`，旧正则只数撤回行导致个位数
+        n=$(grep -cE '^\| *[A-Z][0-9]+-[0-9]+ *\|' "$f" 2>/dev/null || echo 0)
         log "ROUND $(printf '%02d' $r): 已产出 ($n 候选行)"
       fi
     done
     log "完成 $done/$ROUNDS 轮"
     ;;
   verify)
-    local bad=0
+    bad=0
     for r in $(seq 1 "$ROUNDS"); do
       f="$AUDIT/ROUND_$(printf '%02d' $r).md"
       [ -f "$f" ] && verify_round "$f" || bad=$((bad+1))

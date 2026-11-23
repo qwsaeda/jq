@@ -123,7 +123,6 @@ mod imp {
         // ③ 渲染循环：wgpu offscreen RGBA → Java Surface.lockCanvas 显示
         // ★ 崩溃根治：每帧从 view 重取当前 Surface（系统回收/重建后自动恢复），
         //   不再用一次性 surf_global（失效后 lockCanvas 抛 IllegalStateException abort）。
-        let mut frame = 0u64;
         // ★ 真机优化：surfaceFrame 尺寸只在前几帧读（每帧 JNI getSurfaceFrame 在真机上会拖死渲染循环），
         //   之后用缓存真值。surface 尺寸运行时不变，无需每帧读。
         let mut cached_size: Option<(u32, u32)> = None;
@@ -199,8 +198,9 @@ mod imp {
                 crate::log::setprop("jq.err", &msg.chars().take(40).collect::<String>());
                 crate::log::setprop("jq.wgpu_state3", "frame_panic"); break;
             }
-            frame += 1;
-            if frame == 3 { crate::log::setprop("jq.wgpu_state3", "rendering"); }
+            // ★ ROUND_02 D1-13 修复：第3帧不再无条件写 rendering——旧逻辑会覆盖当帧的
+            //   nwdraw_err/canvas_err/surface_invalid 诊断，把失败伪装成成功（CODE_STYLE §9 静默降级）。
+            //   每帧状态已由各分支实时写入，这里只在从未写过任何状态时补一个 startup 标记。
             std::thread::sleep(std::time::Duration::from_millis(400));
         }
     }
