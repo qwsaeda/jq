@@ -63,6 +63,14 @@ mod android_impl {
         let h = G_RENDER_H.load(Acquire);
         ((w.max(1)) as u32, (h.max(1)) as u32)
     }
+    /// 渲染线程把 surfaceFrame 真值写回，供 OnTouch 归一化使用（真机 OnGraphChange 不回调时唯一真值源）
+    pub(crate) fn set_render_size(w: u32, h: u32) {
+        use std::sync::atomic::Ordering::Release;
+        if w > 0 && h > 0 {
+            G_RENDER_W.store(w as i32, Release);
+            G_RENDER_H.store(h as i32, Release);
+        }
+    }
     /// 走子计数（刷新画面用）
     static G_MOVES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     /// 选中格（审计 A8：替代 static mut SEL，避免竞态）
@@ -990,3 +998,8 @@ pub(crate) use android_impl::render_size;
 #[cfg(not(target_os = "android"))]
 #[allow(dead_code)] // 仅 android 渲染线程消费；桌面保留签名供静态门禁
 pub(crate) fn render_size() -> (u32, u32) { (900, 1600) }
+#[cfg(target_os = "android")]
+pub(crate) use android_impl::set_render_size;
+#[cfg(not(target_os = "android"))]
+#[allow(dead_code)]
+pub(crate) fn set_render_size(_w: u32, _h: u32) {}

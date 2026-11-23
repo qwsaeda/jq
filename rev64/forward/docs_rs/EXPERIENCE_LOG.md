@@ -7416,3 +7416,36 @@ GPU `render_ok`、非黑 98.9% / 340 色，`rust_all.sh --device` 全 PASS。
 **教训**：① 错误必须保留完整文本，`Err(_) => "failed"` 会永久掩盖可修根因；
 ② surface 能创建/能 present 不等于出屏，必须像素级验证（亮红清屏测试）；
 ③ 新属性名/新文件在该设备被 selinux 拒写，诊断优先用已有 logcat tag 或已存在的属性。
+
+## 2026-11-23 首次真机（HONOR MLY-AN00 / arm64 / Android 17）实测 — 模拟器假绿终结
+**接法**：真机在 165 电脑，USB `adb tcpip 5555` → 设备 wlan0 `10.0.190.183:5555`（跨网段但可达），
+手机端确认 USB 调试授权后 `adb connect` 成功。地址固化在 `rev64/tools/real_device.sh`。
+
+**模拟器（10.0.152 / houdini）掩盖的两个真机必崩问题**：
+1. **SIGBUS 指针层级错**（决定性）：`wgpu_thread.rs` 里 `env as *mut _ as *mut _` 把 `&mut JNIEnv`
+   转成裸指针传给 `ANativeWindow_fromSurface`，层级错 → 真机 PAC 直接跳垃圾地址
+   `fault addr 0x87a10b072f464641`，backtrace #01-#03 全在 `android_view_Surface_getSurface`。
+   **修**：用 `env.get_raw()` 才是 NDK 要求的 JNIEnv*。（模拟器侥幸不崩 = 典型假绿）
+2. **surfaceFrame 尺寸没写回原子量**：真机 `OnGraphChange` 同样不回调，`render_size()` 一直默认
+   900×1600，而真机 view 是 1236×2664 → OnTouch 归一化全错（tap 无反应）。
+   **修**：渲染线程把 `SurfaceHolder.getSurfaceFrame()` 真值写回 `G_RENDER_W/H`（新增 `set_render_size`）。
+
+**真机环境限制（非 app 问题）**：
+- Android 17 拒绝写 `jq.*` 私有属性（dmesg: Failed to set property）→ 属性判据在真机不可用。
+- logcat 被 HKS 加密，adb 读不到明文 → 诊断走不通 logcat。
+- **adb input 在这台真机完全无效**（BACK / 状态栏下拉 / tap 全无响应，屏幕 Awake 未锁）→
+  输入链属设备/环境层问题，与之前 152 的 nemuinput 卡死同类。**所以真机交互判据无法执行**，
+  但 app 进程稳定 + 画面正常出图（棋盘/棋子/图标，对照 orig_game_real.png 一致）。
+
+**真机出屏**：默认 offscreen GPU render + readback → 现改 **ANativeWindow_lock 直写像素**
+（`log.rs::native_window_draw`，绕开 Java lockCanvas — 真机 Android 17 BLAST 下 lockCanvas 易失效）。
+真机截图 1236×2664 非黑 98.7% / 9743 色，棋盘完整；对照原版 orig_game_real.png 视觉一致。
+wgpu window surface 直出屏开关在真机 ARM64 上仍黑屏（present 链不通），保持默认 offscreen。
+
+**判据**：模拟器 `rust_all.sh --device` 仍 32 项全 PASS（无回归）；真机用 `real_device.sh realjudge`
+（进程存活 + 截图像素 + tombstone 增量，不依赖属性），三项 PASS。so `d056470b`。
+
+**教训固化**：
+① 模拟器不崩 ≠ 真机不崩——JNI 指针层级、PAC、SELinux 属性、BLAST 都是真机专有雷区；
+② 非黑比/色彩数只能证"有画面"，不能证"交互可用"，更不能证视觉对齐（必须对照 orig 截图）；
+③ 真机 adb input 失效时，交互判据只能标环境受限，不能假装 PASS。

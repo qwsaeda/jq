@@ -13,6 +13,50 @@ mod imp {
         fn __system_property_get(name: *const c_char, value: *mut c_char) -> i32;
         fn ANativeWindow_fromSurface(env: *mut std::ffi::c_void, surface: jni::sys::jobject) -> *mut std::ffi::c_void;
         fn ANativeWindow_release(window: *mut std::ffi::c_void);
+        fn ANativeWindow_setBuffersGeometry(window: *mut std::ffi::c_void, w: i32, h: i32, format: i32) -> i32;
+        fn ANativeWindow_lock(window: *mut std::ffi::c_void, buffer: *mut ANativeWindow_Buffer, in_out_dirty: *mut std::ffi::c_void) -> i32;
+        fn ANativeWindow_unlockAndPost(window: *mut std::ffi::c_void) -> i32;
+    }
+    /// ANativeWindow_Buffer（NDK 结构体，共享内存像素缓冲）
+    #[repr(C)]
+    #[allow(non_camel_case_types)]
+    pub struct ANativeWindow_Buffer {
+        pub width: i32,
+        pub height: i32,
+        pub stride: i32,
+        pub format: i32,
+        pub bits: *mut std::ffi::c_void,
+        // 余下字段 reserved[6]，我们只用前 5 个；分配时给足空间
+        pub reserved: [u32; 6],
+    }
+    /// 原生直写像素到 ANativeWindow（替代 Java lockCanvas —— 真机 Android 17 BLAST 下 lockCanvas 持续失败）
+    /// rgba 为 RGBA8888，按 w×h 缩放拷入 window buffer（支持 RGBA_8888 / RGBX_8888）
+    pub unsafe fn native_window_draw(window: *mut std::ffi::c_void, rgba: &[u8], w: i32, h: i32) -> i32 {
+        const WINDOW_FORMAT_RGBA_8888: i32 = 1;
+        if window.is_null() { return -1; }
+        ANativeWindow_setBuffersGeometry(window, w, h, WINDOW_FORMAT_RGBA_8888);
+        let mut buf = std::mem::zeroed::<ANativeWindow_Buffer>();
+        if ANativeWindow_lock(window, &mut buf, std::ptr::null_mut()) != 0 { return -2; }
+        let bw = buf.width.max(1) as usize;
+        let bh = buf.height.max(1) as usize;
+        let stride = buf.stride.max(1) as usize;
+        let bits = buf.bits as *mut u8;
+        if bits.is_null() { ANativeWindow_unlockAndPost(window); return -3; }
+        for y in 0..bh.min(h.max(0) as usize) {
+            let sy = (y as f32 / bh as f32 * h as f32) as usize;
+            for x in 0..bw.min(w.max(0) as usize) {
+                let sx = (x as f32 / bw as f32 * w as f32) as usize;
+                let si = (sy * w as usize + sx) * 4;
+                if si + 3 >= rgba.len() { continue; }
+                let di = y * stride * 4 + x * 4;
+                // window RGBA_8888 小端 = R,G,B,A 字节序，与 rgba 直接一致
+                *bits.add(di) = rgba[si];
+                *bits.add(di + 1) = rgba[si + 1];
+                *bits.add(di + 2) = rgba[si + 2];
+                *bits.add(di + 3) = 255;
+            }
+        }
+        ANativeWindow_unlockAndPost(window)
     }
     /// 写系统属性（adb getprop 可读，houdini 转译下比 logcat 可靠）
     pub fn setprop(name: &str, value: &str) {
@@ -81,7 +125,8 @@ mod imp {
     pub fn error(msg: &str) { log_buf(ANDROID_LOG_ERROR, msg); }
 }
 #[cfg(target_os = "android")]
-pub use imp::{error, getprop, hook_triggered, info, setprop, surface_to_window, window_release, write_result};
+#[cfg(target_os = "android")]
+pub use imp::{error, getprop, hook_triggered, info, native_window_draw, setprop, surface_to_window, window_release, write_result};
 #[cfg(not(target_os = "android"))]
 pub fn info(_msg: &str) {}
 #[cfg(not(target_os = "android"))]

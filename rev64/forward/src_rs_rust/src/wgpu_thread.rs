@@ -82,7 +82,10 @@ mod imp {
                     let valid = env.call_method(&so, "isValid", "()Z", &[]).ok().and_then(|v| v.z().ok()).unwrap_or(false);
                     if valid {
                         // ANativeWindow_fromSurface 拿强引用，存为裸指针独立于 local frame 存活
-                        got_window = crate::log::surface_to_window(env as *mut _ as *mut _, so.into_raw());
+                        // ★ 真机 SIGBUS 根因：旧 `env as *mut _ as *mut _` 把 &mut JNIEnv 层级转错，
+                        //   ANativeWindow_fromSurface 拿到垃圾 JNIEnv* → 真机 PAC 直接跳飞。
+                        //   get_raw() 才是 NDK 要求的 JNIEnv*（模拟器侥幸没崩，真机必崩）。
+                        got_window = crate::log::surface_to_window(env.get_raw() as *mut std::ffi::c_void, so.into_raw());
                     }
                     if env.exception_check().unwrap_or(false) { let _ = env.exception_clear(); }
                 }
@@ -113,14 +116,17 @@ mod imp {
         crate::log::setprop("jq.wgpu_state3", "device_unneeded");
         // ★ 不再缓存 Surface global ref：系统回收/重建后旧 ref 失效会让 lockCanvas abort。
         //   改为每帧从 view 重取当前 Surface（见下方渲染循环）。
-        if !crate::render::gpu::surface_mode() {
-            crate::log::window_release(window); // 释放轮询时的临时 ANativeWindow 引用
-        } // surface 模式由 GpuRenderer 持有并释放
+        // ★ 真机 Android 17：保留 window 供每帧 native_window_draw 直写像素（BLAST 兼容）。
+        //   surface 模式已由 GpuRenderer 持有同一 window；offscreen 模式由本线程持有，退出时释放。
+        //   旧实现在此 window_release → 每帧只能走 Java lockCanvas（真机持续失败→画面静止）。
 
         // ③ 渲染循环：wgpu offscreen RGBA → Java Surface.lockCanvas 显示
         // ★ 崩溃根治：每帧从 view 重取当前 Surface（系统回收/重建后自动恢复），
         //   不再用一次性 surf_global（失效后 lockCanvas 抛 IllegalStateException abort）。
         let mut frame = 0u64;
+        // ★ 真机优化：surfaceFrame 尺寸只在前几帧读（每帧 JNI getSurfaceFrame 在真机上会拖死渲染循环），
+        //   之后用缓存真值。surface 尺寸运行时不变，无需每帧读。
+        let mut cached_size: Option<(u32, u32)> = None;
         loop {
             if STOP.load(Ordering::SeqCst) { break; }
             // ★ JNI 异常安全：本线程 attach JVM 后长期运行，上一帧若某次 JNI 调用抛异常
@@ -133,10 +139,14 @@ mod imp {
                 //   但真机实证 App.OnGraphChange 未被回调（jq.graph_size=NONE，smali 链断裂），
                 //   故每帧直接从 SurfaceHolder.getSurfaceFrame() 读真值——不依赖回调，
                 //   非 900×1600 屏幕也不会被拉伸/留黑边（C da36d6bc 同类根因）。
-                let (rw, rh) = super::surface_frame_size(&mut env, &view).unwrap_or_else(crate::jni::render_size);
-                if frame == 0 {
-                    crate::log::setprop("jq.render_size", &format!("{}x{}", rw, rh));
-                }
+                let (rw, rh) = if let Some(s) = cached_size { s } else {
+                    let s = super::surface_frame_size(&mut env, &view).unwrap_or_else(crate::jni::render_size);
+                    cached_size = Some(s);
+                    // ★ 真机 OnGraphChange 不回调 → 写回原子量供 OnTouch 归一化（真机 1236×2664 触摸必需）
+                    crate::jni::set_render_size(s.0, s.1);
+                    crate::log::setprop("jq.render_size", &format!("{}x{}", s.0, s.1));
+                    s
+                };
                 let rgba = {
                     let (board, screen, stats) = match crate::jni::board_snapshot() { Some(b) => b, None => return };
                     // ★ GPU 优先：wgpu render pass 直接按 quad 列表画棋盘/棋子/UI；
@@ -168,12 +178,12 @@ mod imp {
                             //   旧实现只在 frame==3 写一次 rendering、失败才写 err →
                             //   一次偶发失败就把属性永久卡在 canvas_err（画面其实正常），判据假 FAIL。
                             if crate::render::gpu::surface_mode() {
-                                // wgpu 已直接 present 到 ANativeWindow，禁止 Java Canvas 再写同一 Surface
+                                // wgpu 已直接 present 到 ANativeWindow，禁止再写同一 Surface
                                 crate::log::setprop("jq.wgpu_state3", "surface_presented");
-                            } else if crate::canvas::draw_rgba_to_surface(env, surface, &rgba, rw as i32, rh as i32).is_ok() {
-                                crate::log::setprop("jq.wgpu_state3", "rendering");
                             } else {
-                                crate::log::setprop("jq.wgpu_state3", "canvas_err");
+                                // ★ 真机 Android 17：ANativeWindow_lock 直写像素（绕开 Java lockCanvas BLAST 失败）
+                                let rc = unsafe { crate::log::native_window_draw(window, &rgba, rw as i32, rh as i32) };
+                                crate::log::setprop("jq.wgpu_state3", if rc >= 0 { "rendering" } else { "nwdraw_err" });
                             }
                         } else {
                             crate::log::setprop("jq.wgpu_state3", "surface_invalid");
