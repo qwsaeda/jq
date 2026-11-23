@@ -148,7 +148,7 @@
 | 构建假绿（陈旧产物） | P1 | rebuild_rust_apk 无 -e、cargo/apktool rc 不查、产物不先删→编译失败仍打旧 so/apk 报成功 | ✅ 修：rm 产物+PIPESTATUS rc 判定 |
 | so_link_check 假绿 | P1 | 100 个非 GL UND 0 核验报 PASS（libc 缓存空） | ✅ 修：非 GL UND 缺失一律 FAIL + 补 libdl/libm 库表 + __sF 良性豁免（真机已跑通）；门禁真核验 99+1 PASS |
 | so 哈希对账不阻断 | P2 | 对账 FAIL 仅 log 仍 exit 0 | ✅ 修：失配 exit 1 |
-| s_native_ok 空守卫 | P2 | 12 处 if-gtz 目标=紧邻下一条=空分支，so 加载失败仍调 native 崩 | ⚠️ 已知边界：正常 so 在位无影响；改 dex 控制流风险高于收益，记录不动 |
+| s_native_ok 空守卫 | P2 | 12 处 if-gtz 目标=紧邻下一条=空分支，so 加载失败仍调 native 崩 | ✅ 修（2026-11-23）：`patch_rust_app_guards.sh` 幂等补 12 处早退（按方法返回类型 V→return-void / Z→return 0 / 对象→return-object null）；rebuild 真机全判据 PASS（so f6aa9c） |
 | deserialize 整数截断 | P2 | 256→as u8=0、257→1 静默接受越域枚举；revealed="2" 当 false | ✅ 修：pu8 严格范围 + revealed 严格 0/1 + 回归测试 |
 | WGPU 跨重建不释放 | P2 | WGPU 静态持有，OnDestroy 不清→旧 device/window 驻留，新 Surface 建不出 | ✅ 修：OnDestroy take() 触发 Drop 释放 |
 | Surface 轮询局部引用泄漏 | P2 | 150 轮×2~3 JObject 局部引用逼近 ART 512 上限 | ✅ 修：轮询体 with_local_frame(8) |
