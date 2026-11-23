@@ -45,6 +45,16 @@ pub fn touch_base_coord(vx: i32, vy: i32, view_w: i32, view_h: i32) -> (f32, f32
     ViewTransform::new(view_w, view_h).to_base(vx as f32, vy as f32)
 }
 
+
+/// 棋子正面椭圆外形逆平方半径（C piece atlas 真值）。CPU 合成(asset.rs)与 GPU 纹理遮罩(gpu.rs)
+/// 必须共用此常量——ROUND_01 D4-06 抓出旧版两处各写 0.22/0.24 魔数，改一处漏一处。
+pub const PIECE_ELLIPSE_INV_A: f32 = 0.22;
+pub const PIECE_ELLIPSE_INV_B: f32 = 0.24;
+#[inline]
+pub fn in_piece_ellipse(nx: f32, ny: f32) -> bool {
+    ((nx - 0.5).powi(2) / PIECE_ELLIPSE_INV_A + (ny - 0.5).powi(2) / PIECE_ELLIPSE_INV_B) < 1.0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -255,7 +255,7 @@ mod imp {
                     let nx = px as f32 / pw as f32;
                     let ny = py as f32 / ph as f32;
                     let in_piece = if hidden { true }
-                        else { ((nx - 0.5).powi(2) / 0.22 + (ny - 0.5).powi(2) / 0.24) < 1.0 };
+                        else { crate::render::coord::in_piece_ellipse(nx, ny) };
                     if !in_piece { continue; }
                     let di = (dy * self.w + dx) * 4;
                     let ax = (sc * cell_w + px * cell_w / pw).min(aw.saturating_sub(1));

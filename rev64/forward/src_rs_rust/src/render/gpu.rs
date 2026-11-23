@@ -324,7 +324,7 @@ impl GpuRenderer {
                     let nx = px as f32 / cw as f32;
                     let ny = py as f32 / ch as f32;
                     if front {
-                        let inside = ((nx - 0.5).powi(2) / 0.22 + (ny - 0.5).powi(2) / 0.24) < 1.0;
+                        let inside = super::coord::in_piece_ellipse(nx, ny);
                         let bright = rgba[i-3] as u32 + rgba[i-2] as u32 + rgba[i-1] as u32 > 120;
                         if !inside || !bright { rgba[i] = 0; }
                     } else if back && py >= ch.saturating_sub(3) {
