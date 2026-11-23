@@ -23,19 +23,17 @@ TOL = 6
 
 
 def check_menu_icons():
-    """★ 轮14：对局态 ☰/↩ 用真图标（imen_hamburger_atlas）而非青蓝方块。
-    真图标有描边/渐变 → 区域青蓝色阶数 ≥6；旧纯色方块只有 1 种色。"""
-    im = Image.open(f"{OUT}/game.png").convert("RGB")
-    px = im.load()
-    shades = set()
-    for y in range(730, 790):
-        for x in range(245, 295):  # ☰ 图标区 (view 270,750 附近)
-            r, g, b = px[x, y]
-            if b > 150 and g > 120 and b >= r:  # 青蓝色系像素
-                shades.add((r // 16, g // 16, b // 16))
-    ok = len(shades) >= 6
-    print(f"{'PASS' if ok else 'FAIL'} 对局☰/↩用真图标(非青蓝方块): {len(shades)} 色阶 >= 6")
-    return 0 if ok else 1
+    """★ 正向判据：对局态 ☰/↩ 图标【像素位置】与原版截图真值对齐（Δ≤25px @900基准）。
+    取代旧的"色阶≥6"判据——后者只证用了真图标、不证画对位置，
+    图标压到棋子上（y 偏 250px）照样 PASS（CODE_STYLE §15 第四型假绿，用户实锤）。
+    位置判据在 900×1600 与 1236×2664 上都能抓错位。"""
+    import subprocess
+    r = subprocess.run(
+        ["python3", "/disk/workspaces/jq/rev64/tools/ui_icon_pos_check.py",
+         "--render", f"{OUT}/game.png"],
+        capture_output=True, text=True)
+    print(r.stdout.strip())
+    return r.returncode
 
 
 def main():

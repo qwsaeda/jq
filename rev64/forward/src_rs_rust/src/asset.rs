@@ -275,60 +275,60 @@ mod imp {
         }
     }
 
-    /// 弹窗文字：从 1 列×N 行 atlas 取指定行，按 720 基准矩形贴图（sx/sy = 画布/720,画布/1280）
+    use crate::render::coord::ViewTransform;
+
+    /// base(x,y,w,h) rect → 画布像素（唯一变换：720 基准等比 + letterbox，CODE_STYLE 正向真值）
+    #[inline]
+    fn base_rect(vt: &ViewTransform, x: f32, y: f32, w: f32, h: f32) -> (usize, usize, usize, usize) {
+        let (vx, vy) = vt.to_view(x, y);
+        (vx.max(0.0) as usize, vy.max(0.0) as usize,
+         (w * vt.s).max(1.0) as usize, (h * vt.s).max(1.0) as usize)
+    }
+
+    /// 弹窗文字：从 1 列×N 行 atlas 取指定行，按 720 基准矩形贴图（几何经 vt 统一变换）
     #[allow(clippy::too_many_arguments)]
     fn text_rows<T: DrawTarget>(t: &mut T, tex: Tex, tex_h: usize,
-                                rows: &[(usize, f32, f32, f32, f32)], sx: f32, sy: f32) {
+                                rows: &[(usize, f32, f32, f32, f32)], vt: &ViewTransform) {
         let rh = tex_h / rows.iter().map(|r| r.0).max().unwrap_or(0).saturating_add(1).max(1);
         let rh = if rh == 0 { tex_h.max(1) } else { rh };
         for &(idx, x, y, dw, dh) in rows {
             let sy0 = idx * rh;
             if sy0 >= tex_h { continue; }
             let (tw, _) = match texture_rgba(tex) { Some((_, w, _)) => (*w as usize, 0), None => continue };
+            let (dx, dy, dw2, dh2) = base_rect(vt, x, y, dw, dh);
             t.blit(tex, 0, sy0 as u32, tw as u32, rh.min(tex_h - sy0) as u32,
-                   (x * sx) as usize, (y * sy) as usize, (dw * sx) as usize, (dh * sy) as usize,
-                   [255, 255, 255, 255]);
+                   dx, dy, dw2, dh2, [255, 255, 255, 255]);
         }
     }
 
     /// 主菜单画面：士兵背景 + 2 大按钮 + 3 小按钮 + 房子（几何与 ui.rs 触摸命中同源）
     fn build_menu<T: DrawTarget>(t: &mut T, w: usize, h: usize) {
         if let Some(&(_, bw, bh)) = texture_rgba(Tex::MenuBg) {
-            // ★ 轮7 结论：保持原样（直接铺满 0..h）——之前的 +68px 偏移配准实验【已回滚】。
-            //   根因分析：orig_main_real.png 截图本身被纵向二次缩放过（按钮贴图同一资源，
-            //   截图实测人机按钮 y[1078,1191] 高113，而 datah 几何真值 y[1084,1179] 高95、
-            //   我的渲染 y[1051,1176] 高125 与真值同量级）。用失真的截图配准出的 +68px 偏移
-            //   会破坏真实设备显示（真实设备按钮位置文档真值已验证 Δ≤2px）。
-            //   故：背景/按钮维持 datah 真值基准，不按失真截图调整。
+            // 背景美术资源铺满画布（不随基准变换，自适应任意比例）
             t.blit(Tex::MenuBg, 0, 0, bw, bh, 0, 0, w, h, [255, 255, 255, 255]);
         }
-        let k = w as f32 / 900.0; // view 900系 → 画布
-        // ★ 轮12 画点同源：大按钮绘制直接用 ui.rs 命中常量（720基准 ×1.25 = view 900系）
+        // ★ 正向真值：ui.rs MENU_BTN_* 均为 720×1280 基准（datah/截图实测），
+        //   统一经 ViewTransform 等比+居中变换，删除旧的 ×1.25/×kx/×ky 私有换算。
+        let vt = ViewTransform::new(w as i32, h as i32);
         if let Some(&(_, bw, _bh)) = texture_rgba(Tex::MenuBig) {
             let half = bw / 2;
             for (i, r) in [crate::ui::MENU_BTN_HUMAN, crate::ui::MENU_BTN_TWOPLAYER].iter().enumerate() {
-                t.blit(Tex::MenuBig, (i * half as usize) as u32, 0, half, _bh,
-                       ((r.x as f32 * 1.25) * k) as usize, ((r.y as f32 * 1.25) * k) as usize,
-                       ((r.w as f32 * 1.25) * k) as usize, ((r.h as f32 * 1.25) * k) as usize, [255,255,255,255]);
+                let (dx, dy, dw, dh) = base_rect(&vt, r.x as f32, r.y as f32, r.w as f32, r.h as f32);
+                t.blit(Tex::MenuBig, (i * half as usize) as u32, 0, half, _bh, dx, dy, dw, dh, [255,255,255,255]);
             }
         }
         if let Some(&(_, sw, sh)) = texture_rgba(Tex::MenuSmall) {
             let seg = sw / 3;
-            // ★ 轮12 画点同源：小按钮绘制直接用 ui.rs 命中常量（720基准 ×0.8 转 view 900系），
-            //   消除旧的 view 系硬编码 (215,469,727)/(214,131)——两套各自维护易漂移。
             let small = [crate::ui::MENU_BTN_NET, crate::ui::MENU_BTN_LOCAL, crate::ui::MENU_BTN_FOUR];
             for (i, r) in small.iter().enumerate() {
-                t.blit(Tex::MenuSmall, i as u32 * seg, 0, seg, sh,
-                       ((r.x as f32 * 1.25) * k) as usize, ((r.y as f32 * 1.25) * k) as usize,
-                       ((r.w as f32 * 1.25) * k) as usize, ((r.h as f32 * 1.25) * k) as usize, [255,255,255,255]);
+                let (dx, dy, dw, dh) = base_rect(&vt, r.x as f32, r.y as f32, r.w as f32, r.h as f32);
+                t.blit(Tex::MenuSmall, i as u32 * seg, 0, seg, sh, dx, dy, dw, dh, [255,255,255,255]);
             }
         }
         if let Some(&(_, hw, hh)) = texture_rgba(Tex::House) {
-            // ★ 画点同源：房子绘制用 ui.rs MENU_BTN_HOUSE（720基准 ×1.25）
             let r = crate::ui::MENU_BTN_HOUSE;
-            t.blit(Tex::House, 0, 0, hw, hh,
-                   ((r.x as f32 * 1.25) * k) as usize, ((r.y as f32 * 1.25) * k) as usize,
-                   ((r.w as f32 * 1.25) * k) as usize, ((r.h as f32 * 1.25) * k) as usize, [255,255,255,255]);
+            let (dx, dy, dw, dh) = base_rect(&vt, r.x as f32, r.y as f32, r.w as f32, r.h as f32);
+            t.blit(Tex::House, 0, 0, hw, hh, dx, dy, dw, dh, [255,255,255,255]);
         }
     }
 
@@ -339,12 +339,11 @@ mod imp {
     /// 旧的纯深灰面板 [45,45,45] 是瞎渲染，本 helper 统一替换。
     #[allow(clippy::too_many_arguments)]
     fn popup_shell<T: DrawTarget>(t: &mut T, w: usize, h: usize,
-                                  px: f32, py: f32, pw: f32, ph: f32, sx: f32, sy: f32) {
+                                  px: f32, py: f32, pw: f32, ph: f32, vt: &ViewTransform) {
         // ① 全屏模态遮罩（黑 alpha 0.35）
         t.dim(0, 0, w, h, 255 * 65 / 100, 255); // dim(num,den) → RGB×num/den，65%=压暗到35%
-        // ② 米色渐变面板三段（0-15% 顶 / 15-85% 中 / 85-100% 底）
-        let x0 = (px * sx) as usize; let y0 = (py * sy) as usize;
-        let pw2 = (pw * sx) as usize; let ph2 = (ph * sy) as usize;
+        // ② 米色渐变面板三段（0-15% 顶 / 15-85% 中 / 85-100% 底）— 几何经 vt 统一变换
+        let (x0, y0, pw2, ph2) = base_rect(vt, px, py, pw, ph);
         let bands: [(f32, f32, [u8;3]); 3] = [
             (0.0, 0.15, [228,212,183]), (0.15, 0.85, [207,180,132]), (0.85, 1.0, [176,151,113]),
         ];
@@ -354,7 +353,7 @@ mod imp {
             t.fill(x0, by0, pw2, by1 - by0, [c[0], c[1], c[2], 255]);
         }
         // ③ 深色细边框（2px，原版面板轮廓）
-        let bd = (2.0 * sx) as usize;
+        let bd = (2.0f32 * vt.s).max(1.0) as usize;
         t.fill(x0, y0, pw2, bd, [89,71,46,255]);
         t.fill(x0, y0 + ph2 - bd, pw2, bd, [89,71,46,255]);
         t.fill(x0, y0, bd, ph2, [89,71,46,255]);
@@ -367,8 +366,8 @@ mod imp {
                                              screen: crate::ui::Screen,
                                              stats: Option<&crate::evt::EventCounter>) {
         if screen == crate::ui::Screen::Menu { build_menu(t, w, h); return; }
-        let sx = w as f32 / 720.0;
-        let sy = h as f32 / 1280.0;
+        // ★ 唯一变换：720×1280 基准 → 画布（等比 s + letterbox），替代旧的 sx=w/720,sy=h/1280 非等比
+        let vt = ViewTransform::new(w as i32, h as i32);
         if let Some(&(_, bw, bh)) = texture_rgba(Tex::BoardBg) {
             t.blit(Tex::BoardBg, 0, 0, bw, bh, 0, 0, w, h, [255,255,255,255]);
         }
@@ -394,11 +393,10 @@ mod imp {
                         let c = &st.cells[device_row * 5 + col];
                         if c.is_empty() { continue; }
                         let image_row = 11 - device_row;
-                        let cx = (BG_COL0_CX + col as f32 * BG_COL_W) * (w as f32 / 720.0);
-                        let cy = bg_row_cy(image_row) * (h as f32 / 1280.0);
+                        let (cx, cy) = vt.to_view(BG_COL0_CX + col as f32 * BG_COL_W, bg_row_cy(image_row));
                         let cell_w = (aw / 4) as usize;
                         let cell_h = (ah / 7) as usize;
-                        let ph = (BG_ROW_H * (h as f32 / 1280.0) * 0.92) as usize;
+                        let ph = (BG_ROW_H * vt.s * 0.92) as usize;
                         let pw = if cell_h > 0 { (ph as f32 * cell_w as f32 / cell_h as f32) as usize } else { 0 };
                         // 兜底色取棋子图集实际色（红(222,132,51)/蓝(82,137,179)），贴图透明边露出时与原版一致
                         let base: [u8; 3] = if c.side == crate::state::SIDE_RED { [222,132,51] } else { [82,137,179] };
@@ -418,10 +416,10 @@ mod imp {
         // 游戏设置 datah_012
         if screen == crate::ui::Screen::GameSet {
             let p = &crate::ui::SETTINGS_PANEL;
-            popup_shell(t, w, h, p.x as f32, p.y as f32, p.w as f32, p.h as f32, sx, sy);
+            popup_shell(t, w, h, p.x as f32, p.y as f32, p.w as f32, p.h as f32, &vt);
             for (i, &(x0,y0,x1,y1)) in crate::ui::GAMESET_BTNS_ORIG.iter().enumerate() {
                 let c = if i == 4 { [58,103,189,255] } else if i == 5 { [160,160,160,255] } else { [80,190,140,255] };
-                t.fill((x0 as f32*sx) as usize, (y0 as f32*sy) as usize, ((x1-x0) as f32*sx) as usize, ((y1-y0) as f32*sy) as usize, c);
+                { let (a,b,cw,ch) = base_rect(&vt, x0 as f32, y0 as f32, (x1-x0) as f32, (y1-y0) as f32); t.fill(a,b,cw,ch,c); }
             }
             if let Some(&(_, _, th)) = texture_rgba(Tex::GameSetText) {
                 let mut rows = vec![(0usize, 260.0f32, 410.0f32, 200.0f32, 46.0f32)];
@@ -432,35 +430,37 @@ mod imp {
                 }
                 rows.push((7, 205.0, 793.0, 100.0, 46.0));
                 rows.push((8, 415.0, 793.0, 100.0, 46.0));
-                text_rows(t, Tex::GameSetText, th as usize, &rows, sx, sy);
+                text_rows(t, Tex::GameSetText, th as usize, &rows, &vt);
             }
         }
         // 声音设置 datah_001
         if screen == crate::ui::Screen::Settings {
             let p = &crate::ui::SETTINGS_PANEL_ORIG;
-            popup_shell(t, w, h, p.x as f32, p.y as f32, p.w as f32, p.h as f32, sx, sy);
+            popup_shell(t, w, h, p.x as f32, p.y as f32, p.w as f32, p.h as f32, &vt);
             for (i, &(x0,y0,x1,y1)) in crate::ui::SETTINGS_BTNS_ORIG.iter().enumerate() {
                 let c = if i == 3 { [58,103,189,255] } else if i == 4 { [160,160,160,255] } else { [80,190,140,255] };
-                t.fill((x0 as f32*sx) as usize, (y0 as f32*sy) as usize, ((x1-x0) as f32*sx) as usize, ((y1-y0) as f32*sy) as usize, c);
+                { let (a,b,cw,ch) = base_rect(&vt, x0 as f32, y0 as f32, (x1-x0) as f32, (y1-y0) as f32); t.fill(a,b,cw,ch,c); }
             }
             if let Some(&(_, _, th)) = texture_rgba(Tex::SoundText) {
                 let rows = [(0usize,260.0f32,450.0f32,200.0f32,40.0f32),
                             (1,165.0,510.0,150.0,40.0), (2,165.0,585.0,150.0,40.0), (3,165.0,668.0,150.0,40.0)];
-                text_rows(t, Tex::SoundText, th as usize, &rows, sx, sy);
+                text_rows(t, Tex::SoundText, th as usize, &rows, &vt);
             }
         }
         // ☰ 菜单：半透明黑面板 + 8 图标 + 8 白字
         if screen == crate::ui::Screen::IngameMenu {
-            let k = w as f32 / 900.0;
-            t.dim((30.0*k) as usize, (530.0*k) as usize, (840.0*k) as usize, (530.0*k) as usize, 55, 255);
+            // ★ 正向真值：UI_COMPARE §3 实测 720 基准列中心 125/289/447/606（原 900 系 156/361/559/758 ÷1.25），
+            //   行中心与 C ui_menu.c icon/text y 一致。统一经 vt 变换，删除私有 kx=w/900, ky=h/1600。
+            const INM_COLS_720: [f32; 4] = [124.8, 288.8, 447.2, 606.4];
+            let (dx0, dy0, dw0, dh0) = base_rect(&vt, 24.0, 424.0, 840.0/1.25, 530.0/1.25);
+            t.dim(dx0, dy0, dw0, dh0, 55, 255);
             if let Some(&(_, iw, ih)) = texture_rgba(Tex::ImenIcons) {
                 let cw = iw / 4; let ch = ih / 2;
                 for row in 0..2usize {
-                    for col in 0..4usize {
-                        let cx = [156.0f32,361.0,559.0,758.0][col];
-                        let ty = if row == 0 { 580.0 } else { 800.0 };
-                        t.blit(Tex::ImenIcons, col as u32 * cw, row as u32 * ch, cw, ch,
-                               ((cx-55.0)*k) as usize, (ty*k) as usize, (110.0*k) as usize, (100.0*k) as usize,
+                    for (col, &cx) in INM_COLS_720.iter().enumerate() {
+                        let cy = if row == 0 { 464.0 } else { 640.0 }; // 900系 580/800 ÷1.25
+                        let (dx, dy, dw, dh) = base_rect(&vt, cx - 44.0, cy, 88.0, 80.0);
+                        t.blit(Tex::ImenIcons, col as u32 * cw, row as u32 * ch, cw, ch, dx, dy, dw, dh,
                                [255,255,255,255]);
                     }
                 }
@@ -468,12 +468,11 @@ mod imp {
             if let Some(&(_, tw, th)) = texture_rgba(Tex::ImenText) {
                 let rh = th / 8;
                 for row in 0..2usize {
-                    for col in 0..4usize {
+                    for (col, &cx) in INM_COLS_720.iter().enumerate() {
                         let i = row * 4 + col;
-                        let cx = [156.0f32,361.0,559.0,758.0][col];
-                        let ty = if row == 0 { 720.0 } else { 940.0 };
-                        t.blit(Tex::ImenText, 0, i as u32 * rh, tw, rh.min(38u32),
-                               ((cx-80.0)*k) as usize, (ty*k) as usize, (160.0*k) as usize, (38.0*k) as usize,
+                        let cy = if row == 0 { 576.0 } else { 752.0 }; // 900系 720/940 ÷1.25
+                        let (dx, dy, dw, dh) = base_rect(&vt, cx - 64.0, cy, 128.0, 30.4);
+                        t.blit(Tex::ImenText, 0, i as u32 * rh, tw, rh.min(38u32), dx, dy, dw, dh,
                                [255,255,255,255]);
                     }
                 }
@@ -481,26 +480,26 @@ mod imp {
         }
         // 两人新局弹窗 datah_062
         if screen == crate::ui::Screen::NewGame {
-            popup_shell(t, w, h, 135.0, 482.0, 450.0, 315.0, sx, sy);
+            popup_shell(t, w, h, 135.0, 482.0, 450.0, 315.0, &vt);
             for (i, &(x0,y0,x1,y1)) in crate::ui::NEWGAME_BTNS_ORIG.iter().enumerate() {
                 let c = if i == 0 { [58,103,189,255] } else if i == 1 { [160,160,160,255] } else { [95,95,215,255] };
-                t.fill((x0 as f32*sx) as usize, (y0 as f32*sy) as usize, ((x1-x0) as f32*sx) as usize, ((y1-y0) as f32*sy) as usize, c);
+                { let (a,b,cw,ch) = base_rect(&vt, x0 as f32, y0 as f32, (x1-x0) as f32, (y1-y0) as f32); t.fill(a,b,cw,ch,c); }
             }
             if let Some(&(_, _, th)) = texture_rgba(Tex::NewGameText) {
                 let rows = [(0usize,260.0f32,485.0f32,200.0f32,46.0f32), (1,165.0,540.0,130.0,46.0),
                             (2,165.0,615.0,130.0,46.0), (3,355.0,557.0,200.0,46.0),
                             (4,355.0,632.0,200.0,46.0), (5,205.0,718.0,100.0,46.0), (6,415.0,718.0,100.0,46.0)];
-                text_rows(t, Tex::NewGameText, th as usize, &rows, sx, sy);
+                text_rows(t, Tex::NewGameText, th as usize, &rows, &vt);
             }
         }
         // 人机难度弹窗 datah_041
         if screen == crate::ui::Screen::Difficulty {
             let p = crate::ui::DIFFICULTY_PANEL;
-            popup_shell(t, w, h, p.x as f32, p.y as f32, p.w as f32, p.h as f32, sx, sy);
+            popup_shell(t, w, h, p.x as f32, p.y as f32, p.w as f32, p.h as f32, &vt);
             // ★ 原版配色（difficulty_orig_vs_fw.png 左半实锤）：布局列蓝(58,103,189) / 翻棋列紫(128,80,190)
             for (i, &(x0,y0,x1,y1)) in crate::ui::DIFF_BTNS_ORIG.iter().enumerate() {
                 let c = if i % 2 == 0 { [58,103,189,255] } else { [128,80,190,255] };
-                t.fill((x0 as f32*sx) as usize, (y0 as f32*sy) as usize, ((x1-x0) as f32*sx) as usize, ((y1-y0) as f32*sy) as usize, c);
+                { let (a,b,cw,ch) = base_rect(&vt, x0 as f32, y0 as f32, (x1-x0) as f32, (y1-y0) as f32); t.fill(a,b,cw,ch,c); }
             }
             if let Some(&(_, _, th)) = texture_rgba(Tex::DiffText) {
                 let mut rows = Vec::new();
@@ -510,7 +509,7 @@ mod imp {
                     rows.push((4, 300.0, cy-23.0, 100.0, 46.0));
                     rows.push((5, 445.0, cy-23.0, 100.0, 46.0));
                 }
-                text_rows(t, Tex::DiffText, th as usize, &rows, sx, sy);
+                text_rows(t, Tex::DiffText, th as usize, &rows, &vt);
             }
         }
         // ★ 复盘控制条 datah_107 真值（C ui_menu.c:427-441 + render.c:9744-9758）：
@@ -518,13 +517,11 @@ mod imp {
         //   5 色 菜单灰(115,115,140)/回退橙(217,102,51)/前进绿(51,166,89)/跳转紫(115,77,191)/返回蓝(51,115,230)。
         //   旧实现条底[40,45,55]+5按钮全橙[230,128,38]是自创，本轮改真值。
         if screen == crate::ui::Screen::Replay {
-            t.fill((10.0f32*sx) as usize, (705.0f32*sy) as usize,
-                   (460.0f32*sx) as usize, (60.0f32*sy) as usize, [26,26,36,235]); // 条底深色
+            { let (a,b,c,d) = base_rect(&vt, 10.0f32, 705.0f32, 460.0f32, 60.0f32); t.fill(a,b,c,d, [26,26,36,235]); } // 条底深色
             let colors: [[u8;3];5] = [[115,115,140],[217,102,51],[51,166,89],[115,77,191],[51,115,230]];
             for (i, col) in colors.iter().enumerate() {
                 let bx = [10.0f32, 104.0, 198.0, 292.0, 386.0][i];
-                t.fill((bx*sx) as usize, (705.0f32*sy) as usize,
-                       (84.0f32*sx) as usize, (60.0f32*sy) as usize, [col[0],col[1],col[2],230]);
+                { let (a,b,c,d) = base_rect(&vt, bx, 705.0f32, 84.0f32, 60.0f32); t.fill(a,b,c,d, [col[0],col[1],col[2],230]); }
             }
         }
         // 终局覆盖（rs_draw_overlay 真值）
@@ -543,18 +540,17 @@ mod imp {
         }
         // 退出确认 datah_025
         if screen == crate::ui::Screen::ExitConfirm {
-            popup_shell(t, w, h, 135.0, 530.0, 450.0, 220.0, sx, sy);
+            popup_shell(t, w, h, 135.0, 530.0, 450.0, 220.0, &vt);
             for &(rect, r, g, b) in &[
                 (crate::ui::EXIT_BTN_QUIT, 60u8, 110u8, 200u8),
                 (crate::ui::EXIT_BTN_STAY, 145u8, 145u8, 150u8),
             ] {
-                t.fill((rect.x as f32*sx) as usize, (rect.y as f32*sy) as usize,
-                       (rect.w as f32*sx) as usize, (rect.h as f32*sy) as usize, [r,g,b,255]);
+                { let (rx,ry,rw,rh) = base_rect(&vt, rect.x as f32, rect.y as f32, rect.w as f32, rect.h as f32); t.fill(rx,ry,rw,rh,[r,g,b,255]); }
             }
             if let Some(&(_, _, th)) = texture_rgba(Tex::ExitText) {
                 let rows = [(0usize,200.0f32,570.0f32,320.0f32,46.0f32),
                             (3,205.0,665.0,100.0,46.0), (4,415.0,665.0,100.0,46.0)];
-                text_rows(t, Tex::ExitText, th as usize, &rows, sx, sy);
+                text_rows(t, Tex::ExitText, th as usize, &rows, &vt);
             }
         }
         // ★ 对局信息/战况统计弹窗 datah_050（原版真值，UI_COMPARE §9 几何 Δ=0）：
@@ -563,10 +559,9 @@ mod imp {
         //   旧实现是自创柱状图（非原版 UI），本轮按 datah_050 真值重建。
         if screen == crate::ui::Screen::Stats {
             let px = 150.0f32; let py = 450.0f32;
-            popup_shell(t, w, h, px, py, 420.0, 380.0, sx, sy);
+            popup_shell(t, w, h, px, py, 420.0, 380.0, &vt);
             // Info 文本框（半透明深色，显示 event 统计摘要数字）
-            t.fill(((px+30.0)*sx) as usize, ((py+75.0)*sy) as usize,
-                   (360.0*sx) as usize, (210.0*sy) as usize, [30,30,30,255]);
+            { let (a,b,cw,ch) = base_rect(&vt, px+30.0, py+75.0, 360.0, 210.0); t.fill(a,b,cw,ch,[30,30,30,255]); }
             if let Some(st) = stats {
                 // 统计数字用 gameinfo 文字图集无法表达（原版 Info 是运行时文本）——这里保留数字文本
                 // 通过 setprop jq.stats 输出（jni.rs btn5 已写），视觉上 Info 框为原版深色底。
@@ -576,8 +571,7 @@ mod imp {
             for (bx0, by0, bx1, by1) in [(25.0f32,295.0f32,135.0f32,355.0f32),
                                           (155.0,295.0,265.0,355.0),
                                           (285.0,295.0,395.0,355.0)] {
-                t.fill(((px+bx0)*sx) as usize, ((py+by0)*sy) as usize,
-                       ((bx1-bx0)*sx) as usize, ((by1-by0)*sy) as usize, [58,103,189,255]);
+                { let (a,b,cw,ch) = base_rect(&vt, px+bx0, py+by0, bx1-bx0, by1-by0); t.fill(a,b,cw,ch,[58,103,189,255]); }
             }
             if let Some(&(_, _, th)) = texture_rgba(Tex::GameInfoText) {
                 // ★ 真值（C render.c:4385-4405）：标题(360,473)；Info 4 行标签 蓝方(360,560)/
@@ -592,20 +586,20 @@ mod imp {
                     (6, 150.0+210.0, 450.0+305.0, 100.0, 46.0), // 删除
                     (7, 150.0+340.0, 450.0+305.0, 100.0, 46.0), // 返回
                 ];
-                text_rows(t, Tex::GameInfoText, th as usize, &rows, sx, sy);
+                text_rows(t, Tex::GameInfoText, th as usize, &rows, &vt);
             }
         }
-        // ★ 对局态 ☰/↩ 真图标（imen_hamburger_atlas 128×64 = 左☰右↩，原版资源）：
-        //   旧实现画青蓝方块 [72,184,240] 是瞎渲染，本轮换真图标。
-        //   中心 view(270,750)/(620,750)，各 64×64 view（k = view→画布缩放）
+        // ★ 对局态 ☰/↩ 真图标（正向真值：原版截图实测中心 900 系 (272,874)/(625,873)，
+        //   ÷1.25 → 720 基准 (217.6,699.2)/(500,698.4)，半径 35（70×70 命中区，C ui_imen_icon_rect）。
+        //   采用截图实测 y（C render.c:1691）而非 ui_menu.c 的 (270,900)——后者与截图差 27px，判据已抓出。
+        //   统一走 vt 一个变换（与 C rs_ui_scale 同源），真机 20:9 / 模拟器 9:16 都对齐。
         if screen == crate::ui::Screen::Game {
-            let k = w as f32 / 900.0;
             if let Some(&(_, iw, ih)) = texture_rgba(Tex::ImenHamburger) {
-                let half = iw / 2; // 64
-                for (i, cx) in [270.0f32, 620.0].iter().enumerate() {
+                let half = iw / 2; // 64（纹理切片宽）
+                for (i, &(cx, cy)) in [(217.6f32, 699.2f32), (500.0, 698.4)].iter().enumerate() {
+                    let (dx, dy, dw, dh) = base_rect(&vt, cx - 35.0, cy - 35.0, 70.0, 70.0);
                     t.blit(Tex::ImenHamburger, (i * half as usize) as u32, 0, half, ih,
-                           ((cx - 32.0) * k) as usize, ((750.0 - 32.0) * k) as usize,
-                           (64.0 * k) as usize, (64.0 * k) as usize, [255,255,255,255]);
+                           dx, dy, dw, dh, [255,255,255,255]);
                 }
             }
         }

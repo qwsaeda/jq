@@ -218,12 +218,12 @@ print(len(cols))
     [ -n "$WSIZE" ] && [ "$RSIZE" = "$WSIZE" ] && log "PASS 渲染尺寸真值 ($RSIZE = wm $WSIZE)" || {
       log "FAIL 渲染尺寸非真值 (render=$RSIZE wm=$WSIZE)"; fail=1; }
     # ★ 默认暗棋开局（原版 g_opt_mode=1）首手是翻子，走子/悔棋判据需显式切明棋：
-    #   ☰(view270,750) → 电脑变着(INGAME_BTNS[2] 720基准中心447,545 ×1.25) → 新手布局(DIFF_BTNS_ORIG[0] 350,527 ×1.25)
+    #   ☰(view272,874) → 电脑变着(INGAME_BTNS[2] 720基准中心447,545 ×1.25) → 新手布局(DIFF_BTNS_ORIG[0] 350,527 ×1.25)
     #   规则判据用明棋语义，与默认 mode 解耦（避免"暗棋首手非走子"假 FAIL）
     adb_ensure
     # ★ RTEST-009：三段点击改为逐段属性轮询（旧 sleep 1 固定等待在 houdini 慢帧下会丢中间态）
     adb_ensure
-    adb -s "$DEV" shell "setprop jq.game_icon NONE; setprop jq.ingame_act NONE; setprop jq.difficulty NONE; input tap 270 750" >/dev/null 2>&1
+    adb -s "$DEV" shell "setprop jq.game_icon NONE; setprop jq.ingame_act NONE; setprop jq.difficulty NONE; input tap 272 874" >/dev/null 2>&1
     wait_prop jq.game_icon menu || { log "FAIL ☰ 菜单未响应"; fail=1; }
     adb_ensure
     adb -s "$DEV" shell "input tap 559 681" >/dev/null 2>&1
@@ -241,7 +241,7 @@ print(len(cols))
     wait_prop jq.move Move && log "PASS 走子 Move" || { log "FAIL 走子未触发 Move"; fail=1; }
     # 悔棋：☰ 菜单 undo（tap 620 750）
     adb_ensure
-    adb -s "$DEV" shell "setprop jq.game_icon NONE; input tap 620 750" >/dev/null 2>&1
+    adb -s "$DEV" shell "setprop jq.game_icon NONE; input tap 625 873" >/dev/null 2>&1
     wait_prop jq.game_icon undo_ok && log "PASS 悔棋 undo_ok" || { log "FAIL 悔棋未触发 undo_ok"; fail=1; }
     # 终局"再来一局"按钮（对齐 C rs_draw_overlay）：钩子设 Over → 清钩子(houdini删不掉坑) → tap按钮 → 验restart
     adb_ensure

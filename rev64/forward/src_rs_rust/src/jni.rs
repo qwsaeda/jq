@@ -514,12 +514,15 @@ mod android_impl {
         if action != 0 { return 0; } // 只处理 ACTION_DOWN
         let raw_x = je.call_method(&ev, "getX", "()F", &[]).ok().and_then(|v| v.f().ok()).unwrap_or(0.0);
         let raw_y = je.call_method(&ev, "getY", "()F", &[]).ok().and_then(|v| v.f().ok()).unwrap_or(0.0);
-        // ★ 尺寸真值（与渲染同源）：MotionEvent 坐标是 view 实际尺寸，
-        //   统一归一化到 900×1600 虚拟基准——下面所有命中区常量（原版 view 坐标）无需改。
-        //   非 900×1600 屏幕不再触摸错位（C da36d6bc 同类根因）。
+        // ★ 正向真值（与渲染严格对称）：统一走唯一 ViewTransform（720 基准等比+letterbox，
+        //   与 C view_to_base / 渲染 to_view 同源）。逆变换得 720 基准，再 ×1.25 还原 900 系虚拟坐标，
+        //   下面所有命中区常量（部分 720 基准 bx/by、部分 900 系 x/y）保持不变。
+        //   删除旧的 raw*900/vw（非等比、无 letterbox，真机 20:9 触摸错位）。
         let (vw, vh) = render_size();
-        let x = raw_x * 900.0 / vw as f32;
-        let y = raw_y * 1600.0 / vh as f32;
+        let vt = crate::render::coord::ViewTransform::new(vw as i32, vh as i32);
+        let (bx720, by720) = vt.to_base(raw_x, raw_y);
+        let x = bx720 * 1.25; // 900 系虚拟 x（命中常量口径）
+        let y = by720 * 1.25; // 900 系虚拟 y
 
         // ★ 审计 A8：按 ui.screen 屏态分发（菜单空白不消费 / 对局态选中→走子·翻棋 / AI 衔接）
         let screen = with_lock(|_st, u, _c| u.screen);
@@ -835,15 +838,14 @@ mod android_impl {
                         return 1;
                     }
                 }
-                // ★ UI-05 修复：顶部图标命中区缩小到图标实际位置附近的小方框。
-                //   原 y<820 + x<400/x>520 是巨大矩形，吞掉红方整个上半盘（两人热座点不到红子）。
-                //   图标中心 view(270,750)/(620,750)（真机悔棋判据 tap620,750 实证），±60px 小方框。
-                let in_icon = |cx: f32| (x - cx).abs() <= 60.0 && (y - 750.0).abs() <= 60.0;
-                if in_icon(270.0) { // ☰ 游戏内菜单
+                // ★ 正向真值：图标命中用原版截图实测的 720 基准中心（与渲染 base_rect 严格同一常量），
+                //   ☰(217.6,699.2) ↩(500,698.4)，半径35。用 ViewTransform 逆变换 bx720/by720 判命中。
+                let in_icon = |cx: f32, cy: f32| (bx720 - cx).abs() <= 35.0 && (by720 - cy).abs() <= 35.0;
+                if in_icon(217.6, 699.2) { // ☰ 游戏内菜单
                     with_lock(|_s, u, _c| { u.screen = ui::Screen::IngameMenu; });
                     crate::log::setprop("jq.game_icon", "menu");
                     return 1;
-                } else if in_icon(620.0) { // ↩ 悔棋（真执行）
+                } else if in_icon(500.0, 698.4) { // ↩ 悔棋（真执行）
                     // ★ RSAVE-001：悔棋同步回滚复盘（与菜单悔棋同路径）
                     let ok = with_game(|g| {
                         let (ok, rp_cur) = g.ui.undo_with_rp(&mut g.state);
@@ -853,7 +855,8 @@ mod android_impl {
                     crate::log::setprop("jq.game_icon", if ok { "undo_ok" } else { "undo_empty" });
                     return 1;
                 }
-                let cell = match crate::render::view_to_cell(x as i32, y as i32, 900, 1600) {
+                // ★ 用真实 view 尺寸（不再是硬编码 900×1600），view_to_cell 内部走 coord 统一变换
+                let cell = match crate::render::view_to_cell(raw_x as i32, raw_y as i32, vw as i32, vh as i32) {
                     Some(c) => c,
                     None => return 0,
                 };

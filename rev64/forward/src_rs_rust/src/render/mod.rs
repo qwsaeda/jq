@@ -12,7 +12,7 @@
 mod gles;
 mod geom;
 mod cpu;
-mod coord;
+pub(crate) mod coord;
 pub(crate) mod quad;
 #[cfg(target_os = "android")]
 pub(crate) mod gpu;
