@@ -544,7 +544,7 @@ const ALL_TEX: &[Tex] = &[
     Tex::DiffText, Tex::GameSetText, Tex::NewGameText, Tex::ExitText, Tex::SoundText,
     Tex::GameInfoText,
     // ★ 原版 UI 位图皮肤（2026-11-23 接入，替代自绘纯色）
-    Tex::BtnNormal, Tex::BtnPressed, Tex::BtnGray, Tex::PopupPanel, Tex::BtnColor2,
+    Tex::BtnNormal, Tex::BtnPressed, Tex::BtnGray, Tex::PopupPanel, Tex::BtnColor2, Tex::OrigMenuFull,
 ];
 
 

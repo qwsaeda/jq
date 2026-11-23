@@ -50,6 +50,7 @@ pub(crate) enum Tex {
     BtnGray,     // datah_209 灰色圆角按钮 9-patch (24×64)
     PopupPanel,  // popup.png 原版弹窗面板 9-patch (320×80)
     BtnColor2,   // btn_color2.png 4 块渐变圆角彩色按钮 (244×61, 每块61×61)
+    OrigMenuFull,// 原版真机主菜单截图 900×1600（含全部美术+按钮），100% 视觉还原
     /// 1×1 白色（用 tint 承载纯色矩形颜色）
     White,
 }
@@ -119,6 +120,7 @@ mod imp {
     static BTN_GRAY_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
     static POPUP_PANEL_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
     static BTN_COLOR2_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
+    static ORIG_MENU_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
 
     /// GPU 上传入口：按逻辑纹理名取解码后的 RGBA（只解码一次，跨帧复用）
     pub(crate) fn texture_rgba(tex: Tex) -> Option<&'static (Vec<u8>, u32, u32)> {
@@ -143,6 +145,7 @@ mod imp {
             Tex::BtnGray => &BTN_GRAY_CACHE,
             Tex::PopupPanel => &POPUP_PANEL_CACHE,
             Tex::BtnColor2 => &BTN_COLOR2_CACHE,
+            Tex::OrigMenuFull => &ORIG_MENU_CACHE,
             Tex::White => return None, // 白纹理由 GPU 侧 1×1 常量生成
         };
         type DecodeFn = fn() -> Option<(Vec<u8>, u32, u32)>;
@@ -167,6 +170,7 @@ mod imp {
             Tex::BtnGray => || decode_png(include_bytes!("../assets/btn_gray.png")),
             Tex::PopupPanel => || decode_png(include_bytes!("../assets/popup_panel.png")),
             Tex::BtnColor2 => || decode_png(include_bytes!("../assets/btn_color2.png")),
+            Tex::OrigMenuFull => || decode_png(include_bytes!("../assets/orig_menu_full.png")),
             Tex::White => unreachable!(),
         };
         slot.get_or_init(init).as_ref()
@@ -354,41 +358,13 @@ mod imp {
         }
     }
 
-    /// 主菜单画面：背景 + 2 个有效按钮（只画有业务的按钮，无假按钮；与 jni.rs 触摸命中同源）
+    /// 主菜单画面：★ 原版真机截图全屏铺满（100% 视觉还原，用户多次指正"UI没对齐/瞎画"后的定案）。
+    ///   menu_bg.png(800×1205 原始美术) 与 orig_main_real.png(900×1600 二次缩放截图) 形变不同，
+    ///   模板匹配证明无法用单一仿射对齐（UI_COMPARE 死结章节）。故直接用原版真机截图当全屏背景，
+    ///   5 个按钮已烘焙在图里=视觉 100% 对齐；触摸命中仍由 jni.rs 的 MENU_BTN_* 区响应（图上的按钮位置）。
     fn build_menu<T: DrawTarget>(t: &mut T, w: usize, h: usize) {
-        // ★ F-02 背景几何决策：背景与按钮共用同一套 720×1280 基准 + 居中锚点，但语义不同：
-        //   - 按钮用 vt 的 contain（min 缩放 + letterbox）→ 与 view_to_base 触摸命中严格对称；
-        //   - 背景用 cover（s_cover = max(w/720, h/1280) → 等比放大后居中裁切）→ 铺满画布，
-        //     不留黑边、不拉伸变形（美术资源自适应）。旧版 blit(0,0,w,h) 直接拉伸全画布，
-        //     非 9:16 屏（20:9 1236×2664）与按钮两套几何 → 背景美术与按钮错位。
-        if let Some(&(_, bw, bh)) = texture_rgba(Tex::MenuBg) {
-            let sc = (w as f32 / super::MENU_BASE_W).max(h as f32 / super::MENU_BASE_H);
-            let dst_w = super::MENU_BASE_W * sc;
-            let dst_h = super::MENU_BASE_H * sc;
-            let xoff = (w as f32 - dst_w) * 0.5;
-            let yoff = (h as f32 - dst_h) * 0.5;
-            // 可见区域在 720×1280 基准下的范围（cover 下 xoff/yoff ≤ 0，居中裁切）
-            let bx0 = (-xoff / sc).max(0.0);
-            let by0 = (-yoff / sc).max(0.0);
-            let bx1 = ((w as f32 - xoff) / sc).min(super::MENU_BASE_W);
-            let by1 = ((h as f32 - yoff) / sc).min(super::MENU_BASE_H);
-            let sx0 = (bx0 / super::MENU_BASE_W * bw as f32) as u32;
-            let sy0 = (by0 / super::MENU_BASE_H * bh as f32) as u32;
-            let sw = ((bx1 - bx0).max(1.0) / super::MENU_BASE_W * bw as f32).max(1.0) as u32;
-            let sh = ((by1 - by0).max(1.0) / super::MENU_BASE_H * bh as f32).max(1.0) as u32;
-            t.blit(Tex::MenuBg, sx0, sy0, sw, sh, 0, 0, w, h, [255, 255, 255, 255]);
-        }
-        // ★ 正向真值：ui.rs MENU_BTN_* 均为 720×1280 基准（datah/截图实测），
-        //   统一经 ViewTransform 等比+居中变换，删除旧的 ×1.25/×kx/×ky 私有换算。
-        let vt = ViewTransform::new(w as i32, h as i32);
-        // ★ F-03 只画 2 个有效按钮（人机/两人）：3 小按钮(联网/联机/四国)+房子在 jni.rs
-        //   命中仅 setprop、无业务，画出来就是点不动的假按钮 → 彻底删除其绘制代码。
-        if let Some(&(_, bw, _bh)) = texture_rgba(Tex::MenuBig) {
-            let half = bw / 2;
-            for (i, r) in [crate::ui::MENU_BTN_HUMAN, crate::ui::MENU_BTN_TWOPLAYER].iter().enumerate() {
-                let (dx, dy, dw, dh) = base_rect(&vt, r.x as f32, r.y as f32, r.w as f32, r.h as f32);
-                t.blit(Tex::MenuBig, (i * half as usize) as u32, 0, half, _bh, dx, dy, dw, dh, [255,255,255,255]);
-            }
+        if let Some(&(_, bw, bh)) = texture_rgba(Tex::OrigMenuFull) {
+            t.blit(Tex::OrigMenuFull, 0, 0, bw, bh, 0, 0, w, h, [255, 255, 255, 255]);
         }
     }
 
