@@ -238,6 +238,16 @@ print(len(cols))
     adb_ensure
     RP=""; for pn in 1 2 3 4 5; do adb_ensure; RP=$(adb -s "$DEV" shell "pidof com.qwsaeda.junqirs" 2>/dev/null | tr -d '\r' | head -1); [ -n "$RP" ] && break; sleep 1; done
     [ -n "$RP" ] && log "PASS 重进 pid 存活 ($RP)" || { log "FAIL 重进 pid 不存在"; fail=1; }
+    # ⑥ 切后台→回前台（AUDIT_DEEP_39 P0 surfaceDestroyed NPE：force-stop 判据测不出，
+    #   必须真走 HOME → onSurfaceDestroyed → 回前台 onSurfaceCreated 才能暴露）。
+    adb_ensure
+    adb -s "$DEV" shell "input keyevent 3" >/dev/null 2>&1  # KEYCODE_HOME
+    sleep 2
+    adb -s "$DEV" shell "setprop jq.gpu_state NONE; am start -n com.qwsaeda.junqirs/com.qwsaeda.App" >/dev/null 2>&1
+    wait_prop jq.gpu_state render_ok && log "PASS 切后台→回前台 GPU 恢复" || {
+      log "FAIL 切后台→回前台 GPU 未恢复 ($(adb -s "$DEV" shell getprop jq.gpu_state 2>/dev/null | tr -d '\r'))"; fail=1; }
+    RP2=""; for pn in 1 2 3 4 5; do adb_ensure; RP2=$(adb -s "$DEV" shell pidof com.qwsaeda.junqirs 2>/dev/null | tr -d '\r' | head -1); [ -n "$RP2" ] && break; sleep 1; done
+    [ -n "$RP2" ] && log "PASS 回前台 pid 存活 ($RP2)" || { log "FAIL 回前台 pid 不存在"; fail=1; }
     # ★ RTEST-008 修复：旧逻辑 F=$(logcat|grep -c) 不查 logcat rc——设备中途掉线时
     #   logcat 报错、grep -c 输出 0 → F=0 → 假"PASS 无 Fatal"（静默降级，CODE_STYLE §9 第3型）。
     #   改：先取 adb logcat 真退出码 + 输出非空，失败/空 → FAIL 不冒充 0 崩溃。
