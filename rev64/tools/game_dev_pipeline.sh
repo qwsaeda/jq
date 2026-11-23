@@ -92,7 +92,8 @@ gate_G6(){
   # ★ ROUND_06 D2-01 修复：旧版吞 rc + 无条件 return 0 = 恒 PASS 假绿。
   #   查审计脚本真退出码；任务书生成成功只证明"任务书就绪"（审计由子代理执行），
   #   校验 BRIEF 文件确实生成，否则 FAIL。
-  local last=$(ls -t $WS/rev64/forward/audit/pipeline/ROUND_*.md 2>/dev/null | head -1 | grep -oE 'ROUND_[0-9]+' | grep -oE '[0-9]+')
+  # ★ ROUND_07 D2-N2：取最大轮号（非 ls -t 修改时间，防并发改文件导致取错末轮）
+  local last=$(ls $WS/rev64/forward/audit/pipeline/ROUND_*.md 2>/dev/null | grep -oE 'ROUND_[0-9]+' | grep -oE '[0-9]+' | sort -n | tail -1)
   local next=$(( ${last:-0} + 1 ))
   bash $TOOLS/adversarial_audit_pipeline.sh --round $next --per-round 100 >/tmp/gdp_G6_full.log 2>&1
   local rc=$?
@@ -151,7 +152,8 @@ should_run G3 && { run_gate G3 "UI几何门禁" gate_G3 || fail=1; }
 should_run G4 && { run_gate G4 "打包交付" gate_G4 || fail=1; }
 if should_run G5; then
   if [ $NO_DEVICE -eq 1 ]; then
-    RESULTS+=("G5:PENDING:设备段跳过(--no-device)")
+    # ★ ROUND_07 D2-N1 修复：用户主动 --no-device 是 SKIP 非 PENDING——不该让全流程 exit 3
+    RESULTS+=("G5:SKIP:设备段跳过(--no-device)")
   else
     gate_G5; grc=$?
     if [ $grc -eq 3 ]; then RESULTS+=("G5:PENDING:设备离线(非FAIL)");

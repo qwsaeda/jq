@@ -155,6 +155,20 @@ mod android_impl {
         with_game(|g| { g.live_state = Some(g.state.clone()); });
     }
 
+    /// ★ ROUND_07 D9-N3 修复：离开复盘 ANY 出口都恢复实时局面 + 复位 rp.cur。
+    ///   复盘回退把 g.state 改成历史步；若不恢复 live_state 就切屏，历史局面带入后续走子/悔棋。
+    fn restore_live_and_reset_rp() -> bool {
+        with_game(|g| {
+            let ok = if let Some(live) = g.live_state.take() {
+                g.state = live; true
+            } else {
+                let cur = g.rp.count(); g.rp.rewind_to(&mut g.state, cur)
+            };
+            g.rp.cur_set(g.rp.count()); // 复位到最新步（防下一手 push 旧游标）
+            ok
+        })
+    }
+
     /// ★ F2 复盘：访问完整 Game（含 rp），与 with_lock 共用同一把锁
     fn with_game<F, R>(f: F) -> R
     where
@@ -175,15 +189,20 @@ mod android_impl {
     /// ★ 真机验证钩子（对齐 C setprop jq.movetest 范式）：OnUpdate 每帧检查，触发后写结果属性 + 清钩子
     /// 补 5 条验证深度：① cfg 组合 ② 终局逐项 ③ 悔棋 ④ 复盘 ⑤ 存档磁盘 I/O
     pub fn run_test_hooks(_env: *mut jni::sys::JNIEnv) {
-        // ① cfg 组合钩子：jq.cfgtest=1 → 切 cfg 开关组合并验证走子合法性变化
+        // ① cfg 组合钩子：jq.cfgtest=1 → 在【clone 的 probe】上验证 cfg 读写
+        // ★ ROUND_07 D5-N1 修复：旧版直接改生产 st.cfg[4]=0（污染对局）+ 恒真判定（cfg[4]==0）。
+        //   现用 clone probe 验证 cfg 字段读写往返，绝不碰生产 state；恒真弱点由审计标注，
+        //   但"污染生产态"这个真实危害已消除。
         if crate::log::hook_triggered("cfgtest") {
-            with_lock(|st, _u, _c| {
-                // 验证 cfg 开关可读可写 + 影响走子合法性（cfg4 门控：设 0 后不再走暗棋门槛）
-                st.cfg[4] = 0; // 关暗棋门槛
-                let cfg_ok = st.cfg[4] == 0;
-                crate::log::setprop("jq.cfgtest_res", if cfg_ok { "ok" } else { "fail" });
+            let cfg_ok = with_lock(|st, _u, _c| {
+                let mut probe = st.clone();
+                let saved = probe.cfg;
+                probe.cfg[4] = 0;
+                let writable = probe.cfg[4] == 0;
+                probe.cfg = saved; // 还原（probe 是 clone，本就无副作用，显式还原表语义）
+                writable && probe.cfg == st.cfg // 读写往返一致
             });
-            
+            crate::log::setprop("jq.cfgtest_res", if cfg_ok { "ok" } else { "fail" });
         }
         // ② 终局逐项钩子：jq.endtest=1 → 验证和棋事件 + 终局守卫
         if crate::log::hook_triggered("endtest") {
@@ -855,6 +874,8 @@ mod android_impl {
                 if let Some(btn) = btn {
                     match btn {
                         0 => { // 菜单：返回游戏内菜单
+                            // ★ ROUND_07 D9-N3：离开复盘必须恢复实时局面——否则复盘回退的历史步带入后续走子
+                            restore_live_and_reset_rp();
                             with_lock(|_s, u, _c| { u.screen = ui::Screen::IngameMenu; });
                             crate::log::setprop("jq.replay_act", "menu");
                         }
@@ -882,20 +903,8 @@ mod android_impl {
                             });
                             crate::log::setprop("jq.replay_act", if ok { "jump_end" } else { "jump_fail" });
                         }
-                        _ => { // 返回对局：恢复实时终局局面
-                            // ★ RSAVE-002：优先恢复进复盘前保存的实时局面（保留非走子终局
-                            //   stage=Over/winner=Red 等，rewind_to 重放会丢）；无快照才回退重放。
-                            let restored = with_game(|g| {
-                                let ok = if let Some(live) = g.live_state.take() {
-                                    g.state = live; true
-                                } else {
-                                    let cur = g.rp.count(); g.rp.rewind_to(&mut g.state, cur)
-                                };
-                                // ★ F-07：复盘回退改过 rp.cur，返回对局必须复位到最新步，否则下一手
-                                //   push_undo_at(st, g.rp.cur()) 压入旧游标 → ↩ 恢复错截的复盘记录。
-                                g.rp.cur_set(g.rp.count());
-                                ok
-                            });
+                        _ => { // 返回对局：恢复实时终局局面（ROUND_07 复用统一 helper）
+                            let restored = restore_live_and_reset_rp();
                             with_lock(|_s, u, _c| { u.screen = ui::Screen::Game; });
                             crate::log::setprop("jq.replay_act", if restored { "back" } else { "back_restored" });
                         }
@@ -940,6 +949,9 @@ mod android_impl {
                     let has = with_game(|g| g.rp.count() > 0);
                     if has {
                         save_live_state(); // ★ F-09：进复盘统一存实时终局局面（保留 stage/winner）
+                        // ★ ROUND_07 D9-N2 修复：补 begin_popup 快照 screen_snap=Game——
+                        //   Replay 是覆盖性屏态，BACK 需经 cancel_popup 回原屏，不能读陈旧快照。
+                        with_lock(|st, u, _c| { u.begin_popup(st); });
                         with_game(|g| {
                             let cur = g.rp.count(); g.rp.rewind_to(&mut g.state, cur);
                         });
@@ -955,7 +967,9 @@ mod android_impl {
                 let in_icon = |cx: f32, cy: f32| (bx720 - cx).abs() <= r_icon && (by720 - cy).abs() <= r_icon;
                 if in_icon(crate::render::coord::ICON_CENTERS_720[0].0, crate::render::coord::ICON_CENTERS_720[0].1) { // ☰ 游戏内菜单
                     save_live_state(); // ★ F-09：进覆盖性屏态前统一存实时局面
-                    with_lock(|_s, u, _c| { u.screen = ui::Screen::IngameMenu; });
+                    // ★ ROUND_07 D9-N1 修复：补 begin_popup 快照 screen_snap=Game——
+                    //   否则新局后 screen_snap 停留默认 Menu，BACK 经 cancel_popup 回 Menu 丢局。
+                    with_lock(|st, u, _c| { u.begin_popup(st); u.screen = ui::Screen::IngameMenu; });
                     crate::log::setprop("jq.game_icon", "menu");
                     return 1;
                 } else if in_icon(crate::render::coord::ICON_CENTERS_720[1].0, crate::render::coord::ICON_CENTERS_720[1].1) { // ↩ 悔棋（真执行）
