@@ -109,6 +109,7 @@ rpc.exports = {
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--dev', default='10.0.182.152:5555')
+    ap.add_argument('--pkg', default=None, help='精确指定包名（两包并存时必填：com.zxj.junqirs / com.qwsaeda.junqirs）')
     ap.add_argument('--wait', type=int, default=25, help='观测时长（秒）')
     a = ap.parse_args()
 
@@ -123,7 +124,7 @@ def main():
     for p in dev.enumerate_processes():
         # ★ 真机实锤：进程名 = app label 中文"新军棋"（非包名 com.qwsaeda.junqirs）
         #   → 匹配用 包名 / label / 模糊 junqi 三种
-        if p.name == PKG or p.name == '新军棋' or 'junqi' in p.name.lower():  # '新军棋'=com.qwsaeda.junqirs(app label)
+        if (a.pkg and p.name == a.pkg) or (not a.pkg and (p.name == PKG or p.name == '新军棋' or 'junqi' in p.name.lower())):  # '新军棋'=com.qwsaeda.junqirs(app label)
             pid = p.pid; break
     if pid is None:
         # spawn 模式（app 未启动）
