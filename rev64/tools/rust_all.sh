@@ -139,6 +139,12 @@ if [ "$DEVICE" = 1 ]; then
       local v=$(adb -s "$DEV" shell "getprop $key" 2>/dev/null | tr -d '\r')
       case "$v" in *offline*|*error*|"") ;; *) [ "$v" = "$want" ] && return 0;; esac
       sleep 1; n=$((n+1)); done; return 1; }
+    # ★ RTEST-009：属性"发生变化"轮询（用于无法预知目标值的中间态，如 jq.touch=cellN）
+    wait_changed(){ local key=$1 old=$2 n=0; while [ $n -lt 15 ]; do
+      adb_ensure
+      local v=$(adb -s "$DEV" shell "getprop $key" 2>/dev/null | tr -d '\r')
+      case "$v" in *offline*|*error*|"") ;; *) [ "$v" != "$old" ] && { echo "$v"; return 0; };; esac
+      sleep 1; n=$((n+1)); done; return 1; }
     # 每个 adb 操作前自愈
     adb_ensure
     # 干净重启（清残留钩子 + 文件探针）
@@ -215,11 +221,23 @@ print(len(cols))
     #   ☰(view270,750) → 电脑变着(INGAME_BTNS[2] 720基准中心447,545 ×1.25) → 新手布局(DIFF_BTNS_ORIG[0] 350,527 ×1.25)
     #   规则判据用明棋语义，与默认 mode 解耦（避免"暗棋首手非走子"假 FAIL）
     adb_ensure
-    adb -s "$DEV" shell "setprop jq.difficulty NONE; input tap 270 750; sleep 1; input tap 559 681; sleep 1; input tap 438 659" >/dev/null 2>&1
+    # ★ RTEST-009：三段点击改为逐段属性轮询（旧 sleep 1 固定等待在 houdini 慢帧下会丢中间态）
+    adb_ensure
+    adb -s "$DEV" shell "setprop jq.game_icon NONE; setprop jq.ingame_act NONE; setprop jq.difficulty NONE; input tap 270 750" >/dev/null 2>&1
+    wait_prop jq.game_icon menu || { log "FAIL ☰ 菜单未响应"; fail=1; }
+    adb_ensure
+    adb -s "$DEV" shell "input tap 559 681" >/dev/null 2>&1
+    wait_prop jq.ingame_act difficulty || { log "FAIL 电脑变着未响应"; fail=1; }
+    adb_ensure
+    adb -s "$DEV" shell "input tap 438 659" >/dev/null 2>&1
     wait_prop jq.difficulty 1_0 && log "PASS 切明棋（难度=1_0）" || { log "FAIL 切明棋失败"; fail=1; }
     # 走子：蓝 6→11（tap 两下）
     adb_ensure
-    adb -s "$DEV" shell "setprop jq.move NONE; input tap 274 1383; sleep 1; input tap 274 1312" >/dev/null 2>&1
+    adb_ensure
+    adb -s "$DEV" shell "setprop jq.move NONE; setprop jq.touch NONE; input tap 274 1383" >/dev/null 2>&1
+    wait_changed jq.touch NONE >/dev/null || { log "FAIL 走子选中未响应"; fail=1; }
+    adb_ensure
+    adb -s "$DEV" shell "input tap 274 1312" >/dev/null 2>&1
     wait_prop jq.move Move && log "PASS 走子 Move" || { log "FAIL 走子未触发 Move"; fail=1; }
     # 悔棋：☰ 菜单 undo（tap 620 750）
     adb_ensure
@@ -227,9 +245,10 @@ print(len(cols))
     wait_prop jq.game_icon undo_ok && log "PASS 悔棋 undo_ok" || { log "FAIL 悔棋未触发 undo_ok"; fail=1; }
     # 终局"再来一局"按钮（对齐 C rs_draw_overlay）：钩子设 Over → 清钩子(houdini删不掉坑) → tap按钮 → 验restart
     adb_ensure
-    adb -s "$DEV" shell "echo 1 > /data/local/tmp/jq_hook_overtest" >/dev/null 2>&1
-    sleep 2
+    adb -s "$DEV" shell "setprop jq.overtest_res NONE; echo 1 > /data/local/tmp/jq_hook_overtest" >/dev/null 2>&1
+    wait_prop jq.overtest_res over_set || { log "FAIL 终局钩子未生效"; fail=1; }
     adb -s "$DEV" shell "rm -f /data/local/tmp/jq_hook_*" >/dev/null 2>&1
+    adb_ensure
     adb -s "$DEV" shell "setprop jq.ingame_act NONE; input tap 450 1072" >/dev/null 2>&1
     wait_prop jq.ingame_act restart && log "PASS 终局再来一局 restart" || { log "FAIL 终局按钮未触发 restart"; fail=1; }
     # 重开后棋盘应非空（50子）——tap 命中任一 cell 即证（jq.touch 被写 = 棋盘有子且触摸链活着）
