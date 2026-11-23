@@ -93,7 +93,9 @@
 - 设备/包名硬编码（emulator-5554 / com.cnvcs.junqi32 / junqirs / junqi 四包名）全部参数化，
   默认值必须与头注释一致（mumu_regress.sh 默认 redroid 注释写 MuMu = 裸跑打错设备）。
   ★ redroid 已禁用（2026-11-09 容器/镜像已删）：emulator-5554 不再指向 redroid，
-  默认设备一律参数化为红果 10.0.182.146:5555（出图实证权威口径），勿硬编码旧 redroid 地址。
+  设备地址单一真值源 = `rev64/tools/device.env`（ROUND_01 D3-01）：DEV_SIM=10.0.182.152:5555
+  （x86_64 houdini 模拟器，回归主设备）/ DEV_REAL=10.0.190.183:5555（arm64 真机 HONOR MLY-AN00）。
+  历史 10.0.182.146 已 IP 漂移到 152，勿再用；脚本 source device.env，勿各自硬编码。
 
 ## 12. 多线程 GL/static 并发
 

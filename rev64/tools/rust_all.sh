@@ -32,7 +32,7 @@ T=$(cd "$RUST" && cargo test --release 2>&1); TEST_RC=$?
 #   子串——多 test binary 一败一过（或 ok. 0 passed）即假 PASS。改：先看 cargo 真退出码，
 #   再排 FAILED 行 + 统计 ok 行，三者一致才 PASS（CODE_STYLE §9 第2型判据恒真根治）。
 if [ "$TEST_RC" -eq 0 ] && ! echo "$T" | grep -qE 'test result: FAILED|error\[' && \
-   [ "$(echo "$T" | grep -cE 'test result: ok\. [0-9]+ passed')" -ge 1 ]; then
+   [ "$(echo "$T" | grep -cE 'test result: ok\. [1-9][0-9]* passed')" -ge 1 ]; then
   NP=$(echo "$T" | grep -oE '[0-9]+ passed' | head -1)
   log "PASS cargo test ($NP, rc=$TEST_RC)"
 else
@@ -81,11 +81,13 @@ if [ "$QUICK" = 0 ]; then
   RP=$(cd "$RUST" && cargo test --release --test rule_probe_bridge 2>&1)
   echo "$RP" | grep -q 'test result: ok' && log "PASS 生产规则对齐原版11 case（rprobe 补盲）" || { echo "$RP" | tail -8; log "FAIL rule_probe_bridge"; fail=1; }
   # ★ 轮8：弹窗配色原版真值校验（UI 元素非自创色值，取自原版 datah 渲染截图实采样）
-  log "=== [4d] ui_color_check（弹窗配色对齐原版真值）+ ui_offline_check（锚点）==="
-  UC=$(python3 "$WS/rev64/tools/ui_color_check.py" 2>&1); UC_RC=$?
-  [ $UC_RC -eq 0 ] && log "PASS $(echo "$UC" | tail -1)" || { echo "$UC"; log "FAIL ui_color_check"; fail=1; }
+  log "=== [4d] ui_offline_check（先生成PNG）+ ui_color_check/ui_icon_pos_check（后校验）==="
+  # ★ ROUND_01 D2-02 修复：先跑 ui_offline_check 生成 /tmp/opencode/ui_offline/*.png，
+  #   再跑读这些 PNG 的判据——旧顺序反了，干净首跑必 FAIL / 读陈旧缓存。
   UO=$(python3 "$WS/rev64/tools/ui_offline_check.py" 2>&1); UO_RC=$?
   [ $UO_RC -eq 0 ] && log "PASS $(echo "$UO" | tail -1)" || { echo "$UO"; log "FAIL ui_offline_check"; fail=1; }
+  UC=$(python3 "$WS/rev64/tools/ui_color_check.py" 2>&1); UC_RC=$?
+  [ $UC_RC -eq 0 ] && log "PASS $(echo "$UC" | tail -1)" || { echo "$UC"; log "FAIL ui_color_check"; fail=1; }
   # ★ 轮11：几何常量 vs datah XML 真值自动核对（25 项，防常量漂移）
   GC=$(python3 "$WS/rev64/tools/geometry_const_check.py" 2>&1); GC_RC=$?
   [ $GC_RC -eq 0 ] && log "PASS $(echo "$GC" | tail -1)" || { echo "$GC"; log "FAIL geometry_const_check"; fail=1; }
@@ -108,7 +110,9 @@ fi
 
 if [ "$DEVICE" = 1 ]; then
   log "=== [5] 设备侧：installed so 哈希 + 无 Fatal + 能玩功能判据 ==="
-  DEV=${DEV:-10.0.182.152:5555}
+  # ★ ROUND_01 D3-01：设备地址单一真值源 device.env（未设 DEV 时用默认回归设备）
+  [ -f "$WS/rev64/tools/device.env" ] && . "$WS/rev64/tools/device.env"
+  DEV=${DEV:-${DEV_DEFAULT:-10.0.182.152:5555}}
   # adb 瞬断自愈：MuMu/houdini 下 adb 偶发 offline（脚本跑一半掉线→属性假绿根源）
   adb_ensure(){ local o=$(timeout 5 adb -s "$DEV" shell "echo ok" 2>/dev/null | tr -d '\r');
     if [ "$o" != "ok" ]; then timeout 5 adb connect "$DEV" >/dev/null 2>&1; sleep 1; fi; }
