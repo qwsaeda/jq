@@ -140,7 +140,7 @@
 - **P0 A7**（状态分裂）：统一 G_STATE 权威态（删 G_BOARD），OnTouch/OnTimer/渲染快照均从同一 State 操作 → 人机对战 AI 应着链接通
 - **P0 A8**（触摸态机）：OnTouch 按 ui.screen 分发 + 选中态纳入锁管理（替代 static mut SEL）+ 同格翻棋/异格走子 + 玩家落子后 AI 应着 + 事件计数
 - **P1 A2**：暗棋大本营安全岛加 cfg4 门控（cfg4=0 退明棋语义）
-- **P1 A3/A1**（规格笔误）：§5.2"困毙不排军旗"→更正"排旗+雷"（对齐 C R-073）；§0 pieces_left"吃子递减"→更正"全量重算"（对齐 C R7-A）——代码本就对齐 C，修文档
+- **P1 A3/A1**（规格笔误）：§5.2"困毙不排军旗"——ROUND_03 D3-03 核实：原版 `0x30320` **仅排地雷、军旗保持可翻**（RRULE-002 历史裁定 F1 忠实不改，见 `510413bd`），`rules.rs:478 cn != RANK_MINE` 正确；文档旧表述"排旗+雷"与代码相反，此处更正为**仅排地雷**。§0 pieces_left"吃子递减"→已改"全量重算"（对齐 C R7-A）。
 - **P1 A4**：Replay::rewind_to 实现逐条重放前 cur 步 + 失败恢复快照（原仅还原骨架）
 - **P1 A6**：新增 init_from_layout_30 通用装载（明棋 +0xc/revealed1 / 暗棋 0xFF/raw/revealed0）+ 测试
 - **P1 A9**：Ui 加 screen_snap/sound_on 独立字段，cancel_popup 返回原屏 + 音效双轨回滚
