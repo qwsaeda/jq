@@ -192,6 +192,18 @@ print(len(cols))
     SR=$(wait_screen boot)
     awk -v r="$SR" 'BEGIN{exit !(r+0 > 0.85)}' && log "PASS 出屏截图非黑比 ($SR)" || { log "FAIL 出屏截图非黑比 ($SR)"; fail=1; }
     check_gpu boot_0   # ★ GPU render pass 消费点判据（非 CPU 兜底 + 非纯色帧）
+    # ★ 设备侧完整对局判据（用户曾要求"完整 60 局"）：触发 native 钩子跑同一 run_game_selftest(60)，
+    #   结果写入 jq.gametest_res=ok:wr:wb:dr:sm；与桌面 60 局测试同源，但实证在真机执行。
+    adb_ensure
+    adb -s "$DEV" shell "setprop jq.gametest_res NONE; echo 1 > /data/local/tmp/jq_hook_gametest" >/dev/null 2>&1
+    GV=""; for gn in 1 2 3 4 5 6 7 8 9 10; do
+      GV=$(adb -s "$DEV" shell getprop jq.gametest_res 2>/dev/null | tr -d '\r')
+      case "$GV" in ok:*) break;; esac
+      sleep 1; done
+    case "$GV" in
+      ok:*) log "PASS 设备 60 局完整对局 ($GV)";;
+      *) log "FAIL 设备 60 局完整对局 ($GV)"; fail=1;;
+    esac
     # ★ 尺寸真值判据（AUDIT_DEEP_39 分辨率硬编码边界）：render_size 必须等于设备 wm size，
     #   而非旧的 450×800 / 900×1600 硬编码。jq.graph_size=NONE 是已知 smali 回调断裂，
     #   渲染线程走 SurfaceHolder.getSurfaceFrame() 兜底，故不拿 graph_size 做判据。

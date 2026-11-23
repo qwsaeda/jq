@@ -248,6 +248,18 @@ mod android_impl {
                 crate::log::setprop("jq.replayuitest_res", "replay_ready");
             });
         }
+        // ★ 完整对局设备侧钩子：jq_hook_gametest 触发 60 局双 AI 自测（纯逻辑，与桌面同一函数），
+        //   把"真机 60 局全收束到合法终局"从桌面推断升级为设备实证。
+        if crate::log::hook_triggered("gametest") {
+            let (wr, wb, dr, sm) = crate::gametest::run_game_selftest(60);
+            let total = wr + wb + dr + sm;
+            let result = if total == 60 {
+                format!("ok:{}:{}:{}:{}", wr, wb, dr, sm)
+            } else {
+                "fail".to_string()
+            };
+            crate::log::setprop("jq.gametest_res", &result);
+        }
     }
 
     /// ★ 审计 A10：快照同时返回屏态（渲染按 ui.screen 分屏合成）
