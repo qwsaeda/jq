@@ -180,11 +180,12 @@ mod imp {
         //   返回 None → 渲染线程在出第一帧前就 return，整屏全黑，且 jq.wgpu_state3=device_fail
         //   把自伤伪装成"GPU 不可用"。CPU 渲染路径本可用，不应被无关依赖一票否决。
         crate::log::setprop("jq.wgpu_state3", "device_unneeded");
-        // ★ 不再缓存 Surface global ref：系统回收/重建后旧 ref 失效会让 lockCanvas abort。
-        //   改为每帧从 view 重取当前 Surface（见下方渲染循环）。
-        // ★ 真机 Android 17：保留 window 供每帧 native_window_draw 直写像素（BLAST 兼容）。
-        //   surface 模式已由 GpuRenderer 持有同一 window；offscreen 模式由本线程持有，退出时释放。
-        //   旧实现在此 window_release → 每帧只能走 Java lockCanvas（真机持续失败→画面静止）。
+        // ★ 黑屏根治：启动时拿到的 window 仅供 wgpu surface 模式 init 使用；
+        //   offscreen 模式每帧从当前 surface 重取 ANativeWindow（画完 release），故此处必须释放
+        //   启动时的强引用，避免泄漏 + 避免误用失效指针（Surface 重建后旧 window 无效→全黑）。
+        if !crate::render::gpu::surface_mode() {
+            crate::log::window_release(window);
+        } // surface 模式：GpuRenderer 持有同一 window，由它释放
 
         // ③ 渲染循环：wgpu offscreen RGBA → Java Surface.lockCanvas 显示
         // ★ 崩溃根治：每帧从 view 重取当前 Surface（系统回收/重建后自动恢复），
@@ -246,8 +247,21 @@ mod imp {
                                 // wgpu 已直接 present 到 ANativeWindow，禁止再写同一 Surface
                                 crate::log::setprop("jq.wgpu_state3", "surface_presented");
                             } else {
-                                // ★ 真机 Android 17：ANativeWindow_lock 直写像素（绕开 Java lockCanvas BLAST 失败）
-                                let rc = unsafe { crate::log::native_window_draw(window, &rgba, rw as i32, rh as i32) };
+                                // ★ 黑屏根治（2026-11-23 用户实锤）：每帧从【当前 surface】重取 ANativeWindow，
+                                //   画完 release。旧实现用启动时缓存的 window 裸指针，Surface 被系统回收重建后
+                                //   指针失效 → native_window_draw 持续失败 → GPU 算完但屏幕全黑，
+                                //   而 jq.gpu_state=render_ok 让判据假绿。
+                                let cur_win = unsafe {
+                                    crate::log::surface_to_window(
+                                        env.get_raw() as *mut std::ffi::c_void,
+                                        surface.into_raw(),
+                                    )
+                                };
+                                let rc = if cur_win.is_null() { -1 } else {
+                                    let r = unsafe { crate::log::native_window_draw(cur_win, &rgba, rw as i32, rh as i32) };
+                                    unsafe { crate::log::window_release(cur_win); }
+                                    r
+                                };
                                 crate::log::setprop("jq.wgpu_state3", if rc >= 0 { "rendering" } else { "nwdraw_err" });
                             }
                         } else {

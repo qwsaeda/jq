@@ -7481,3 +7481,18 @@ wgpu window surface 直出屏开关在真机 ARM64 上仍黑屏（present 链不
 **教训固化**：① 没有单一真值源 = 每个绘制点各写魔数 = 换比例必崩；② "测试环境恰好满足 bug 隐藏条件"
 （900×1600 上 s=1.25 使等比/非等比无差）是最阴的假绿；③ 视觉对齐必须像素位置判据，
 非黑比/色阶/常量互证都不算；④ 真值冲突时截图实测优先于代码常量（render.c:1691 vs ui_menu.c）。
+
+## 2026-11-23 黑屏假绿根治（用户实锤"都是黑屏你怎么验收过的"）
+**用户实锤**：MuMu 全量判据报 PASS（非黑比 0.989/338色/GPU render_ok），但用户看到的屏幕**纯黑**（非黑比 0.0，22400 采样点全 (0,0,0)）。判据彻底失效。
+
+**根因两层**：
+1. **渲染层**：`wgpu_thread.rs` 用启动时缓存的 ANativeWindow 裸指针做 `native_window_draw`。Surface 被系统周期性回收重建后旧指针失效 → `nwdraw_err` 持续失败 → GPU 算完但画不到屏幕 = 全黑。旧 Java lockCanvas 路线每帧重取 surface 能自愈，换成 native_window_draw 后丢失该能力。
+   **修**：每帧从当前 surface 重取 ANativeWindow → 画完 release；offscreen 模式启动时释放缓存 window。
+2. **判据层**：`rust_all.sh check_gpu` 只查 `jq.gpu_state=render_ok`（GPU 渲染成功），没查 `jq.wgpu_state3`（出屏成功）。GPU 算完但 nwdraw_err 时屏幕全黑，判据照样 PASS。
+   **修**：check_gpu 增 `wait_prop jq.wgpu_state3 rendering`；切后台→前台段同样增出屏判据。
+
+**负向自检（证明判据非恒真）**：临时把期望值改错 → 判据报 `FAIL 出屏失败 (wgpu_state3=rendering)`，确认有鉴别力后还原。
+
+**验证**：MuMu 真机截图非黑比 0.989 / 7568 色 / 棋盘棋子纹理出屏；`wgpu_state3=rendering`；全量判据 PASS（含新增出屏判据）。
+
+**最狠的教训**：① "GPU render_ok + 非黑比"仍可假绿——非黑比判据在**判据自己截图的瞬间**可能是好的（surface 未回收），之后才黑；必须查**出屏结果的消费点属性**（wgpu_state3=nwdraw_err 才是真相）。② 判据必须有负向自检（改错期望值看是否 FAIL），否则恒真判据永远 PASS。③ 用户肉眼 > 任何自动判据——用户说黑屏就是黑屏，先信用户再去查判据为什么没抓到。

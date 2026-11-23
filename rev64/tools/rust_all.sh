@@ -219,6 +219,10 @@ print(len(cols))
     check_gpu(){ local tag=$1
       wait_prop jq.gpu_state render_ok && log "PASS GPU 渲染管线出图 ($tag: render_ok)" || {
         log "FAIL GPU 未出图 ($tag: $(adb -s "$DEV" shell getprop jq.gpu_state 2>/dev/null | tr -d '\r') / err=$(adb -s "$DEV" shell getprop jq.gpu_err 2>/dev/null | tr -d '\r'))"; fail=1; }
+      # ★ 黑屏假绿根治（2026-11-23 用户实锤）：gpu_state=render_ok 只证明 GPU 算完，
+      #   native_window_draw 失败(nwdraw_err)时屏幕全黑照样 render_ok。必须同时查出屏成功属性。
+      wait_prop jq.wgpu_state3 rendering && log "PASS 出屏成功 ($tag: wgpu_state3=rendering)" || {
+        log "FAIL 出屏失败 ($tag: wgpu_state3=$(adb -s "$DEV" shell getprop jq.wgpu_state3 2>/dev/null | tr -d '\r')) — GPU算完但没画到屏幕(黑屏)"; fail=1; }
       # ★ 重试必须【重新截图】——旧实现读固定文件，重试 8 次读同一张黑图永远不过（flaky 假 FAIL）
       local n=0 c=0; while [ $n -lt 8 ]; do
         adb -s "$DEV" exec-out screencap -p > "/tmp/jq_ra_${tag}.png" 2>/dev/null
@@ -315,6 +319,8 @@ print(len(cols))
     adb -s "$DEV" shell "setprop jq.gpu_state NONE; am start -n com.qwsaeda.junqirs/com.qwsaeda.App" >/dev/null 2>&1
     wait_prop jq.gpu_state render_ok && log "PASS 切后台→回前台 GPU 恢复" || {
       log "FAIL 切后台→回前台 GPU 未恢复 ($(adb -s "$DEV" shell getprop jq.gpu_state 2>/dev/null | tr -d '\r'))"; fail=1; }
+    wait_prop jq.wgpu_state3 rendering && log "PASS 切后台→回前台出屏恢复" || {
+      log "FAIL 切后台→回前台出屏失败 (wgpu_state3=$(adb -s "$DEV" shell getprop jq.wgpu_state3 2>/dev/null | tr -d '\r'))"; fail=1; }
     RP2=""; for pn in 1 2 3 4 5; do adb_ensure; RP2=$(adb -s "$DEV" shell pidof com.qwsaeda.junqirs 2>/dev/null | tr -d '\r' | head -1); [ -n "$RP2" ] && break; sleep 1; done
     [ -n "$RP2" ] && log "PASS 回前台 pid 存活 ($RP2)" || { log "FAIL 回前台 pid 不存在"; fail=1; }
     # ★ RTEST-008 修复：旧逻辑 F=$(logcat|grep -c) 不查 logcat rc——设备中途掉线时
