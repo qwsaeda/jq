@@ -17,3 +17,12 @@
 ## 已即时修（不进队列，仅存档）
 - ROUND_01: [4d] 判据顺序、device.env 设备口径、椭圆魔数公共常量
 - ROUND_02: test_ok 统一判据（3 处弱 grep）、第3帧覆盖诊断、status 正则
+
+## 来源：ROUND_04（父会话核验坐实，转队列）
+
+| 编号 | 严重度 | 文件:行 | 问题 | 修复建议 | 状态 |
+|---|---|---|---|---|---|
+| F-07 | P1 | `jni.rs` 复盘返回（☰ replay→返回 Game） | 复盘回退后返回对局不重置 `rp.cur`，再走子 push 到旧 cur → 悔棋错截 | 返回 Game 时 `rp.cur_set(rp.count())` 复位到最新步；或明确"复盘只读、返回即恢复 live_state"（F-09 关联）| 待修 |
+| F-08 | P1 | `wgpu_thread.rs:28-52` RUNNING 先置后 spawn | `RUNNING.swap(true)` 在 `thread::spawn` 之前，spawn 失败（资源耗尽）则 RUNNING 永久 true → 渲染永不启动；stop() 超时 detach 留 UAF 窗口 | 先 spawn 成功再置 RUNNING；或 spawn 失败回滚 RUNNING=false；stop 用 join 超时后确认线程真退出再释放 G_VIEW | 待修 |
+| F-09 | P1 | `jni.rs` live_state 保存点不全 | 复盘/终局的 live_state 只在复盘入口保存，其他屏态切换可能丢实时局面 | 统一在进入任何覆盖性屏态前保存 live_state；加 round-trip 测试 | 待修 |
+| F-10 | P2 | `gametest.rs` D5-02 困毙统计维度恒0 | `run_game_selftest` 的 stalemates 统计条件 `stage==Over && winner==None` 实际不触发（困毙走 on_draw 判和）→ 维度虚设 | 要么接真实困毙判定，要么从返回值删除该维度并改判据 | 待修 |

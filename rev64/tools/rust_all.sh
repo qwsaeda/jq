@@ -234,9 +234,10 @@ print(len(cols))
       GV=$(adb -s "$DEV" shell getprop jq.gametest_res 2>/dev/null | tr -d '\r')
       case "$GV" in ok:*) break;; esac
       sleep 1; done
+    # ★ ROUND_04 D5-01 加固：必须同时有明棋 ok: 段 + 发货暗棋 |dark: 段，防"只跑明棋"假绿
     case "$GV" in
-      ok:*) log "PASS 设备 60 局完整对局 ($GV)";;
-      *) log "FAIL 设备 60 局完整对局 ($GV)"; fail=1;;
+      ok:*\|dark:*) log "PASS 设备 60 局完整对局（明棋+暗棋双模式 $GV）";;
+      *) log "FAIL 设备 60 局完整对局（缺暗棋段或失败 $GV）"; fail=1;;
     esac
     # ★ 尺寸真值判据（AUDIT_DEEP_39 分辨率硬编码边界）：render_size 必须等于设备 wm size，
     #   而非旧的 450×800 / 900×1600 硬编码。jq.graph_size=NONE 是已知 smali 回调断裂，

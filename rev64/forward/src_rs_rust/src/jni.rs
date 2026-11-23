@@ -259,12 +259,15 @@ mod android_impl {
         // ★ 完整对局设备侧钩子：jq_hook_gametest 触发 60 局双 AI 自测（纯逻辑，与桌面同一函数），
         //   把"真机 60 局全收束到合法终局"从桌面推断升级为设备实证。
         if crate::log::hook_triggered("gametest") {
-            let (wr, wb, dr, sm) = crate::gametest::run_game_selftest(60);
+            // ★ ROUND_04 D5-01：同时跑明棋 + 发货默认暗棋，验收覆盖用户实际翻子路径。
+            let (wr, wb, dr, sm) = crate::gametest::run_game_selftest(60);          // 明棋
+            let (dwr, dwb, ddr, dsm) = crate::gametest::run_game_selftest_mode(60, true); // 暗棋
             let total = wr + wb + dr + sm;
-            let result = if total == 60 {
-                format!("ok:{}:{}:{}:{}", wr, wb, dr, sm)
+            let dark_total = dwr + dwb + ddr + dsm;
+            let result = if total == 60 && dark_total == 60 {
+                format!("ok:{}:{}:{}:{}|dark:{}:{}:{}:{}", wr, wb, dr, sm, dwr, dwb, ddr, dsm)
             } else {
-                "fail".to_string()
+                format!("fail:light={}:dark={}", total, dark_total)
             };
             crate::log::setprop("jq.gametest_res", &result);
         }

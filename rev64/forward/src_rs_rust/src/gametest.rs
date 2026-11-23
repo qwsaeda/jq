@@ -24,13 +24,22 @@ fn ai_step(st: &mut State, _me: Side, level: u8) -> Option<(usize, usize, bool)>
 
 /// 完整对局自测（60 局，双 AI 走满，验证终局合法 + 困毙/和棋覆盖）
 pub fn run_game_selftest(games: usize) -> (u32, u32, u32, u32) {
+    run_game_selftest_mode(games, false)
+}
+
+/// ★ ROUND_04 D5-01 修复：按【发货模式】跑完整对局自测。
+///   dark=false = 明棋 make_default_layout（旧行为，兼容既有判据）；
+///   dark=true  = 暗棋 make_flip_layout + cfg 全开（发货默认 g_opt_mode=1），
+///   覆盖用户实际"翻子定色→AI应着→困毙"链——旧自测只跑明棋，验收覆盖不到真实路径。
+pub fn run_game_selftest_mode(games: usize, dark: bool) -> (u32, u32, u32, u32) {
     let mut win_red = 0u32;
     let mut win_blue = 0u32;
     let mut draws = 0u32;
     let mut stalemates = 0u32;
 
     for _g in 0..games {
-        let mut st = make_default_layout();
+        let mut st = if dark { make_flip_layout() } else { make_default_layout() };
+        if dark { st.cfg = [1, 1, 1, 1, 1]; } // 发货默认全开（暗棋门槛 cfg4=1）
         st.turn = SIDE_BLUE;
         st.stage = crate::state::Stage::Play;
         let mut guard = 0;
@@ -151,6 +160,16 @@ pub fn make_default_layout() -> State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // ★ ROUND_04 D5-01：发货默认【暗棋】模式的 60 局自测——覆盖用户实际
+    //   "翻子定色→AI应着→困毙"链（旧 game_selftest_60 只跑明棋，验收漏掉真实路径）
+    #[test]
+    fn game_selftest_60_dark() {
+        let (wr, wb, dr, sm) = run_game_selftest_mode(60, true);
+        let total = wr + wb + dr + sm;
+        eprintln!("暗棋诊断: win_red={wr} win_blue={wb} draws={dr} stalemates={sm} total={total}");
+        assert_eq!(total, 60, "暗棋 60 局全收束到合法终局（发货默认模式）");
+    }
 
     // C game_selftest 基准：60 局全部合法终局（胜/和/困毙之一，无非法状态）
     #[test]
