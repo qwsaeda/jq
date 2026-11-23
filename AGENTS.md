@@ -568,6 +568,11 @@ java -cp /tmp/opencode/apksigner/apksig.jar:/tmp/opencode/apksigner SignV2 \
 
 > AGENTS.md = 工作区顶层规范 + 路由索引。**各主题内容在单一文档**，勿全塞 AGENTS.md。
 
+### 资料归整索引（2026-11-23 新增，正向/逆向事实源单一入口）
+- `rev64/forward/docs_rs/INDEX_REVERSE_REFERENCE.md` — **逆向参考资料归整**（reverse/ 130 文件、frida-dump 30、course_unidbg 144、spak_res 971、逆向工具约120）——逆向只作正向的事实源/验收手段。
+- `rev64/forward/docs_rs/INDEX_FORWARD.md` — **正向资料归整**（Rust src_rs_rust 8092 行、C src_rs 57615 行参考、docs_rs 23 文档、audit 40 台账、正向工具约60、dist 交付物）。
+- 对抗审计流水线：`bash rev64/tools/adversarial_audit_pipeline.sh`（99 轮 × 100 候选，任务书 `audit/pipeline/BRIEF_XX.md` → 台账 `ROUND_XX.md`，纪律见 AUDIT_CHECKLIST.md E：不硬凑、可复现定位、撤回计入）。
+
 ### 正向开发（src_rs 64 位逆源码重写）
 
 | 文档 | 内容 | 状态 |
