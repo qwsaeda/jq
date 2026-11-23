@@ -1,9 +1,9 @@
 #![allow(unused_imports, dead_code)]
 //! rprobe — 规则行为探针（C rule_probe_shared.inc 对照基准）
 //!
-//! ★ RTEST-007 口径纠正：旧 docstring 称"移植 36 case"虚报——实际仅 23 个 `#[test]`
-//!   （C 探针 36 case 的子集，13 case 无 Rust 对应判据）。当前 23 case 逐条有真值断言，
-//!   缺口清单见下/台账 AUD_RUST_2026_11_22.md，引用时不按 36 case 计数。
+//! ★ RTEST-007 口径纠正：C 探针共 34 个唯一 case（旧称 36 系重复 PROBE_LOG 计数虚报）。
+//!   本文件 23 个 `#[test]` + `tests/rule_probe_bridge.rs` 的 11 case（A2/D2/E3-E9/F3/G1）
+//!   = 34/34 全覆盖。引用时须两处合并计数，单看本文件会误判"13 case 缺失"。
 //!
 //! C 正向的"规则分叉矩阵"证据（rule_probe 双端编译对照）搬进 Rust：
 //! 每 case = 构造布局（probe_put）+ 判定（can_move/try_move/flip/stalemate）+ C 基准真值断言。
