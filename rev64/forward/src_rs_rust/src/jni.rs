@@ -343,6 +343,10 @@ mod android_impl {
     pub extern "C" fn Java_com_qwsaeda_App_OnDestroy(env: *mut jni::sys::JNIEnv, _cls: JClass) {
         // ★ 先停渲染线程（start 会等旧线程退出），再释放 GlobalRef，避免跨 Activity 重建泄漏。
         crate::wgpu_thread::stop();
+        // ★ JNI-09: 释放音效有界池中的 MediaPlayer（避免 native 播放器跨 Activity 残留）
+        if !env.is_null() {
+            if let Ok(mut je) = unsafe { jni::JNIEnv::from_raw(env) } { crate::sfx::release_all(&mut je); }
+        }
         // ★ JNI-14: 删除 GLView GlobalRef——旧实现 std::mem::forget 后从不 DeleteGlobalRef，
         //   每次 activity 重建（旋屏/重进）漏一个 GLView + 一个 JNI global ref（确定性泄漏）。
         //   G_VIEW.swap(0) 先清零，OnUpdate 的 `load != 0` 守卫随后跳过，不会 UAF。

@@ -2,8 +2,29 @@
 //! WAV 用 include_bytes! 编进 so（200K），落地到 app 私有目录后用 MediaPlayer 播放。
 #[cfg(target_os = "android")]
 mod imp {
-    use jni::objects::JValue;
+    use jni::objects::{GlobalRef, JValue};
     use jni::JNIEnv;
+
+    /// ★ JNI-09 根治：MediaPlayer 显式 release（旧实现靠 finalizer，长跑累积 native 播放器）。
+    ///   有界池 = 最多 8 个存活播放器；超出时 release 最旧的（短音效早已播完，不打断当前音）。
+    ///   OnDestroy 调 release_all 清池，避免跨 Activity 残留。
+    const MP_POOL_MAX: usize = 8;
+    struct SharedGlobalRef(GlobalRef);
+    unsafe impl Send for SharedGlobalRef {}
+    unsafe impl Sync for SharedGlobalRef {}
+    static MP_POOL: std::sync::Mutex<Vec<SharedGlobalRef>> = std::sync::Mutex::new(Vec::new());
+
+    /// Activity 销毁时释放全部播放器（必须先于 GlobalRef drop，否则 native 播放器随 GC 才回收）
+    pub fn release_all(env: &mut JNIEnv) {
+        let pool = match MP_POOL.lock() {
+            Ok(mut p) => std::mem::take(&mut *p),
+            Err(e) => std::mem::take(&mut *e.into_inner()),
+        };
+        for SharedGlobalRef(mp) in pool {
+            let _ = env.call_method(&mp, "release", "()V", &[]);
+            if env.exception_check().unwrap_or(false) { let _ = env.exception_clear(); }
+        }
+    }
 
     /// 事件名→WAV 字节（原版 14 WAV）
     fn wav_bytes(name: &str) -> Option<&'static [u8]> {
@@ -59,16 +80,28 @@ mod imp {
             let _ = env.call_method(&mp, "setVolume", "(FF)V",
                 &[JValue::Float(vol), JValue::Float(vol)]);
             let ok_start = env.call_method(&mp, "start", "()V", &[]).is_ok();
-            if !ok_start { clear(env); }
-            Ok(ok_start)
+            if !ok_start { clear(env); return Ok(false); }
+            // ★ 有界池：超上限先 release 最旧播放器（不打断当前音），再把当前 MediaPlayer 收进池。
+            //   任一步失败静默跳过（音效非核心链路，绝不带异常出 with_local_frame）。
+            if let Ok(mut pool) = MP_POOL.lock() {
+                while pool.len() >= MP_POOL_MAX {
+                    let SharedGlobalRef(old) = pool.remove(0);
+                    let _ = env.call_method(&old, "release", "()V", &[]);
+                    if env.exception_check().unwrap_or(false) { let _ = env.exception_clear(); }
+                }
+                if let Ok(g) = env.new_global_ref(&mp) { pool.push(SharedGlobalRef(g)); }
+            }
+            Ok(true)
         });
         result.unwrap_or(false)
     }
 }
 #[cfg(target_os = "android")]
-pub use imp::play;
+pub use imp::{play, release_all};
 #[cfg(not(target_os = "android"))]
 pub fn play<E, C>(_env: E, _context: C, _name: &str, _volume: u8) -> bool { false }
+#[cfg(not(target_os = "android"))]
+pub fn release_all<E>(_env: E) {}
 
 #[cfg(test)]
 mod audio_route_tests {

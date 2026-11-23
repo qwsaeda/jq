@@ -93,7 +93,8 @@ if [ "$QUICK" = 0 ]; then
   log "=== [4e] ai_pick_decision_check（C 选着语义→生产 ai_pick）==="
   AP=$(cd "$RUST" && cargo test --release --test ai_pick_decision_check 2>&1)
   echo "$AP" | grep -q 'test result: ok' && log "PASS 生产ai_pick选着对齐C语义（6分支）" || { echo "$AP" | tail -8; log "FAIL ai_pick_decision_check"; fail=1; }
-  log "=== [4b] rust_geom_check（几何6函数 950 case）+ rp_desktop_compare（32/64双端36 case）==="
+  # ★ P2-9 口径修正：不写死 case 数（脚本随审计增补，历史 950→272 漂移造成输出与判据不符）
+  log "=== [4b] rust_geom_check（几何6函数，case 数见脚本输出）+ rp_desktop_compare（32/64双端）==="
   G=$(python3 "$WS/rev64/tools/rust_geom_check.py" 2>&1); GR=$?
   if [ $GR -eq 0 ] && echo "$G" | grep -q '判定: PASS'; then
     log "PASS $(echo "$G" | tail -1)"
