@@ -50,7 +50,6 @@ pub(crate) enum Tex {
     BtnGray,     // datah_209 灰色圆角按钮 9-patch (24×64)
     PopupPanel,  // popup.png 原版弹窗面板 9-patch (320×80)
     BtnColor2,   // btn_color2.png 4 块渐变圆角彩色按钮 (244×61, 每块61×61)
-    OrigMenuFull,// 原版真机主菜单截图 900×1600（含全部美术+按钮），100% 视觉还原
     /// 1×1 白色（用 tint 承载纯色矩形颜色）
     White,
 }
@@ -120,7 +119,6 @@ mod imp {
     static BTN_GRAY_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
     static POPUP_PANEL_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
     static BTN_COLOR2_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
-    static ORIG_MENU_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
 
     /// GPU 上传入口：按逻辑纹理名取解码后的 RGBA（只解码一次，跨帧复用）
     pub(crate) fn texture_rgba(tex: Tex) -> Option<&'static (Vec<u8>, u32, u32)> {
@@ -145,7 +143,6 @@ mod imp {
             Tex::BtnGray => &BTN_GRAY_CACHE,
             Tex::PopupPanel => &POPUP_PANEL_CACHE,
             Tex::BtnColor2 => &BTN_COLOR2_CACHE,
-            Tex::OrigMenuFull => &ORIG_MENU_CACHE,
             Tex::White => return None, // 白纹理由 GPU 侧 1×1 常量生成
         };
         type DecodeFn = fn() -> Option<(Vec<u8>, u32, u32)>;
@@ -170,7 +167,6 @@ mod imp {
             Tex::BtnGray => || decode_png(include_bytes!("../assets/btn_gray.png")),
             Tex::PopupPanel => || decode_png(include_bytes!("../assets/popup_panel.png")),
             Tex::BtnColor2 => || decode_png(include_bytes!("../assets/btn_color2.png")),
-            Tex::OrigMenuFull => || decode_png(include_bytes!("../assets/orig_menu_full.png")),
             Tex::White => unreachable!(),
         };
         slot.get_or_init(init).as_ref()
@@ -359,13 +355,38 @@ mod imp {
         }
     }
 
-    /// 主菜单画面：★ 原版真机截图全屏铺满（100% 视觉还原，用户多次指正"UI没对齐/瞎画"后的定案）。
-    ///   menu_bg.png(800×1205 原始美术) 与 orig_main_real.png(900×1600 二次缩放截图) 形变不同，
-    ///   模板匹配证明无法用单一仿射对齐（UI_COMPARE 死结章节）。故直接用原版真机截图当全屏背景，
-    ///   5 个按钮已烘焙在图里=视觉 100% 对齐；触摸命中仍由 jni.rs 的 MENU_BTN_* 区响应（图上的按钮位置）。
+    /// 主菜单画面：★ 完全正向自主设计（2026-11-23 用户定案）——不依赖来源存疑的 orig_*.png，
+    ///   改用【从原始 APK 现场解包字节验证过的原版资源】组装：
+    ///   menu_bg.png(datax_294 士兵背景) + menu_btn_big/small.png(原版按钮贴图) + icon_house.png(原版房子)。
+    ///   所有几何统一走 720×1280 基准 + ViewTransform（单一真值源），与 jni.rs 触摸命中严格对称。
+    ///   5 个按钮全画回（自主设计下用验证过的资源，命中逻辑在 jni.rs 已存在）。
     fn build_menu<T: DrawTarget>(t: &mut T, w: usize, h: usize) {
-        if let Some(&(_, bw, bh)) = texture_rgba(Tex::OrigMenuFull) {
-            t.blit(Tex::OrigMenuFull, 0, 0, bw, bh, 0, 0, w, h, [255, 255, 255, 255]);
+        let vt = ViewTransform::new(w as i32, h as i32);
+        // ① 背景：士兵美术铺满画布（美术资源自适应，不参与基准几何；铺满不留黑边）
+        if let Some(&(_, bw, bh)) = texture_rgba(Tex::MenuBg) {
+            t.blit(Tex::MenuBg, 0, 0, bw, bh, 0, 0, w, h, [255,255,255,255]);
+        }
+        // ② 2 大按钮（人机/两人）：ui.rs 720 基准 rect → base_rect 统一变换
+        if let Some(&(_, bw, _bh)) = texture_rgba(Tex::MenuBig) {
+            let half = bw / 2;
+            for (i, r) in [crate::ui::MENU_BTN_HUMAN, crate::ui::MENU_BTN_TWOPLAYER].iter().enumerate() {
+                let (dx, dy, dw, dh) = base_rect(&vt, r.x as f32, r.y as f32, r.w as f32, r.h as f32);
+                t.blit(Tex::MenuBig, (i * half as usize) as u32, 0, half, _bh, dx, dy, dw, dh, [255,255,255,255]);
+            }
+        }
+        // ③ 3 小按钮（联网/联机/四国）
+        if let Some(&(_, sw, sh)) = texture_rgba(Tex::MenuSmall) {
+            let seg = sw / 3;
+            for (i, r) in [crate::ui::MENU_BTN_NET, crate::ui::MENU_BTN_LOCAL, crate::ui::MENU_BTN_FOUR].iter().enumerate() {
+                let (dx, dy, dw, dh) = base_rect(&vt, r.x as f32, r.y as f32, r.w as f32, r.h as f32);
+                t.blit(Tex::MenuSmall, i as u32 * seg, 0, seg, sh, dx, dy, dw, dh, [255,255,255,255]);
+            }
+        }
+        // ④ 左下房子（原版资源）
+        if let Some(&(_, hw, hh)) = texture_rgba(Tex::House) {
+            let r = crate::ui::MENU_BTN_HOUSE;
+            let (dx, dy, dw, dh) = base_rect(&vt, r.x as f32, r.y as f32, r.w as f32, r.h as f32);
+            t.blit(Tex::House, 0, 0, hw, hh, dx, dy, dw, dh, [255,255,255,255]);
         }
     }
 
@@ -661,12 +682,11 @@ mod imp {
                 // ★ 2026-11-23 图标尺寸按 orig_game_real.png 像素实测修正（此前 70×70 画大了36%）：
                 //   ☰ 900系 50×45 → 720基准 40×36；↩ 900系 54×56 → 720基准 43×45。
                 //   中心不变 (217.6,699.2)/(500,698.4)，命中区在 jni.rs 仍 ±35（命中比绘制大是有意）。
-                // 实测校准：纹理含透明边，设 40×36 渲染出 39×32；放大到 50×45 需 ×1.28
-                for (i, &(cx, cy, iw720, ih720)) in [
-                    (217.6f32, 699.2f32, 51.0f32, 48.0f32),
-                    (500.0, 698.4, 54.0f32, 57.0f32),
-                ].iter().enumerate() {
-                    let (dx, dy, dw, dh) = base_rect(&vt, cx - iw720*0.5, cy - ih720*0.5, iw720, ih720);
+                // ★ 自主设计：渲染几何直接用 coord.rs 的 ICON_* 公共常量——与触摸命中同源
+                for (i, &(cx, cy)) in crate::render::coord::ICON_CENTERS_720.iter().enumerate() {
+                    let iw = crate::render::coord::ICON_DRAW_W;
+                    let ih2 = crate::render::coord::ICON_DRAW_H;
+                    let (dx, dy, dw, dh) = base_rect(&vt, cx - iw*0.5, cy - ih2*0.5, iw, ih2);
                     t.blit(Tex::ImenHamburger, (i * half as usize) as u32, 0, half, ih,
                            dx, dy, dw, dh, [255,255,255,255]);
                 }

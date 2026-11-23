@@ -568,6 +568,9 @@ java -cp /tmp/opencode/apksigner/apksig.jar:/tmp/opencode/apksigner SignV2 \
 
 > AGENTS.md = 工作区顶层规范 + 路由索引。**各主题内容在单一文档**，勿全塞 AGENTS.md。
 
+### UI 自主设计基准（2026-11-23 用户定案）
+- `rev64/forward/docs_rs/UI_AUTONOMOUS_DESIGN.md` — **完全正向开发、自主设计**（不追来源存疑的 orig_*.png）：验证过的原版资源 + 业务文档 + 单一几何真值源（720基准+ViewTransform）+ 自洽判据。图标/棋子不再按存疑截图调色。
+
 ### 资料归整索引（2026-11-23 新增，正向/逆向事实源单一入口）
 - `rev64/forward/docs_rs/INDEX_REVERSE_REFERENCE.md` — **逆向参考资料归整**（reverse/ 130 文件、frida-dump 30、course_unidbg 144、spak_res 971、逆向工具约120）——逆向只作正向的事实源/验收手段。
 - `rev64/forward/docs_rs/INDEX_FORWARD.md` — **正向资料归整**（Rust src_rs_rust 8092 行、C src_rs 57615 行参考、docs_rs 23 文档、audit 40 台账、正向工具约60、dist 交付物）。

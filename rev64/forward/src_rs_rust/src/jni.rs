@@ -936,13 +936,15 @@ mod android_impl {
                 }
                 // ★ 正向真值：图标命中用原版截图实测的 720 基准中心（与渲染 base_rect 严格同一常量），
                 //   ☰(217.6,699.2) ↩(500,698.4)，半径35。用 ViewTransform 逆变换 bx720/by720 判命中。
-                let in_icon = |cx: f32, cy: f32| (bx720 - cx).abs() <= 35.0 && (by720 - cy).abs() <= 35.0;
-                if in_icon(217.6, 699.2) { // ☰ 游戏内菜单
+                // ★ 自主设计：命中半径用 coord.rs 公共常量 ICON_R，与渲染同源
+                let r_icon = crate::render::coord::ICON_R;
+                let in_icon = |cx: f32, cy: f32| (bx720 - cx).abs() <= r_icon && (by720 - cy).abs() <= r_icon;
+                if in_icon(crate::render::coord::ICON_CENTERS_720[0].0, crate::render::coord::ICON_CENTERS_720[0].1) { // ☰ 游戏内菜单
                     save_live_state(); // ★ F-09：进覆盖性屏态前统一存实时局面
                     with_lock(|_s, u, _c| { u.screen = ui::Screen::IngameMenu; });
                     crate::log::setprop("jq.game_icon", "menu");
                     return 1;
-                } else if in_icon(500.0, 698.4) { // ↩ 悔棋（真执行）
+                } else if in_icon(crate::render::coord::ICON_CENTERS_720[1].0, crate::render::coord::ICON_CENTERS_720[1].1) { // ↩ 悔棋（真执行）
                     // ★ RSAVE-001：悔棋同步回滚复盘（与菜单悔棋同路径）
                     let ok = with_game(|g| {
                         let (ok, rp_cur) = g.ui.undo_with_rp(&mut g.state);

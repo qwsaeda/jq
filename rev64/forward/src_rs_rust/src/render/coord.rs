@@ -46,12 +46,19 @@ pub fn touch_base_coord(vx: i32, vy: i32, view_w: i32, view_h: i32) -> (f32, f32
 }
 
 
-/// ★ 棋子颜色校正（2026-11-23 实测）：atlas 原色(104,152,8) vs 原版真机截图(112,156,0)，
-///   原版 app 对棋子做了统一 tint (+8,+4,-8)。CPU/GPU 两条渲染路径共用，保证颜色一致。
+/// ★ 棋子颜色：完全正向自主设计（2026-11-23）——直接用验证过的原版棋子图集(datah_183)原色，
+///   不再按来源存疑的 orig_*.png 做 tint。恒等函数保留结构，CPU/GPU 两条路径共用同一色值。
 #[inline]
 pub fn piece_tint(r: u8, g: u8, b: u8) -> (u8, u8, u8) {
-    (r.saturating_add(8), g.saturating_add(4), b.saturating_sub(8))
+    (r, g, b)
 }
+
+/// ★ 对局态 ☰/↩ 图标：唯一真值——720 基准中心 + 半径。渲染(asset.rs)与触摸命中(jni.rs)共用，
+///   保证"画在哪就能点哪"（AUDIT_CHECKLIST §7 屏态×触摸×绘制交叉）。
+pub const ICON_CENTERS_720: [(f32, f32); 2] = [(217.6, 699.2), (500.0, 698.4)];
+pub const ICON_R: f32 = 35.0;            // 触摸命中半径
+pub const ICON_DRAW_W: f32 = 51.0;       // 绘制宽（720基准，自主设计：略小于命中区，避免图标溢出可点区）
+pub const ICON_DRAW_H: f32 = 48.0;
 
 /// 棋子正面椭圆外形逆平方半径（C piece atlas 真值）。CPU 合成(asset.rs)与 GPU 纹理遮罩(gpu.rs)
 /// 必须共用此常量——ROUND_01 D4-06 抓出旧版两处各写 0.22/0.24 魔数，改一处漏一处。

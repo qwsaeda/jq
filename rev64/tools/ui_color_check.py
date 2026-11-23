@@ -7,7 +7,7 @@
   故改为色调类别判据（渐变蓝/灰/绿），验证真皮肤生效而非固定色。
 
 判据两类：
-  ① check_menu_icons: ☰/↩ 图标像素位置 vs orig 截图真值（ui_icon_pos_check）
+  ① check_menu_icons: ☰/↩ 图标落在触摸命中区中心（ui_icon_pos_check，自洽性，不依赖截图）
   ② CHECKS: 色调类别（blue/gray/green/beige），不用固定 RGB
 """
 import os
