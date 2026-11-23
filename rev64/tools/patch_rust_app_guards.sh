@@ -69,4 +69,61 @@ else
   echo "  ✗ $MANIFEST 不存在"
 fi
 
+# 3. s_native_ok 12 处空守卫（AUDIT_DEEP_39 P2）：
+#    现状 `sget s_native_ok; if-gtz v0,:cond; :cond; invoke-native` —— 标签紧邻 if，
+#    s_native_ok<=0 时也会 fall-through 到 native 调用（so 加载失败必崩）。
+#    修：在 if-gtz 与标签之间按【所在方法返回类型】插入早退：
+#      V → return-void / Z,I → const/4 v0,0 + return v0 / 对象 → const/4 v0,0 + return-object v0
+#    gtz 跳到标签继续调 native；<=0 落早退。幂等：已插 `native_ok_guard_fixed` 标记则跳过。
+APP="$TREE/smali/com/qwsaeda/App.smali"
+if [ -f "$APP" ]; then
+  if grep -q "native_ok_guard_fixed" "$APP"; then
+    echo "  ✓ $APP s_native_ok 早退守卫已补（跳过）"
+  else
+    python3 - "$APP" << 'PYEOF'
+import sys, re
+f = sys.argv[1]
+lines = open(f).read().split('\n')
+out, i, fixed = [], 0, 0
+ret_for = {'V':'return-void', 'Z':'const/4 v0, 0x0\n    return v0',
+           'I':'const/4 v0, 0x0\n    return v0',
+           'J':'const-wide/16 v0, 0x0\n    return-wide v0'}
+while i < len(lines):
+    line = lines[i]
+    out.append(line)
+    # 匹配 sget + 空行 + if-gtz + 空行 + :cond（5 行窗口）
+    if ('sget v0, Lcom/qwsaeda/App;->s_native_ok:I' in line and i + 4 < len(lines)
+            and 'if-gtz v0,' in lines[i+2] and lines[i+4].strip().startswith(':cond')):
+        label = re.search(r':cond_\w+', lines[i+2]).group(0)
+        # 反查所在方法返回类型
+        rtype = None
+        for j in range(i, -1, -1):
+            m = re.match(r'\s*\.method .*\).*?([^\s]+)$', lines[j])
+            if m:
+                rtype = m.group(1); break
+        if rtype and rtype.startswith('L'):
+            early = 'const/4 v0, 0x0\n    return-object v0'
+        else:
+            early = ret_for.get(rtype)
+        if early is None:
+            raise SystemExit('未知返回类型 %s @ line %d' % (rtype, i+1))
+        out.append(lines[i+1])                       # 空行
+        out.append(lines[i+2])                       # if-gtz
+        out.append('    # native_ok_guard_fixed（so 加载失败早退）')
+        out.append('    ' + early)
+        out.append(lines[i+3])                       # 空行
+        out.append(lines[i+4])                       # :cond
+        i += 5
+        fixed += 1
+        continue
+    i += 1
+assert fixed >= 10, 's_native_ok 守卫插入数异常: %d（期望 >=10）' % fixed
+open(f, 'w').write('\n'.join(out))
+print('  ✓ s_native_ok 早退守卫已补 %d 处' % fixed)
+PYEOF
+  fi
+else
+  echo "  ✗ $APP 不存在"
+fi
+
 echo "✓ patch_rust_app_guards 完成"

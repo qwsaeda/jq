@@ -492,8 +492,14 @@ mod android_impl {
         let ev = unsafe { jni::objects::JObject::from_raw(me) };
         let action = je.call_method(&ev, "getAction", "()I", &[]).ok().and_then(|v| v.i().ok()).unwrap_or(-1);
         if action != 0 { return 0; } // 只处理 ACTION_DOWN
-        let x = je.call_method(&ev, "getX", "()F", &[]).ok().and_then(|v| v.f().ok()).unwrap_or(0.0);
-        let y = je.call_method(&ev, "getY", "()F", &[]).ok().and_then(|v| v.f().ok()).unwrap_or(0.0);
+        let raw_x = je.call_method(&ev, "getX", "()F", &[]).ok().and_then(|v| v.f().ok()).unwrap_or(0.0);
+        let raw_y = je.call_method(&ev, "getY", "()F", &[]).ok().and_then(|v| v.f().ok()).unwrap_or(0.0);
+        // ★ 尺寸真值（与渲染同源）：MotionEvent 坐标是 view 实际尺寸，
+        //   统一归一化到 900×1600 虚拟基准——下面所有命中区常量（原版 view 坐标）无需改。
+        //   非 900×1600 屏幕不再触摸错位（C da36d6bc 同类根因）。
+        let (vw, vh) = render_size();
+        let x = raw_x * 900.0 / vw as f32;
+        let y = raw_y * 1600.0 / vh as f32;
 
         // ★ 审计 A8：按 ui.screen 屏态分发（菜单空白不消费 / 对局态选中→走子·翻棋 / AI 衔接）
         let screen = with_lock(|_st, u, _c| u.screen);
