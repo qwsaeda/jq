@@ -330,6 +330,11 @@ impl GpuRenderer {
                     } else if back && py >= ch.saturating_sub(3) {
                         rgba[i] = 0;
                     }
+                    // ★ 原版棋子 tint (+8,+4,-8)，atlas 原色 → 真机显示色（CPU/GPU 共用）
+                    if rgba[i] != 0 {
+                        let (nr, ng, nb) = super::coord::piece_tint(rgba[i-3], rgba[i-2], rgba[i-1]);
+                        rgba[i-3] = nr; rgba[i-2] = ng; rgba[i-1] = nb;
+                    }
                 }
             }
         }

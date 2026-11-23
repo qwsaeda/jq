@@ -19,7 +19,7 @@
 ## Rust 正向交付物基准（★ 2026-11-23 补录，关闭"MANIFEST 无 Rust APK 基准"边界）
 | 项 | 值 |
 |---|---|
-| APK | `dist/phase_rs_rust.apk` md5 = **480102b731c127a1669436d6a608d0e0**（27MB，包名 `com.qwsaeda.junqirs`） |
+| APK | `dist/phase_rs_rust.apk` md5 = **d5d7b71bacf3c3ed2c881cd78258ba0e**（27MB，包名 `com.qwsaeda.junqirs`） |
 | arm64 so（APK 内） | `lib/arm64-v8a/libjunqi.so` md5 = **c9b63b0745b0d21b0de4ecd42dd88cfb**（Rust `src_rs_rust` 交叉编译，14 `Java_com_qwsaeda_App_*`） |
 | 签名 | v1+v2+v3 true（apksigner verify 实锤，1 signer） |
 | 设备对账判据 | `rust_all.sh --device` 以**本 APK 内 so** 为基准比对设备装机 so（并发编译时本地 target/so 会刷新，不作基准） |

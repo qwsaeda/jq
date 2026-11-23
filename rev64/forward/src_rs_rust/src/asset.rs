@@ -289,8 +289,9 @@ mod imp {
                     if ai + 3 < atlas.len() && atlas[ai+3] > 10 {
                         let ar = atlas[ai] as u32; let ag = atlas[ai+1] as u32; let ab = atlas[ai+2] as u32;
                         if ar + ag + ab > 120 {
-                            self.out[di] = ar as u8; self.out[di+1] = ag as u8;
-                            self.out[di+2] = ab as u8; self.out[di+3] = 255; continue;
+                            let (nr, ng, nb) = crate::render::coord::piece_tint(ar as u8, ag as u8, ab as u8);
+                            self.out[di] = nr; self.out[di+1] = ng;
+                            self.out[di+2] = nb; self.out[di+3] = 255; continue;
                         }
                     }
                     self.out[di] = base[0]; self.out[di+1] = base[1];

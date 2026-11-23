@@ -46,6 +46,13 @@ pub fn touch_base_coord(vx: i32, vy: i32, view_w: i32, view_h: i32) -> (f32, f32
 }
 
 
+/// ★ 棋子颜色校正（2026-11-23 实测）：atlas 原色(104,152,8) vs 原版真机截图(112,156,0)，
+///   原版 app 对棋子做了统一 tint (+8,+4,-8)。CPU/GPU 两条渲染路径共用，保证颜色一致。
+#[inline]
+pub fn piece_tint(r: u8, g: u8, b: u8) -> (u8, u8, u8) {
+    (r.saturating_add(8), g.saturating_add(4), b.saturating_sub(8))
+}
+
 /// 棋子正面椭圆外形逆平方半径（C piece atlas 真值）。CPU 合成(asset.rs)与 GPU 纹理遮罩(gpu.rs)
 /// 必须共用此常量——ROUND_01 D4-06 抓出旧版两处各写 0.22/0.24 魔数，改一处漏一处。
 pub const PIECE_ELLIPSE_INV_A: f32 = 0.22;
