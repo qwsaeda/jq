@@ -7376,3 +7376,22 @@ GPU `render_ok`、非黑 98.9% / 340 色，`rust_all.sh --device` 全 PASS。
 **教训**：① 文档里写"已接线"不等于运行时真回调——必须加 `jq.graph_size` 这类消费点属性实证；
 ② 尺寸真值要有不依赖 UI 回调的兜底（SurfaceHolder 直读），否则回调断裂时硬编码被"默认值正确"掩盖；
 ③ 渲染缓冲尺寸与展示尺寸必须同一真值，二次缩放既失真又浪费内存。
+
+## 2026-11-23 审计尾巴清尾（RRULE-006 / P1-6 / JNI-09 / P2-9 / MANIFEST / 切后台判据）
+按"把能做的全做完"指令，逐条关闭审计台账中剩余可独立收口的项：
+- **死路径**：真机 `jq.wgpu_state` 空证明 setRenderer 移除后 `OnUpdate` 从不回调 → 删 `WgpuState`、
+  第二个 wgpu device、surface/window 链（501 行删除），唯一渲染链 = `wgpu_thread → GpuRenderer`。
+- **JNI-09**：`sfx.rs` MediaPlayer 有界池(8) + OnDestroy `release_all`，替代 finalizer；
+  池满只 release 最旧（短音效已播完，不打断当前音）。
+- **RRULE-006**：`move_legal_ignore_flip_gate` → `move_legal_for_stalemate`（语义不变，去掉误导名）。
+- **P1-6**：C 探针唯一 case 实为 34（旧称 36 系重复 PROBE_LOG 计数）；
+  `rprobe.rs` 23 + `tests/rule_probe_bridge.rs` 11 = 34/34 全覆盖，docstring/台账口径校准。
+- **P2-9**：`rust_all.sh` 判据标签去掉写死的 case 数（历史 950→272 漂移造成输出与文案不符）。
+- **MANIFEST**：补 Rust 交付物三方哈希基准（APK md5 / APK 内 so md5 / 签名 / 设备对账口径）。
+- **新判据**：`rust_all.sh --device` 加切后台→回前台（HOME → resume 后 `jq.gpu_state=render_ok` + pid 存活），
+  覆盖 force-stop 测不出的 surfaceDestroyed NPE P0；so 对账基准改交付 APK 内 so（并发编译本地 target 会漂移）。
+- **实证**：so `feb853e2` → 后续 UI 会话迭代；全量 `rust_all.sh --device` PASS（含 GPU 判据、尺寸真值、
+  切后台、走子/悔棋/终局/重进、0 Fatal）。
+
+**保留边界（非能力不足，是风险收益决策）**：`s_native_ok` 12 处 `if-gtz` 紧邻标签的空守卫——
+正常 so 在位无影响，改 dex 控制流风险高于收益，维持记录不动；JNI 像素数组每帧分配属设计层开销。

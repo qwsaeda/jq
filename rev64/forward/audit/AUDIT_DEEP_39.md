@@ -48,7 +48,7 @@
 | UI-08 | UI | strings.rs | 全表死代码，终局无文字 | 已知边界（C 版终局也色块） |
 | UI-09 | UI | render/*.rs | 多套互斥死渲染实现 + handle_touch 坐标 bug | ✅ 修（轮6：cpu_board_rgba/draw_rects_rgba/menu_rects/handle_touch 加 #[deprecated] 防误接；handle_touch 坐标 view×0.8 修正） |
 | UI-10 | UI | jni.rs:426-441 | Difficulty 面板外无返回菜单处理 | ✅ 已修（面板外 cancel_popup 回菜单 + jq.diff_cancel 属性） |
-| JNI-09 | JNI | canvas.rs/sfx.rs | 错误路径残留 Java 异常；sfx 无 release | 待修 |
+| JNI-09 | JNI | canvas.rs/sfx.rs | 错误路径残留 Java 异常；sfx 无 release | ✅ 修：canvas 异常先清再 unlock（RJNI-007）；sfx 有界池(8)+OnDestroy release_all 显式释放 |
 | JNI-10 | JNI | log.rs:18/47 | CString unwrap 可 panic；setprop 返回值丢弃 | 待修 |
 | JNI-11 | JNI | wgpu_thread.rs:28 | 全局 panic hook 静默所有线程 panic 日志 | ✅ 已修（删除 set_hook，catch_unwind 已防 abort） |
 | JNI-12 | JNI | jni.rs:564-617 | G_SEL 跨屏残留；push_undo 早于合法性校验 | ✅ 已修（clear_sel 在 restart/undo 后 + 先判定合法性再 push_undo） |
@@ -152,8 +152,8 @@
 | deserialize 整数截断 | P2 | 256→as u8=0、257→1 静默接受越域枚举；revealed="2" 当 false | ✅ 修：pu8 严格范围 + revealed 严格 0/1 + 回归测试 |
 | WGPU 跨重建不释放 | P2 | WGPU 静态持有，OnDestroy 不清→旧 device/window 驻留，新 Surface 建不出 | ✅ 修：OnDestroy take() 触发 Drop 释放 |
 | Surface 轮询局部引用泄漏 | P2 | 150 轮×2~3 JObject 局部引用逼近 ART 512 上限 | ✅ 修：轮询体 with_local_frame(8) |
-| MANIFEST 无 Rust APK 基准 | P2 | phase_rs_rust.apk 不在 dist/MANIFEST.md 三方哈希基准 | ⚠️ 已知边界：设备对账已由 rust_all so 哈希判据覆盖，MANIFEST 是 C 链门禁文档，补录待统一 |
-| 每帧 11MB 分配 / MediaPlayer 不 release | P2 | 输出缓冲/JNI数组/Bitmap 每帧重分配；MediaPlayer 等 finalizer | ⚠️ 已知边界：设计层开销非崩溃，release 会中断短音效播放，不动 |
+| MANIFEST 无 Rust APK 基准 | P2 | phase_rs_rust.apk 不在 dist/MANIFEST.md 三方哈希基准 | ✅ 修：MANIFEST 补 Rust APK md5 + APK 内 so md5 + 签名 + 设备对账口径（2026-11-23） |
+| 每帧 11MB 分配 / MediaPlayer 不 release | P2 | 输出缓冲/JNI数组/Bitmap 每帧重分配；MediaPlayer 等 finalizer | ✅ 部分修：删除 createScaledBitmap(900,1600) 二次缩放（少一张大 Bitmap/帧）+ MediaPlayer 有界池显式 release；JNI 像素数组分配仍为设计层开销（非崩溃，不动） |
 
 验证：109 tests + clippy 0 + android 0警 + rust_all 全 PASS + so_link 真核验 + ui_offline 6/6
 + geom 950/950 + 真机切后台 0 NPE + 0 Fatal。**拒绝凑1000**：硬凑=造假假绿，12 项全部可复现定位。
