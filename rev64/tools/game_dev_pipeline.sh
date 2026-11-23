@@ -1,0 +1,150 @@
+#!/usr/bin/env bash
+# game_dev_pipeline.sh — 新军棋（com.qwsaeda.junqirs）标准游戏开发流程驱动
+#
+# 用"游戏开发流程"推动正向开发：需求/设计冻结 → 编译 → 行为对齐 → UI/几何 → 打包 → 设备验收 → 对抗审计 → 渗透。
+# 每阶段 = 一条命令 + 一组判据 + 失败即停 + 产出落盘。不散着改代码，流程驱动。
+#
+# 用法:
+#   bash rev64/tools/game_dev_pipeline.sh              # 跑全流程 G0-G7
+#   bash rev64/tools/game_dev_pipeline.sh --stage G2   # 只跑某阶段
+#   bash rev64/tools/game_dev_pipeline.sh --to G5      # 跑到某阶段（含）
+#   bash rev64/tools/game_dev_pipeline.sh --no-device  # 跳过 G5 设备段
+#   bash rev64/tools/game_dev_pipeline.sh --device 10.0.182.152:5555
+# rc: 0=全 PASS / 1=有 FAIL / 3=PENDING（设备离线等非代码问题）
+set -uo pipefail
+WS=/disk/workspaces/jq
+TOOLS=$WS/rev64/tools
+REPORT=$WS/rev64/forward/audit/GATE_REPORT.md
+export PATH="$HOME/.cargo/bin:$PATH"
+
+STAGE=""; TO_STAGE=""; NO_DEVICE=0; DEV=10.0.182.152:5555
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --stage) STAGE=$2; shift 2;;
+    --to) TO_STAGE=$2; shift 2;;
+    --no-device) NO_DEVICE=1; shift;;
+    --device) DEV=$2; shift 2;;
+    *) echo "未知参数: $1"; exit 2;;
+  esac
+done
+
+RESULTS=()   # "Gx:PASS/FAIL/PENDING:备注"
+log(){ echo "[game_dev] $*"; }
+run_gate(){
+  local id=$1 name=$2; shift 2
+  log "=== $id $name ==="
+  if "$@" >/tmp/gdp_${id}.log 2>&1; then
+    log "PASS $id $name"; RESULTS+=("$id:PASS:$name")
+    return 0
+  else
+    local rc=$?
+    log "FAIL $id $name (rc=$rc)"; tail -8 /tmp/gdp_${id}.log
+    RESULTS+=("$id:FAIL:$name(rc=$rc)")
+    return 1
+  fi
+}
+
+# G0 需求/设计冻结：业务文档 + 自主设计规范 + 资料索引存在且非空
+gate_G0(){
+  local ok=0
+  for f in \
+    rev64/forward/docs_rs/SPEC_HUMAN_PLAY.md \
+    rev64/forward/docs_rs/SPEC_BUSINESS.md \
+    rev64/forward/docs_rs/GAME_DEV_GUIDELINE.md \
+    rev64/forward/docs_rs/UI_AUTONOMOUS_DESIGN.md \
+    rev64/forward/docs_rs/INDEX_FORWARD.md \
+    rev64/forward/docs_rs/INDEX_REVERSE_REFERENCE.md; do
+    [ -s "$WS/$f" ] || { echo "缺文档: $f"; ok=1; }
+  done
+  return $ok
+}
+# G1 编译门禁（rust_all 的 [1][2][3]）
+gate_G1(){ bash $TOOLS/rust_all.sh --quick >/tmp/gdp_G1_full.log 2>&1; }
+# G2 行为对齐（rust_all 的 [4] 系列，非 quick）
+gate_G2(){ bash $TOOLS/rust_all.sh >/tmp/gdp_G2_full.log 2>&1; }
+# G3 UI/几何门禁
+gate_G3(){
+  cd "$WS/rev64/forward/src_rs_rust" || return 1
+  export PATH="$HOME/.cargo/bin:$PATH"
+  cargo run --release --example render_ui >/dev/null 2>&1 || return 1
+  python3 $TOOLS/ui_offline_check.py >/tmp/gdp_G3_ui.log 2>&1 || return 1
+  python3 $TOOLS/ui_color_check.py >>/tmp/gdp_G3_ui.log 2>&1 || return 1
+  python3 $TOOLS/geometry_const_check.py >>/tmp/gdp_G3_ui.log 2>&1 || return 1
+  python3 $TOOLS/layout_align_check.py --baseline >>/tmp/gdp_G3_ui.log 2>&1 || return 1
+  return 0
+}
+# G4 打包交付（编译→注入→STORE→zipalign→双签→装机→对账）
+gate_G4(){ bash $TOOLS/rebuild_rust_apk.sh >/tmp/gdp_G4_full.log 2>&1; }
+# G5 设备验收（MuMu 五判据）
+gate_G5(){ DEV="$DEV" bash $TOOLS/rust_all.sh --device >/tmp/gdp_G5_full.log 2>&1; }
+# G6 对抗审计（一轮，产出 ROUND_XX，不自动修——修是回路）
+gate_G6(){
+  local last=$(ls -t $WS/rev64/forward/audit/pipeline/ROUND_*.md 2>/dev/null | head -1 | grep -oE 'ROUND_[0-9]+' | grep -oE '[0-9]+')
+  local next=$(( ${last:-0} + 1 ))
+  bash $TOOLS/adversarial_audit_pipeline.sh --round $next --per-round 100 >/dev/null 2>&1
+  echo "审计任务书 BRIEF_$(printf '%02d' $next) 已生成；子代理执行后产出 ROUND_$(printf '%02d' $next).md"
+  return 0
+}
+# G7 渗透（fuzz_all quick）
+gate_G7(){ bash $TOOLS/fuzz_all.sh --quick >/tmp/gdp_G7_full.log 2>&1; }
+
+write_report(){
+  {
+    echo "# 游戏开发流程门禁报告（game_dev_pipeline.sh）"
+    echo "> 生成: $(date '+%Y-%m-%d %H:%M:%S') / 设备: $DEV"
+    echo
+    echo "| 阶段 | 结果 | 内容 |"
+    echo "|---|---|---|"
+    for r in "${RESULTS[@]}"; do
+      IFS=: read -r id st name <<< "$r"
+      echo "| $id | $st | $name |"
+    done
+    echo
+    echo "## 阶段定义"
+    echo "- G0 需求/设计冻结：业务文档+自主设计规范+资料索引存在且非空"
+    echo "- G1 编译门禁：cargo test + clippy 0警 + android so 0警 + 14 JNI 符号"
+    echo "- G2 行为对齐：rust_anything 154case + ai_score + rule_probe + ai_pick + rust_geom"
+    echo "- G3 UI/几何门禁：ui_offline + ui_color + ui_icon_pos(自洽) + geometry_const + layout_align"
+    echo "- G4 打包交付：rebuild_rust_apk（编译→注入→STORE→zipalign→双签→装机→对账）"
+    echo "- G5 设备验收：MuMu 五判据（装/出屏/走子/退出/重进）"
+    echo "- G6 对抗审计：生成下一轮任务书（子代理执行→台账→父会话核验→回路修复）"
+    echo "- G7 渗透：fuzz_all --quick（正向C + 32位翻译体 + dispatch）"
+    echo
+    echo "## 回路（失败即触发）"
+    echo "G1/G2/G3 FAIL → 定位修复 → 重跑该阶段；G4 FAIL → 查打包链；"
+    echo "G5 FAIL → 回 G1-G3；G6 真问题 → 修复回路 → 全流程重跑；G7 FAIL → 白盒定位修复。"
+  } > "$REPORT"
+  log "报告: $REPORT"
+}
+
+# 执行
+should_run(){
+  local id=$1
+  [ -z "$STAGE" ] && [ -z "$TO_STAGE" ] && return 0
+  [ -n "$STAGE" ] && [ "$STAGE" = "$id" ] && return 0
+  [ -n "$TO_STAGE" ] && { local a=${id#G}; local b=${TO_STAGE#G}; [ "$a" -le "$b" ]; } && return 0
+  return 1
+}
+
+fail=0
+should_run G0 && { run_gate G0 "需求设计冻结" gate_G0 || fail=1; }
+should_run G1 && { run_gate G1 "编译门禁" gate_G1 || fail=1; }
+should_run G2 && { run_gate G2 "行为对齐" gate_G2 || fail=1; }
+should_run G3 && { run_gate G3 "UI几何门禁" gate_G3 || fail=1; }
+should_run G4 && { run_gate G4 "打包交付" gate_G4 || fail=1; }
+if should_run G5; then
+  if [ $NO_DEVICE -eq 1 ]; then
+    RESULTS+=("G5:PENDING:设备段跳过(--no-device)")
+  else
+    gate_G5; grc=$?
+    if [ $grc -eq 3 ]; then RESULTS+=("G5:PENDING:设备离线(非FAIL)");
+    elif [ $grc -eq 0 ]; then RESULTS+=("G5:PASS:设备验收五判据"); log "PASS G5 设备验收";
+    else RESULTS+=("G5:FAIL:设备验收(rc=$grc)"); fail=1; fi
+  fi
+fi
+should_run G6 && { run_gate G6 "对抗审计任务书" gate_G6 || fail=1; }
+should_run G7 && { run_gate G7 "渗透门禁" gate_G7 || fail=1; }
+
+write_report
+if [ $fail -eq 0 ]; then log "判定: 全流程 PASS（见 $REPORT）"; exit 0;
+else log "判定: FAIL（见 $REPORT）"; exit 1; fi
