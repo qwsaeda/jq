@@ -286,49 +286,59 @@ mod imp {
     }
 
     /// 弹窗文字：从 1 列×N 行 atlas 取指定行，按 720 基准矩形贴图（几何经 vt 统一变换）
+    /// ★ F-01 语义修正：rows 的 (cx,cy) 是 720 基准的【文字中心】，与原版 C
+    ///   `rs_atlas_label` 的 `tx0=cx*sx-tw*0.5`（render.c:4206）同源；内部换算成左上角
+    ///   再交给 base_rect。旧版把中心当左上角 → 文字整体右移 dw/2（Stats 标题≈110px）。
     #[allow(clippy::too_many_arguments)]
     fn text_rows<T: DrawTarget>(t: &mut T, tex: Tex, tex_h: usize,
                                 rows: &[(usize, f32, f32, f32, f32)], vt: &ViewTransform) {
         let rh = tex_h / rows.iter().map(|r| r.0).max().unwrap_or(0).saturating_add(1).max(1);
         let rh = if rh == 0 { tex_h.max(1) } else { rh };
-        for &(idx, x, y, dw, dh) in rows {
+        for &(idx, cx, cy, dw, dh) in rows {
             let sy0 = idx * rh;
             if sy0 >= tex_h { continue; }
             let (tw, _) = match texture_rgba(tex) { Some((_, w, _)) => (*w as usize, 0), None => continue };
-            let (dx, dy, dw2, dh2) = base_rect(vt, x, y, dw, dh);
+            let (dx, dy, dw2, dh2) = base_rect(vt, cx - dw * 0.5, cy - dh * 0.5, dw, dh);
             t.blit(tex, 0, sy0 as u32, tw as u32, rh.min(tex_h - sy0) as u32,
                    dx, dy, dw2, dh2, [255, 255, 255, 255]);
         }
     }
 
-    /// 主菜单画面：士兵背景 + 2 大按钮 + 3 小按钮 + 房子（几何与 ui.rs 触摸命中同源）
+    /// 主菜单画面：背景 + 2 个有效按钮（只画有业务的按钮，无假按钮；与 jni.rs 触摸命中同源）
     fn build_menu<T: DrawTarget>(t: &mut T, w: usize, h: usize) {
+        // ★ F-02 背景几何决策：背景与按钮共用同一套 720×1280 基准 + 居中锚点，但语义不同：
+        //   - 按钮用 vt 的 contain（min 缩放 + letterbox）→ 与 view_to_base 触摸命中严格对称；
+        //   - 背景用 cover（s_cover = max(w/720, h/1280) → 等比放大后居中裁切）→ 铺满画布，
+        //     不留黑边、不拉伸变形（美术资源自适应）。旧版 blit(0,0,w,h) 直接拉伸全画布，
+        //     非 9:16 屏（20:9 1236×2664）与按钮两套几何 → 背景美术与按钮错位。
         if let Some(&(_, bw, bh)) = texture_rgba(Tex::MenuBg) {
-            // 背景美术资源铺满画布（不随基准变换，自适应任意比例）
-            t.blit(Tex::MenuBg, 0, 0, bw, bh, 0, 0, w, h, [255, 255, 255, 255]);
+            let sc = (w as f32 / super::MENU_BASE_W).max(h as f32 / super::MENU_BASE_H);
+            let dst_w = super::MENU_BASE_W * sc;
+            let dst_h = super::MENU_BASE_H * sc;
+            let xoff = (w as f32 - dst_w) * 0.5;
+            let yoff = (h as f32 - dst_h) * 0.5;
+            // 可见区域在 720×1280 基准下的范围（cover 下 xoff/yoff ≤ 0，居中裁切）
+            let bx0 = (-xoff / sc).max(0.0);
+            let by0 = (-yoff / sc).max(0.0);
+            let bx1 = ((w as f32 - xoff) / sc).min(super::MENU_BASE_W);
+            let by1 = ((h as f32 - yoff) / sc).min(super::MENU_BASE_H);
+            let sx0 = (bx0 / super::MENU_BASE_W * bw as f32) as u32;
+            let sy0 = (by0 / super::MENU_BASE_H * bh as f32) as u32;
+            let sw = ((bx1 - bx0).max(1.0) / super::MENU_BASE_W * bw as f32).max(1.0) as u32;
+            let sh = ((by1 - by0).max(1.0) / super::MENU_BASE_H * bh as f32).max(1.0) as u32;
+            t.blit(Tex::MenuBg, sx0, sy0, sw, sh, 0, 0, w, h, [255, 255, 255, 255]);
         }
         // ★ 正向真值：ui.rs MENU_BTN_* 均为 720×1280 基准（datah/截图实测），
         //   统一经 ViewTransform 等比+居中变换，删除旧的 ×1.25/×kx/×ky 私有换算。
         let vt = ViewTransform::new(w as i32, h as i32);
+        // ★ F-03 只画 2 个有效按钮（人机/两人）：3 小按钮(联网/联机/四国)+房子在 jni.rs
+        //   命中仅 setprop、无业务，画出来就是点不动的假按钮 → 彻底删除其绘制代码。
         if let Some(&(_, bw, _bh)) = texture_rgba(Tex::MenuBig) {
             let half = bw / 2;
             for (i, r) in [crate::ui::MENU_BTN_HUMAN, crate::ui::MENU_BTN_TWOPLAYER].iter().enumerate() {
                 let (dx, dy, dw, dh) = base_rect(&vt, r.x as f32, r.y as f32, r.w as f32, r.h as f32);
                 t.blit(Tex::MenuBig, (i * half as usize) as u32, 0, half, _bh, dx, dy, dw, dh, [255,255,255,255]);
             }
-        }
-        if let Some(&(_, sw, sh)) = texture_rgba(Tex::MenuSmall) {
-            let seg = sw / 3;
-            let small = [crate::ui::MENU_BTN_NET, crate::ui::MENU_BTN_LOCAL, crate::ui::MENU_BTN_FOUR];
-            for (i, r) in small.iter().enumerate() {
-                let (dx, dy, dw, dh) = base_rect(&vt, r.x as f32, r.y as f32, r.w as f32, r.h as f32);
-                t.blit(Tex::MenuSmall, i as u32 * seg, 0, seg, sh, dx, dy, dw, dh, [255,255,255,255]);
-            }
-        }
-        if let Some(&(_, hw, hh)) = texture_rgba(Tex::House) {
-            let r = crate::ui::MENU_BTN_HOUSE;
-            let (dx, dy, dw, dh) = base_rect(&vt, r.x as f32, r.y as f32, r.w as f32, r.h as f32);
-            t.blit(Tex::House, 0, 0, hw, hh, dx, dy, dw, dh, [255,255,255,255]);
         }
     }
 
@@ -422,14 +432,15 @@ mod imp {
                 { let (a,b,cw,ch) = base_rect(&vt, x0 as f32, y0 as f32, (x1-x0) as f32, (y1-y0) as f32); t.fill(a,b,cw,ch,c); }
             }
             if let Some(&(_, _, th)) = texture_rgba(Tex::GameSetText) {
-                let mut rows = vec![(0usize, 260.0f32, 410.0f32, 200.0f32, 46.0f32)];
+                // ★ F-01：坐标统一为中心语义（旧左上角值 + dw/2,dh/2 → 文字中心）
+                let mut rows = vec![(0usize, 360.0f32, 433.0f32, 200.0f32, 46.0f32)]; // 标题
                 for r in 0..4usize {
                     let y = 490.0 + r as f32 * 75.0;
-                    rows.push((r + 1, 165.0, y, 140.0, 46.0));
-                    rows.push((5, 400.0, y, 100.0, 46.0));
+                    rows.push((r + 1, 235.0, y + 23.0, 140.0, 46.0)); // 冒号标签（右缘对齐 290）
+                    rows.push((5, 450.0, y + 23.0, 100.0, 46.0));     // 开/关（开关中心 x=450）
                 }
-                rows.push((7, 205.0, 793.0, 100.0, 46.0));
-                rows.push((8, 415.0, 793.0, 100.0, 46.0));
+                rows.push((7, 255.0, 816.0, 100.0, 46.0)); // 确定（按钮中心 255,823）
+                rows.push((8, 465.0, 816.0, 100.0, 46.0)); // 取消（按钮中心 465,823）
                 text_rows(t, Tex::GameSetText, th as usize, &rows, &vt);
             }
         }
@@ -442,8 +453,10 @@ mod imp {
                 { let (a,b,cw,ch) = base_rect(&vt, x0 as f32, y0 as f32, (x1-x0) as f32, (y1-y0) as f32); t.fill(a,b,cw,ch,c); }
             }
             if let Some(&(_, _, th)) = texture_rgba(Tex::SoundText) {
-                let rows = [(0usize,260.0f32,450.0f32,200.0f32,40.0f32),
-                            (1,165.0,510.0,150.0,40.0), (2,165.0,585.0,150.0,40.0), (3,165.0,668.0,150.0,40.0)];
+                // ★ F-01：坐标统一为中心语义（旧左上角值 + dw/2,dh/2）
+                let rows = [(0usize, 360.0f32, 470.0f32, 200.0f32, 40.0f32), // 标题'声音设置'（C 中心 382.5,475）
+                            (1, 240.0, 530.0, 150.0, 40.0), (2, 240.0, 605.0, 150.0, 40.0),
+                            (3, 240.0, 688.0, 150.0, 40.0)];
                 text_rows(t, Tex::SoundText, th as usize, &rows, &vt);
             }
         }
@@ -486,9 +499,11 @@ mod imp {
                 { let (a,b,cw,ch) = base_rect(&vt, x0 as f32, y0 as f32, (x1-x0) as f32, (y1-y0) as f32); t.fill(a,b,cw,ch,c); }
             }
             if let Some(&(_, _, th)) = texture_rgba(Tex::NewGameText) {
-                let rows = [(0usize,260.0f32,485.0f32,200.0f32,46.0f32), (1,165.0,540.0,130.0,46.0),
-                            (2,165.0,615.0,130.0,46.0), (3,355.0,557.0,200.0,46.0),
-                            (4,355.0,632.0,200.0,46.0), (5,205.0,718.0,100.0,46.0), (6,415.0,718.0,100.0,46.0)];
+                // ★ F-01：坐标统一为中心语义（旧左上角值 + dw/2,dh/2；5/6 确定/取消落在按钮中心 255/465）
+                let rows = [(0usize, 360.0f32, 508.0f32, 200.0f32, 46.0f32),
+                            (1, 230.0, 563.0, 130.0, 46.0), (2, 230.0, 638.0, 130.0, 46.0),
+                            (3, 455.0, 580.0, 200.0, 46.0), (4, 455.0, 655.0, 200.0, 46.0),
+                            (5, 255.0, 741.0, 100.0, 46.0), (6, 465.0, 741.0, 100.0, 46.0)];
                 text_rows(t, Tex::NewGameText, th as usize, &rows, &vt);
             }
         }
@@ -504,10 +519,12 @@ mod imp {
             if let Some(&(_, _, th)) = texture_rgba(Tex::DiffText) {
                 let mut rows = Vec::new();
                 for r in 0..4usize {
-                    let cy = 527.0 + r as f32 * 75.0;
-                    rows.push((r, 165.0, cy-23.0, 120.0, 46.0));
-                    rows.push((4, 300.0, cy-23.0, 100.0, 46.0));
-                    rows.push((5, 445.0, cy-23.0, 100.0, 46.0));
+                    let cy = 527.0 + r as f32 * 75.0; // 原版按钮中心 y（C rs_draw_difficulty 真值）
+                    // ★ F-01：去掉旧 cy-23.0 手工 -dh/2 补偿；x 同样换算成文字中心
+                    //   （区域标签 165→225、布局列 300→350、翻棋列 445→495，与 C 中心一致）
+                    rows.push((r, 225.0, cy, 120.0, 46.0));
+                    rows.push((4, 350.0, cy, 100.0, 46.0));
+                    rows.push((5, 495.0, cy, 100.0, 46.0));
                 }
                 text_rows(t, Tex::DiffText, th as usize, &rows, &vt);
             }
@@ -548,8 +565,9 @@ mod imp {
                 { let (rx,ry,rw,rh) = base_rect(&vt, rect.x as f32, rect.y as f32, rect.w as f32, rect.h as f32); t.fill(rx,ry,rw,rh,[r,g,b,255]); }
             }
             if let Some(&(_, _, th)) = texture_rgba(Tex::ExitText) {
-                let rows = [(0usize,200.0f32,570.0f32,320.0f32,46.0f32),
-                            (3,205.0,665.0,100.0,46.0), (4,415.0,665.0,100.0,46.0)];
+                // ★ F-01：坐标统一为中心语义（旧左上角值 + dw/2,dh/2；3/4 落在按钮中心 255/465,695）
+                let rows = [(0usize, 360.0f32, 593.0f32, 320.0f32, 46.0f32),
+                            (3, 255.0, 688.0, 100.0, 46.0), (4, 465.0, 688.0, 100.0, 46.0)];
                 text_rows(t, Tex::ExitText, th as usize, &rows, &vt);
             }
         }
@@ -582,9 +600,11 @@ mod imp {
                     (2, 360.0, 620.0, 150.0, 46.0), // 红方（y=620）
                     (3, 360.0, 680.0, 150.0, 46.0), // 步数（y=680）
                     (4, 360.0, 735.0, 150.0, 46.0), // 回合（y=735，与原版一致；槽位高46含透明边，实际文字像素更矮）
-                    (5, 150.0+80.0,  450.0+305.0, 100.0, 46.0), // 复盘
-                    (6, 150.0+210.0, 450.0+305.0, 100.0, 46.0), // 删除
-                    (7, 150.0+340.0, 450.0+305.0, 100.0, 46.0), // 返回
+                    // ★ F-01：标题/4 行标签本就是 C 中心真值 → 保持；3 按钮旧 y 手动偏移 +305
+                    //   改成按钮中心 +325（C render.c:4437 用 (y0+y1)/2），去掉手工补偿。
+                    (5, 150.0+80.0,  450.0+325.0, 100.0, 46.0), // 复盘（中心 230,775）
+                    (6, 150.0+210.0, 450.0+325.0, 100.0, 46.0), // 删除（中心 360,775）
+                    (7, 150.0+340.0, 450.0+325.0, 100.0, 46.0), // 返回（中心 490,775）
                 ];
                 text_rows(t, Tex::GameInfoText, th as usize, &rows, &vt);
             }

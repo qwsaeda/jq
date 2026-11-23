@@ -29,6 +29,21 @@ ok(){ adb -s "$DEV" shell "echo ok" 2>/dev/null | tr -d '\r' | grep -q ok; }
 connect(){ timeout 8 adb connect "$DEV" 2>&1; }
 ensure(){ ok || { log "设备不可达，尝试重连"; connect; }; }
 
+# ★ F-06：tap 坐标按设备 wm size 从 900×1600 基准等比+居中换算（与 rust_all.sh tap() 同源）。
+#   真机 1236×2664 非 9:16，硬编码绝对像素会点偏；此函数保证导航坐标随设备尺寸自适应。
+tap(){ local bx=$1 by=$2
+  local iw ow oh s ox oy tx ty
+  iw=$($A shell wm size 2>/dev/null | tr -d '\r' | grep -oE '[0-9]+x[0-9]+' | head -1)
+  ow=${iw%x*}; oh=${iw#*x}
+  [ -z "$ow" ] && { ow=900; oh=1600; }
+  s=$(awk -v w="$ow" -v h="$oh" 'BEGIN{sw=w/900; sh=h/1600; print (sw<sh?sw:sh)}')
+  ox=$(awk -v w="$ow" -v s="$s" 'BEGIN{print (w-900*s)/2}')
+  oy=$(awk -v h="$oh" -v s="$s" 'BEGIN{print (h-1600*s)/2}')
+  tx=$(awk -v x="$bx" -v s="$s" -v o="$ox" 'BEGIN{printf "%d", x*s+o}')
+  ty=$(awk -v y="$by" -v s="$s" -v o="$oy" 'BEGIN{printf "%d", y*s+o}')
+  echo "$tx $ty"
+}
+
 case "$CMD" in
   connect) connect; $A devices 2>/dev/null; Adb_devices=1; $A shell echo connected 2>/dev/null; ;;
   info)
@@ -109,6 +124,17 @@ sys.exit(0 if r>0.85 and n>=8 else 1)
 PY
     RC=$?
     [ $RC -eq 0 ] && log "PASS 出屏真实几何" || log "FAIL 出屏异常"
+    # ★ F-06 对齐 rust_all --device 真机分支：进对局态 + 图标位置判据（全程无 jq.* 属性）
+    #   盲 tap + 图像验证：主菜单 人机对战 → 难度弹窗 新手布局 → 对局态 ☰/↩ 图标位置。
+    #   tap() 按设备 wm size 等比映射（真机 1236×2664）；ui_icon_pos_check 归一化到 900×1600 基准。
+    $A shell "input tap $(tap 449 1131)" >/dev/null 2>&1  # 主菜单 人机对战 (720基 359,905 ×1.25)
+    sleep 1
+    $A shell "input tap $(tap 438 659)" >/dev/null 2>&1   # 难度弹窗 新手布局 (DIFF_BTNS_ORIG[0])
+    sleep 2
+    $A shell screencap -p /sdcard/jq_rj_board.png >/dev/null 2>&1
+    $A pull /sdcard/jq_rj_board.png /tmp/jq_rj_board.png >/dev/null 2>&1
+    ICON=$(python3 "$WS/rev64/tools/ui_icon_pos_check.py" --render /tmp/jq_rj_board.png 2>&1); ICON_RC=$?
+    [ $ICON_RC -eq 0 ] && log "PASS 图标位置对齐 ($(echo "$ICON" | tail -1))" || { echo "$ICON" | tail -4; log "FAIL 图标位置判据"; }
     TOMB_AFTER=$($A shell ls -t /data/tombstones/tombstone_* 2>/dev/null | grep -v pb | head -1)
     if [ "$TOMB_BEFORE" = "$TOMB_AFTER" ]; then log "PASS 无新 tombstone"; else
       log "FAIL 新 tombstone: $TOMB_AFTER"

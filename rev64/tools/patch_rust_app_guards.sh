@@ -11,7 +11,9 @@
 #
 # 用法：bash rev64/tools/patch_rust_app_guards.sh [dec树路径]
 # 幂等：已修过的树跳过。rebuild_rust_apk.sh 打包前调用即可。
-set -u
+# ★ ROUND_05 D2-01：set -u → set -eu——Python assert 失败/锚点漂移必须终止脚本，
+#   否则 P0 surfaceDestroyed 守卫静默缺失，rebuild 仍报打包成功（CODE_STYLE §9 静默降级）。
+set -eu
 DECRS=/tmp/opencode/jq_apk/dec_rs
 TREE=${1:-$DECRS}
 

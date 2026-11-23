@@ -56,6 +56,12 @@ mod imp {
     pub fn play(env: &mut JNIEnv, _context: &jni::objects::JObject<'_>, sfx_name: &str, volume: u8) -> bool {
         let wav = match wav_bytes(sfx_name) { Some(b) => b, None => return false };
         // ① 写 WAV 字节到私有目录（纯 Rust，无 JNI）
+        // ★ F-13 / D1-02（观察项，不改行为）：固定路径 jq_sfx_{name}.wav 按名复用，理论上同名事件
+        //   连播会并发覆盖。实锤无真实并发风险：① 全部 play() 调用点（OnTouch/OnTimer/OnEvent）都在
+        //   App 主线程 Handler 上串行（App.smali m_handler 主线程，渲染线程 wgpu_thread 不调 sfx）；
+        //   ② 同名 WAV 字节完全相同（include_bytes 同源），重写后内容恒等；③ prepare() 同步完成，
+        //   play() 返回前文件已解码，下一播再覆盖不影响已在播的 MediaPlayer。维持按 name 分名
+        //   （不加序号，避免 cache 临时文件堆积）；若将来新增非主线程调用点，需改为序号/线程分名。
         let path = format!("/data/user/0/com.qwsaeda.junqirs/cache/jq_sfx_{}.wav", sfx_name);
         if std::fs::write(&path, wav).is_err() { return false; }
         // ② MediaPlayer.setDataSource(String path) + prepare + start，全在 local frame 内，失败清异常
@@ -76,9 +82,12 @@ mod imp {
             let ok_prep = env.call_method(&mp, "prepare", "()V", &[]).is_ok();
             if !ok_prep { clear(env); return Ok(false); }
             // ★ 音量路由（原版 setStereoVolume 对应 MediaPlayer.setVolume(float,float)）
+            //   ROUND_05 D1-01：setVolume 结果必须检查 + 清异常——旧 `let _ =` 丢弃结果，
+            //   pending 异常带入 start() → 后续 JNI 调用 "No pending exception expected" abort。
             let vol = (volume.min(100) as f32) / 100.0;
-            let _ = env.call_method(&mp, "setVolume", "(FF)V",
-                &[JValue::Float(vol), JValue::Float(vol)]);
+            let ok_vol = env.call_method(&mp, "setVolume", "(FF)V",
+                &[JValue::Float(vol), JValue::Float(vol)]).is_ok();
+            if !ok_vol { clear(env); return Ok(false); }
             let ok_start = env.call_method(&mp, "start", "()V", &[]).is_ok();
             if !ok_start { clear(env); return Ok(false); }
             // ★ 有界池：超上限先 release 最旧播放器（不打断当前音），再把当前 MediaPlayer 收进池。

@@ -37,6 +37,38 @@ mod android_impl {
     }
     #[cfg(not(target_os = "android"))]
     fn play_sfx_with_env(_env: *mut (), _sound_on: bool, _ev: Option<crate::state::Ev>) {}
+
+    /// ★ F-04（☰ btn6 软件信息）：复用 C jq_show_dialog 路径，调 Java
+    ///   `com/qwsaeda/App.showInfo(String,String)` 弹 AlertDialog（App.smali 静态方法，
+    ///   s_ctx 缓存 Activity）。原生 Screen 不变（Java 弹窗模态，确定后仍回 IngameMenu），
+    ///   不新增 Screen 变体、不碰 Java 文件。用法与 canvas.rs/gles.rs 的 call_static_method 同源。
+    #[cfg(target_os = "android")]
+    fn jq_show_dialog(je: &mut jni::JNIEnv, title: &str, text: &str) {
+        let clear = |je: &mut jni::JNIEnv| {
+            if je.exception_check().unwrap_or(false) { let _ = je.exception_clear(); }
+        };
+        let cls = match je.find_class("com/qwsaeda/App") { Ok(c) => c, Err(_) => { clear(je); return; } };
+        let jt = match je.new_string(title) { Ok(s) => s, Err(_) => { clear(je); return; } };
+        let jx = match je.new_string(text) { Ok(s) => s, Err(_) => { clear(je); return; } };
+        let _ = je.call_static_method(cls, "showInfo", "(Ljava/lang/String;Ljava/lang/String;)V",
+            &[jni::objects::JValue::Object(&jt), jni::objects::JValue::Object(&jx)]);
+        clear(je); // 双保险：绝不带 pending 异常出 JNI 边界（否则后续调用 abort）
+    }
+
+    /// ★ F-05：从 raw jstring 读 UTF-8（走 JNI 函数表，对齐 OnDestroy 的 DeleteGlobalRef 取法）。
+    ///   失败/异常返回 None，由调用方清异常。OnEvent 用它取事件名，使 73 名表获得生产消费者。
+    #[cfg(target_os = "android")]
+    fn read_jstring_raw(env: *mut jni::sys::JNIEnv, obj: jni::sys::jstring) -> Option<String> {
+        if env.is_null() || obj.is_null() { return None; }
+        let fns = unsafe { &**(env as *const *const jni::sys::JNINativeInterface_) };
+        let get = fns.GetStringUTFChars?;
+        let rel = fns.ReleaseStringUTFChars?;
+        let c = unsafe { get(env, obj, std::ptr::null_mut()) };
+        if c.is_null() { return None; }
+        let s = unsafe { std::ffi::CStr::from_ptr(c) }.to_string_lossy().into_owned();
+        unsafe { rel(env, obj, c); }
+        Some(s)
+    }
     // ★ 2026-11-23 死路径清理：WgpuState / WGPU mutex / WindowPtr 已删除。
     //   真机实证 setRenderer 已移除 → OnUpdate 从不回调（jq.wgpu_state 空），
     //   旧路径每帧拿 ANativeWindow + 建第二个 wgpu device/queue，与 GpuRenderer 重复且易与 lockCanvas 冲突。
@@ -113,6 +145,14 @@ mod android_impl {
     /// ★ F2 复盘：新局开始时重建记录器（用当前开局态做基底）
     fn reset_replay() {
         with_game(|g| { g.rp = crate::save::Replay::new(&g.state); });
+    }
+
+    /// ★ F-09：进入覆盖性屏态（复盘 / 退出确认 / 游戏内菜单）前统一保存实时局面。
+    ///   "返回对局"优先恢复此快照（保留认输/超时等非走子终局 stage/winner），无快照才 rewind 重放。
+    ///   原实现只在复盘入口内联保存，其他入口（replayuitest 钩子 / Game→☰ / Game→ExitConfirm）
+    ///   会漏存 → 返回时恢复陈旧快照。本 helper 是唯一保存点。
+    fn save_live_state() {
+        with_game(|g| { g.live_state = Some(g.state.clone()); });
     }
 
     /// ★ F2 复盘：访问完整 Game（含 rp），与 with_lock 共用同一把锁
@@ -251,6 +291,7 @@ mod android_impl {
         }
         // ⑧ 复盘画面钩子：jq.replayuitest=1 → Replay 态（验证复盘控制条渲染）
         if crate::log::hook_triggered("replayuitest") {
+            save_live_state(); // ★ F-09：进复盘前统一存实时局面（与其他复盘入口一致）
             with_lock(|_st, u, _c| {
                 u.screen = ui::Screen::Replay;
                 crate::log::setprop("jq.replayuitest_res", "replay_ready");
@@ -284,7 +325,12 @@ mod android_impl {
         _cls: JClass,
         activity: jni::sys::jobject,
     ) -> jni::sys::jobject {
-        with_lock(|st, u, _c| {
+        // ★ F-12 / D9-02：OnCreate 必须重置整局状态——进程内存活时 Activity 重建（旋屏/回前台）
+        //   若不清 undo/replay/live_state，↩ 会闪回上一局整盘快照。改用 with_game 一次拿全
+        //   Game（state/ui/cnt/rp/live_state）原子重置，与 ui.rs difficulty_select 清 undo 对齐。
+        with_game(|g| {
+            let st = &mut g.state;
+            let u = &mut g.ui;
             // ★ 统一权威态（审计 A7）：原版默认【暗棋】开局（g_opt_mode=1，先手翻子定色）
             //   旧 make_default_layout()+MODE_LAY 是自创明棋，orig_human.png 实锤不符。
             *st = crate::gametest::make_flip_layout();
@@ -295,7 +341,11 @@ mod android_impl {
             st.pieces_left = [25, 25]; // 审计 A1：开局各 25 子
             u.screen = crate::ui::Screen::Game;
             u.vs_ai = true; // 人机对战
+            u.clear_undo();                      // ★ F-12：清悔棋栈 + 游标栈（防 ↩ 闪回旧局）
+            g.rp = crate::save::Replay::new(st); // ★ F-12：重建复盘记录器（新局基底）
+            g.live_state = None;                 // ★ F-12：清旧局实时局面快照
         });
+        clear_sel(); // ★ F-12：Activity 重建清残留选中，防首点被当旧局二次点击
         // ★ 出屏攻坚关键（对齐 C jni_bridge.c:2707-2811）：
         //   smali 拿非 null GLView → setOnTouchListener + setRenderer + GLThread 启动
         //   → 渲染线程持续调 native OnUpdate → wgpu 出屏通路激活。
@@ -449,12 +499,38 @@ mod android_impl {
 
     #[no_mangle]
     pub extern "C" fn Java_com_qwsaeda_App_OnEvent(
-        _env: *mut jni::sys::JNIEnv,
+        env: *mut jni::sys::JNIEnv,
         _cls: JClass,
-        _name: jni::sys::jstring,
+        name: jni::sys::jstring,
         _value: jni::sys::jstring,
     ) {
-        with_lock(|_s, _u, _c| {});
+        // ★ F-05：最小事件分发真通路——事件名 → 73 名表查表 → sfx_for_name → sfx::play。
+        //   原实现 with_lock 空转，73 名表 + sfx_for_name 仅自测/静态判据消费（判据自证）。
+        //   注：当前 smali 声明本导出但未主动调用；接线后 Java 一旦调 OnEvent 即走真实链路，
+        //   事件表由此获得生产消费者（非仅测试），14 JNI 导出符号不变。音效失败静默跳过。
+        let name_s = read_jstring_raw(env, name);
+        if let Ok(je) = unsafe { jni::JNIEnv::from_raw(env) } {
+            if je.exception_check().unwrap_or(false) { let _ = je.exception_clear(); }
+        }
+        let name_s = match name_s { Some(n) => n, None => return };
+        let idx73 = crate::evt::name_to_73_index(&name_s); // 生产消费 73 名表（命中索引写属性）
+        let code = crate::evt::code_for_event_name(&name_s); // 名→7 码（主事件计入 EventCounter）
+        let sfx = crate::evt::sfx_for_name(&name_s); // 名级 → WAV（与 C evt55_sfx.c 逐名同源）
+        let (sound_on, volume) = with_lock(|_st, u, c| {
+            if let Some(cv) = code { c.record(cv); }
+            (u.sound_on, u.volume)
+        });
+        if sound_on {
+            let act = G_ACTIVITY.load(std::sync::atomic::Ordering::Acquire);
+            if act != 0 {
+                if let Ok(mut je) = unsafe { jni::JNIEnv::from_raw(env) } {
+                    let ctx = unsafe { jni::objects::JObject::from_raw(act as jni::sys::jobject) };
+                    let _ = crate::sfx::play(&mut je, &ctx, sfx, volume);
+                    if je.exception_check().unwrap_or(false) { let _ = je.exception_clear(); }
+                }
+            }
+        }
+        crate::log::setprop("jq.on_event", &format!("{}->{} idx73={:?}", name_s, sfx, idx73));
     }
 
     #[no_mangle]
@@ -490,13 +566,17 @@ mod android_impl {
             return 1;
         }
         // BACK DOWN：按屏态决定行为——弹窗关闭（回上层）/ 对局弹退出确认 / 主菜单不处理
-        with_lock(|_st, u, _c| {
+        // ★ F-09：进覆盖性屏态（退出确认）前统一存实时局面，供复盘返回恢复。
+        save_live_state();
+        with_lock(|st, u, _c| {
             match u.screen {
-                ui::Screen::Game => u.screen = ui::Screen::ExitConfirm,
+                // ★ F-11 / D9-01：Game 进 ExitConfirm 前必须 begin_popup 快照 screen_snap=Game，
+                //   否则 exit_confirm(false) 读到陈旧 screen_snap（可能=IngameMenu）→「继续」错落游戏内菜单。
+                ui::Screen::Game => { u.begin_popup(st); u.screen = ui::Screen::ExitConfirm; }
                 ui::Screen::IngameMenu | ui::Screen::Difficulty | ui::Screen::NewGame
                 | ui::Screen::GameSet | ui::Screen::Settings | ui::Screen::Replay
                 | ui::Screen::Stats => {
-                    u.cancel_popup(_st); // 回 screen_snap（上层屏），而非退出 app
+                    u.cancel_popup(st); // 回 screen_snap（上层屏），而非退出 app
                 }
                 ui::Screen::ExitConfirm => { u.exit_confirm(false); } // 再按一次 BACK=取消退出
                 ui::Screen::Menu => {} // 主菜单 BACK 不退出（保持 app 存活）
@@ -684,6 +764,15 @@ mod android_impl {
                             g.cnt.by_code[4], g.cnt.by_code[5], g.cnt.by_code[6], g.cnt.total)));
                         crate::log::setprop("jq.ingame_act", "stats");
                     }
+                    Some(6) => { // 软件信息 → Java AlertDialog（复用 C jq_show_dialog 路径）
+                        // ★ F-04：btn6「软件信息」原落在通配 Some(i) 仅 setprop=点不动。
+                        //   调 App.showInfo 弹原生对话框（不新增 Screen 变体、不改 Java 文件）；
+                        //   Java 弹窗模态，确定后仍回 IngameMenu，原生屏态不变。
+                        jq_show_dialog(&mut je,
+                            "软件信息",
+                            "新军棋（com.qwsaeda.junqirs）\n版本 1.6.8 · 64 位正向重写版\n范围：人机对战；联网/蓝牙/四国/账号未实现（诚实边界）");
+                        crate::log::setprop("jq.ingame_act", "about");
+                    }
                     Some(i) => { crate::log::setprop("jq.ingame_act", &format!("btn{}", i)); }
                     None => { // 面板外→关菜单
                         with_lock(|_s, u, _c| { u.screen = ui::Screen::Game; });
@@ -783,11 +872,15 @@ mod android_impl {
                             // ★ RSAVE-002：优先恢复进复盘前保存的实时局面（保留非走子终局
                             //   stage=Over/winner=Red 等，rewind_to 重放会丢）；无快照才回退重放。
                             let restored = with_game(|g| {
-                                if let Some(live) = g.live_state.take() {
+                                let ok = if let Some(live) = g.live_state.take() {
                                     g.state = live; true
                                 } else {
                                     let cur = g.rp.count(); g.rp.rewind_to(&mut g.state, cur)
-                                }
+                                };
+                                // ★ F-07：复盘回退改过 rp.cur，返回对局必须复位到最新步，否则下一手
+                                //   push_undo_at(st, g.rp.cur()) 压入旧游标 → ↩ 恢复错截的复盘记录。
+                                g.rp.cur_set(g.rp.count());
+                                ok
                             });
                             with_lock(|_s, u, _c| { u.screen = ui::Screen::Game; });
                             crate::log::setprop("jq.replay_act", if restored { "back" } else { "back_restored" });
@@ -803,8 +896,8 @@ mod android_impl {
                 let bx = x * 0.8; let by = y * 0.8;
                 let in_btn = |x0: f32, x1: f32| bx >= x0 && bx <= x1 && by >= 745.0 && by <= 805.0;
                 if in_btn(175.0, 285.0) { // 复盘 → Replay 屏
+                    save_live_state(); // ★ F-09：进复盘统一存实时局面（原仅此入口内联保存）
                     with_game(|g| {
-                        g.live_state = Some(g.state.clone()); // ★ RSAVE-002：保存实时局面
                         let cur = g.rp.count();
                         g.rp.rewind_to(&mut g.state, cur);
                         g.ui.screen = crate::ui::Screen::Replay;
@@ -832,8 +925,8 @@ mod android_impl {
                 if over && y >= 820.0 && y <= 990.0 {
                     let has = with_game(|g| g.rp.count() > 0);
                     if has {
+                        save_live_state(); // ★ F-09：进复盘统一存实时终局局面（保留 stage/winner）
                         with_game(|g| {
-                            g.live_state = Some(g.state.clone()); // ★ RSAVE-002：保存实时终局局面
                             let cur = g.rp.count(); g.rp.rewind_to(&mut g.state, cur);
                         });
                         with_lock(|_s, u, _c| { u.screen = ui::Screen::Replay; });
@@ -845,6 +938,7 @@ mod android_impl {
                 //   ☰(217.6,699.2) ↩(500,698.4)，半径35。用 ViewTransform 逆变换 bx720/by720 判命中。
                 let in_icon = |cx: f32, cy: f32| (bx720 - cx).abs() <= 35.0 && (by720 - cy).abs() <= 35.0;
                 if in_icon(217.6, 699.2) { // ☰ 游戏内菜单
+                    save_live_state(); // ★ F-09：进覆盖性屏态前统一存实时局面
                     with_lock(|_s, u, _c| { u.screen = ui::Screen::IngameMenu; });
                     crate::log::setprop("jq.game_icon", "menu");
                     return 1;

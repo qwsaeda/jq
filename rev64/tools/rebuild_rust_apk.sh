@@ -45,7 +45,11 @@ log "so 注入：$LIBDIR/libjunqi.so（$(md5sum "$LIBDIR/libjunqi.so" | cut -d' 
 
 # [1.5/6] Java 层防御补丁（surfaceDestroyed 空守卫 + predictive back），幂等
 log "=== [1.5/6] patch_rust_app_guards（P0 切后台崩溃 + P1 返回键失效）==="
-bash "$ROOT/rev64/tools/patch_rust_app_guards.sh" "$DECRS"
+# ★ ROUND_05 D2-01：查 rc——补丁失败（锚点漂移/assert）必须中止打包，禁止静默产出缺守卫 APK
+set -o pipefail
+bash "$ROOT/rev64/tools/patch_rust_app_guards.sh" "$DECRS" 2>&1 | tail -6
+PATCH_RC=${PIPESTATUS[0]}
+[ "$PATCH_RC" -eq 0 ] || { log "★ Java 层防御补丁失败（rc=$PATCH_RC），中止打包"; exit 1; }
 
 # [2/6] apktool 重编
 log "=== [2/6] apktool b dec_rs → 源 APK ==="
@@ -61,13 +65,25 @@ APKB_RC=${PIPESTATUS[0]}
 # [3/6] STORE + zipalign（.so/.arsc 未压缩 + 4 字节对齐，targetSdk≥31 必须）
 log "=== [3/6] STORE + zipalign ==="
 STORED=$WORK/rs_rust_stored.apk
+ALIGNED=$WORK/rs_rust_aligned.apk
+# ★ ROUND_05 D2-02/03：先删旧中间产物——旧实现失败时复用陈旧 APK，产物存在判据假绿
+rm -f "$STORED" "$ALIGNED"
 # ★ 2026-11-22 审计 RJNI-001：改用仓库单一真源，消除 /tmp WORK 副本漂移
 #   （旧用 $WORK/store_compressed.py 副本，改仓库版不生效 → WAV 仍 DEFLATE）
+set -o pipefail
 python3 "$ROOT/rev64/tools/store_compressed.py" "$SRCAPK" "$STORED" 2>&1 | tail -2
-ALIGNED=$WORK/rs_rust_aligned.apk
-# zipalign（.so 4 字节，-p 4 png 16k 对齐）
-zipalign -f -p 4 4194304 "$STORED" "$ALIGNED" 2>&1 | tail -1 || zipalign -f -p 4 "$STORED" "$ALIGNED"
-[ -f "$ALIGNED" ] || { log "★ zipalign 失败"; exit 1; }
+STORE_RC=${PIPESTATUS[0]}
+[ "$STORE_RC" -eq 0 ] && [ -f "$STORED" ] || { log "★ STORE 转换失败（rc=$STORE_RC）"; exit 1; }
+# zipalign（.so 4 字节，-p 4 png 16k 对齐）；主命令失败回退基础对齐，回退也失败则中止
+if ! zipalign -f -p 4 4194304 "$STORED" "$ALIGNED" 2>&1 | tail -1; then
+  zipalign -f -p 4 "$STORED" "$ALIGNED" 2>&1 | tail -1
+fi
+[ -f "$ALIGNED" ] || { log "★ zipalign 失败（无对齐产物）"; exit 1; }
+# ★ STORE 后置校验：.so/.arsc 必须未压缩（compress=0），否则装机失败（AGENTS 重打包三件套）
+# unzip -v 字段：$1=原始大小 $2=方法(Stored/Deflating) $3=压缩后大小 $4=压缩率
+BAD_STORE=$(unzip -v "$ALIGNED" 2>/dev/null | grep -E '\.(so|arsc)$' | awk '$2!="Stored"' | head -3)
+[ -z "$BAD_STORE" ] || { log "★ STORE 校验失败：以下项被压缩 $BAD_STORE"; exit 1; }
+log "STORE 校验 PASS（.so/.arsc 均 compress=0）"
 
 # [4/6] 双签（v1+v2，apksigner 工具，对齐 C rebuild_rs_apk.sh + 防管道吞码 PIPESTATUS）
 log "=== [4/6] v1+v2 双签（apksigner）==="

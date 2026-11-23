@@ -96,7 +96,9 @@ fi
 if [ "$QUICK" = 0 ]; then
   # ★ P0-1 根因修复：原版真值表直接测生产 ai::ai_score（篡改生产函数必检出）
   log "=== [4a] ai_score_orig_bridge（原版154case→生产ai::ai_score，P0-1根因）==="
-  python3 "$WS/rev64/tools/gen_ai_score_bridge_test.py" >/dev/null 2>&1
+  # ★ ROUND_05 D2-04：查生成器 rc——失败时 cargo test 会跑陈旧生成文件造成假绿
+  python3 "$WS/rev64/tools/gen_ai_score_bridge_test.py" >/dev/null 2>&1; GEN_RC=$?
+  [ "$GEN_RC" -eq 0 ] || { log "FAIL ai_score 桥接测试生成失败（rc=$GEN_RC）"; fail=1; }
   BT=$(cd "$RUST" && cargo test --release --test ai_score_orig_bridge 2>&1); BT_RC=$?
   test_ok "$BT" "$BT_RC" && log "PASS 生产ai_score对齐原版真值" || { echo "$BT" | tail -8; log "FAIL 生产ai_score桥接测试"; fail=1; }
   # ★ 轮6：rule_probe_bridge —— 补 rprobe 缺失的 11 个 case（A2/D2/E3-E9/F3/G1），
@@ -160,6 +162,12 @@ if [ "$DEVICE" = 1 ]; then
     #   拿本地比会假 FAIL（实测 10be21ef vs f1ea4357），掩盖真实判据结果。
     LH=$(unzip -p "$WS/dist/phase_rs_rust.apk" lib/arm64-v8a/libjunqi.so 2>/dev/null | md5sum | cut -d' ' -f1)
     [ "$DH" = "$LH" ] && log "PASS 设备 so 对账 ($DH)" || { log "FAIL 设备 so 不一致 设备=$DH APK=$LH"; fail=1; }
+    # ★ F-06 真机/模拟器分流：真机 10.0.190.183(Android 17) 拒绝 native 写 jq.* 属性
+    #   （dmesg: Failed to set property）→ 属性判据必 FAIL；DEV_REAL 走 realjudge 无属性路线
+    #   （截图非黑比+色彩数 + pid 存活 + tombstone 增量 + 图标位置判据），其余设备保留原属性判据段。
+    #   so 对账（上方）与设备可达性（下方 else PENDING）两路共用，仅属性依赖部分分流。
+    if [ "$DEV" != "${DEV_REAL:-}" ]; then
+    # ===== 模拟器 / 其他设备：原属性判据段（保持原样，不动）=====
     # 轮询等属性（CODE_STYLE §11：固定 sleep→wait_log，抗 houdini 时序抖动）
     # ★ 关键：offline 时 getprop 返回 "adb: device offline"，绝不能当属性值匹配（假绿根源）
     wait_prop(){ local key=$1 want=$2 n=0; while [ $n -lt 15 ]; do
@@ -318,6 +326,63 @@ print(len(cols))
     else
         F=$(printf '%s\n' "$LC" | grep -c 'Fatal signal\|Surface has already been released\|No pending exception')
         [ "$F" = 0 ] && log "PASS 无 Fatal" || { log "FAIL Fatal=$F"; fail=1; }
+    fi
+    # ===== 真机（DEV=DEV_REAL）：无属性判据路线（对齐 real_device.sh realjudge）=====
+    #   Android 17 拒绝 native 写 jq.*，全程不碰 getprop/wait_prop：
+    #   截图非黑比+色彩数 + pid 存活 + 图标位置判据(ui_icon_pos_check) + tombstone 增量(崩溃判据)。
+    #   真机尺寸 1236×2664，截图像素按 sample step + resize 归一化，判据不依赖固定尺寸。
+    else
+      log "=== [5-real] 真机无属性判据路线（DEV=$DEV / DEV_REAL=$DEV_REAL）==="
+      adb_ensure
+      adb -s "$DEV" shell "rm -f /data/local/tmp/jq_hook_*; am force-stop com.qwsaeda.junqirs" >/dev/null 2>&1
+      sleep 2
+      TOMB_BEFORE=$(adb -s "$DEV" shell "ls -t /data/tombstones/tombstone_* 2>/dev/null | grep -v pb | head -1" | tr -d '\r')
+      adb -s "$DEV" shell "am start -n com.qwsaeda.junqirs/com.qwsaeda.App" >/dev/null 2>&1
+      # ① pid 存活（轮询，抗冷启动抖动）
+      RP=""; for pn in 1 2 3 4 5 6 7 8 9 10; do
+        adb_ensure; RP=$(adb -s "$DEV" shell pidof com.qwsaeda.junqirs 2>/dev/null | tr -d '\r' | head -1)
+        [ -n "$RP" ] && break; sleep 1; done
+      [ -n "$RP" ] && log "PASS 真机 pid 存活 ($RP)" || { log "FAIL 真机进程未存活"; fail=1; }
+      # 截图像素（非黑比 + 色彩数），不落固定尺寸依赖：step=16 采样 + resize 量化色
+      real_cap(){ local tag=$1
+        adb -s "$DEV" shell "screencap -p /sdcard/jq_ra_real_${tag}.png" >/dev/null 2>&1 || return 1
+        adb -s "$DEV" pull "/sdcard/jq_ra_real_${tag}.png" "/tmp/jq_ra_real_${tag}.png" >/dev/null 2>&1 || return 1
+        python3 -c "
+from PIL import Image
+from collections import Counter
+im=Image.open('/tmp/jq_ra_real_${tag}.png').convert('RGB'); w,h=im.size; px=im.load()
+nb=sum(1 for y in range(0,h,16) for x in range(0,w,16) if sum(px[x,y])>45)
+t=len(range(0,h,16))*len(range(0,w,16))
+n=len(Counter(im.resize((max(1,w//8),max(1,h//8))).getdata()))
+print(f'{nb/t:.3f} {n}')
+" 2>/dev/null
+      }
+      # ② 出屏非黑比 + 色彩数（轮询截图，启动/渲染有延迟；单次截图会拿到黑屏启动帧）
+      RS=""; for rn in 1 2 3 4 5 6 7 8 9 10; do
+        RS=$(real_cap boot); RATIO=${RS%% *}
+        awk -v v="$RATIO" 'BEGIN{exit !(v+0>0.85)}' && break
+        sleep 1; done
+      RATIO=${RS%% *}; NC=${RS##* }
+      awk -v v="$RATIO" 'BEGIN{exit !(v+0>0.85)}' && log "PASS 真机出屏非黑比 ($RATIO)" || { log "FAIL 真机出屏非黑比 ($RS)"; fail=1; }
+      awk -v v="$NC" 'BEGIN{exit !(v+0>=8)}' && log "PASS 真机场景色彩数 ($NC)" || { log "FAIL 真机场景色彩数 ($NC < 8)"; fail=1; }
+      # ③ 进对局态（盲 tap + 图像验证，无属性反馈）：tap 900 基准按设备 wm size 等比映射（真机 1236×2664）
+      adb -s "$DEV" shell "input tap $(tap 449 1131)" >/dev/null 2>&1  # 主菜单 人机对战 (720基 359,905 ×1.25)
+      sleep 1
+      adb -s "$DEV" shell "input tap $(tap 438 659)" >/dev/null 2>&1   # 难度弹窗 新手布局 (DIFF_BTNS_ORIG[0])
+      sleep 2
+      real_cap board >/dev/null 2>&1
+      # ④ 图标位置判据（检测对局态 ☰/↩，归一化到 900×1600 基准，与真机固定尺寸无关）
+      ICON=$(python3 "$WS/rev64/tools/ui_icon_pos_check.py" --render /tmp/jq_ra_real_board.png 2>&1); ICON_RC=$?
+      [ $ICON_RC -eq 0 ] && log "PASS 真机图标位置对齐 ($(echo "$ICON" | tail -1))" || { echo "$ICON" | tail -4; log "FAIL 真机图标位置判据"; fail=1; }
+      # ⑤ 崩溃判据（真机用 tombstone，模拟器用上方 logcat）：对比运行前后最新 tombstone 文件名
+      TOMB_AFTER=$(adb -s "$DEV" shell "ls -t /data/tombstones/tombstone_* 2>/dev/null | grep -v pb | head -1" | tr -d '\r')
+      if [ "$TOMB_BEFORE" = "$TOMB_AFTER" ]; then
+        log "PASS 真机无新 tombstone（无 Fatal）"
+      else
+        log "FAIL 真机新 tombstone: $TOMB_AFTER"
+        adb -s "$DEV" shell "cat $TOMB_AFTER" 2>/dev/null | grep -E 'Cmdline:|signal' | head -4
+        fail=1
+      fi
     fi
   else
     log "PENDING 设备不可达"

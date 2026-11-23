@@ -22,6 +22,37 @@ fn ai_step(st: &mut State, _me: Side, level: u8) -> Option<(usize, usize, bool)>
     None
 }
 
+/// 终局成因识别（FIX_QUEUE F-10 / 审计 D5-02）：判定一局终局是否由【困毙】造成。
+///
+/// 规则引擎没有独立的"困毙"winner 枚举——困毙走两条真实路径：
+///   ① 某方无子可动/可翻 → `on_stalemate` → 对方胜（winner=Red/Blue），负方盘面仍处困毙态；
+///   ② 双方无普通子（死局）→ `on_draw` → winner=Draw。
+/// 旧代码用 `winner==None && stage==Over` 统计困毙，因两条路径都不会留下 winner=None，
+/// 该条件结构恒假 = 虚设维度。这里改用 State 内的真实信号还原成因，让 stalemates 有语义。
+///
+/// `side_stalemated` 要求 stage==Play && winner==None（终局态会直接返回 false），
+/// 故在克隆上还原到对局中再判定——不改规则引擎、不碰其他文件。
+fn is_stalemate_terminal(st: &State) -> bool {
+    use crate::state::Winner;
+    match st.winner {
+        Winner::Red | Winner::Blue => {
+            // 困毙胜：负方（胜者反方）在终局盘面仍无子可动/可翻。
+            // flag 胜/炸弹撞旗胜时负方通常仍有着法 → side_stalemated=false，正确归回 win_*。
+            let loser = if st.winner == Winner::Red { SIDE_BLUE } else { SIDE_RED };
+            let mut probe = st.clone();
+            probe.stage = crate::state::Stage::Play;
+            probe.winner = Winner::None;
+            rules::side_stalemated(&probe, loser)
+        }
+        Winner::Draw => {
+            // 和棋细分：cfg0 开且达 70 步无吃子 / 1000 步上限 = 步数和棋（普通 draw）；
+            // 否则（双方无普通子的死局和棋）= 困毙。
+            !(st.cfg[0] == 1 && (st.moves_since_eat >= 70 || st.total_moves >= 1000))
+        }
+        Winner::None => true, // 无 winner：ai_pick 无合法着法（当前方困毙）或 guard 截断兜底
+    }
+}
+
 /// 完整对局自测（60 局，双 AI 走满，验证终局合法 + 困毙/和棋覆盖）
 pub fn run_game_selftest(games: usize) -> (u32, u32, u32, u32) {
     run_game_selftest_mode(games, false)
@@ -59,17 +90,19 @@ pub fn run_game_selftest_mode(games: usize, dark: bool) -> (u32, u32, u32, u32) 
                 None => break, // 无合法着法（困局）
             }
         }
-        // 终局统计
+        // 终局统计（F-10）：困毙不再依赖恒假的 winner==None，改用真实成因识别。
+        // 每局恰好计入一个维度，保证 total==games（60 局判据不变）。
         match st.winner {
-            crate::state::Winner::Red => win_red += 1,
-            crate::state::Winner::Blue => win_blue += 1,
-            crate::state::Winner::Draw => draws += 1,
-            crate::state::Winner::None => {
-                // 无 winner = 困毙未触发或 guard 截断（统计为困毙）
-                if st.stage == crate::state::Stage::Over {
-                    stalemates += 1;
-                }
+            crate::state::Winner::Red => {
+                if is_stalemate_terminal(&st) { stalemates += 1 } else { win_red += 1 }
             }
+            crate::state::Winner::Blue => {
+                if is_stalemate_terminal(&st) { stalemates += 1 } else { win_blue += 1 }
+            }
+            crate::state::Winner::Draw => {
+                if is_stalemate_terminal(&st) { stalemates += 1 } else { draws += 1 }
+            }
+            crate::state::Winner::None => stalemates += 1, // 无着可走 / guard 截断兜底
         }
     }
     (win_red, win_blue, draws, stalemates)

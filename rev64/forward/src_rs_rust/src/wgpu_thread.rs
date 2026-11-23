@@ -4,6 +4,13 @@ mod imp {
     use std::sync::atomic::{AtomicBool, Ordering};
     static RUNNING: AtomicBool = AtomicBool::new(false);
     static STOP: AtomicBool = AtomicBool::new(false);
+    /// ★ F-08: start() 独占位——并发 start 时只有一个线程能进入 spawn 段，
+    ///   防"两个 start 同时看到 RUNNING=false → 双 spawn"。
+    static STARTING: AtomicBool = AtomicBool::new(false);
+    /// ★ F-08: 父线程提交闸门。RUNNING=true 由父线程在 spawn 成功后写入；
+    ///   子线程 run() 返回后必须等 COMMIT=true 才清 RUNNING，避免"快失败子线程先清
+    ///   RUNNING=false、父线程随后置 true"留下陈旧 true → 后续 start 永久阻塞黑屏。
+    static COMMIT: AtomicBool = AtomicBool::new(false);
     /// 渲染线程 handle（Mutex 安全，替代 static mut；start 写 / stop take+join 串行）
     static JOIN: std::sync::Mutex<Option<std::thread::JoinHandle<()>>> = std::sync::Mutex::new(None);
 
@@ -11,44 +18,85 @@ mod imp {
     pub fn stop() {
         STOP.store(true, Ordering::SeqCst);
         // ★ JNI-04: 不无界 join（启动期 150×33ms≈5s + block_on 会让 UI 线程 ANR）。
-        //   轮询 RUNNING 最多 2s；超时则放弃 join（线程自行退出，不阻塞 UI）。
+        //   轮询 RUNNING 最多 2s；RUNNING=false 即证明 run() 已完全返回、线程不再触碰 view。
         for _ in 0..200 {
             if !RUNNING.load(Ordering::SeqCst) { break; }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         if let Ok(mut guard) = JOIN.lock() {
             if let Some(h) = guard.take() {
-                if !RUNNING.load(Ordering::SeqCst) { let _ = h.join(); }
-                // 超时未退出则不 join，drop handle 分离线程（避免 ANR）
+                if !RUNNING.load(Ordering::SeqCst) {
+                    // ★ F-08: 线程确已退出 → join 立即返回，保证 stop() 返回前线程真结束，
+                    //   OnDestroy 随后释放 G_VIEW 时不可能有线程仍持有 view 引用（无 UAF）。
+                    let _ = h.join();
+                }
+                // ★ F-08 超时未退出则 drop handle 分离线程（避免 UI ANR）。
+                //   此路径的 UAF 由 run() 内的"私有 JNI global ref"兜底：
+                //   线程自持 GLView 的 global ref，OnDestroy 删除 G_VIEW 不会让其 view 悬空。
             }
         }
     }
 
     /// 启动 wgpu 渲染线程（native 独占 window，无 Java GLThread 竞争）
     pub fn start(vm_addr: usize, view_addr: usize) {
-        // ★ JNI-05: 先抢占 RUNNING，成功翻转后才清 STOP（旧顺序会让旧线程逃逸生命周期）
-        // ★ N3 根治：旧 stop() 超时会 detach 线程而 RUNNING 仍 true，若此时重建 activity
-        //   新 start() 直接 return → 没有任何渲染线程 → 永久黑屏。先轮询等旧线程退出（≤2s）。
+        // ★ JNI-05/N3: 先轮询等旧线程退出（≤2s），防重建 activity 时无渲染线程 → 永久黑屏。
         for _ in 0..200 {
             if !RUNNING.load(Ordering::SeqCst) { break; }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        if RUNNING.swap(true, Ordering::SeqCst) {
+        // ★ F-08: 用 STARTING CAS 抢占 start 独占位，替代原 RUNNING.swap(true) 的抢占角色。
+        //   RUNNING 必须等到 spawn 成功后才置 true（下方），故并发/竞争不能直接拿 RUNNING 当锁。
+        if STARTING.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+            crate::log::setprop("jq.wgpu_state3", "start_busy");
+            return; // 已有另一个 start() 在 spawn 段，放弃本次（防双 spawn）
+        }
+        if RUNNING.load(Ordering::SeqCst) {
+            // 旧线程等待窗口内仍未退出（极端），不动 STOP，放弃本次启动
+            STARTING.store(false, Ordering::SeqCst);
             crate::log::setprop("jq.wgpu_state3", "start_blocked_old_thread");
-            return; // 旧线程仍未退出（极端），不动 STOP，放弃本次启动
+            return;
         }
         STOP.store(false, Ordering::SeqCst);
-        let h = std::thread::spawn(move || {
-            // ★ JNI-11: 删除全局 panic hook——它静默所有线程日志；catch_unwind 已阻止 panic 跨线程 abort
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                unsafe { run(vm_addr, view_addr) }
-            }));
-            if result.is_err() {
-                crate::log::setprop("jq.wgpu_state3", "panicked");
+        COMMIT.store(false, Ordering::SeqCst);
+
+        // ★ F-08: 用 catch_unwind 包住 thread::spawn——资源耗尽时 spawn 会 panic；
+        //   不捕获则 RUNNING 永久停在 true（旧代码先置 true 再 spawn）→ 线程永不启动 → 黑屏。
+        let spawned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            std::thread::spawn(move || {
+                // ★ JNI-11: 删除全局 panic hook——它静默所有线程日志；catch_unwind 已阻止 panic 跨线程 abort
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    unsafe { run(vm_addr, view_addr) }
+                }));
+                if result.is_err() {
+                    crate::log::setprop("jq.wgpu_state3", "panicked");
+                }
+                // ★ F-08: 等父线程提交 RUNNING=true 后再清，防快失败线程先清 false
+                //   被父线程随后的 true 覆盖（陈旧 true = 永久黑屏）。COMMIT 在 start() 返回前必置 true；
+                //   加轮次上限兜底，防父线程异常时子线程无限 yield。
+                for _ in 0..1_000_000 {
+                    if COMMIT.load(Ordering::SeqCst) { break; }
+                    std::thread::yield_now();
+                }
+                // run() 已完全返回，此后线程不再触碰 view/G_VIEW；可安全通知 stop()
+                RUNNING.store(false, Ordering::SeqCst);
+            })
+        }));
+
+        match spawned {
+            Ok(h) => {
+                // spawn 成功：才把 RUNNING 置 true（RUNNING=true ⟺ spawn 成功，原子提交）。
+                if let Ok(mut guard) = JOIN.lock() { *guard = Some(h); }
+                RUNNING.store(true, Ordering::SeqCst);
             }
-            RUNNING.store(false, Ordering::SeqCst);
-        });
-        if let Ok(mut guard) = JOIN.lock() { *guard = Some(h); }
+            Err(_) => {
+                // ★ F-08 回滚：spawn 失败（资源耗尽）→ RUNNING 显式复位 false，
+                //   允许后续 start() 重试，否则永久 true = 黑屏。写诊断属性留档。
+                RUNNING.store(false, Ordering::SeqCst);
+                crate::log::setprop("jq.wgpu_state3", "spawn_failed");
+            }
+        }
+        COMMIT.store(true, Ordering::SeqCst); // 放行子线程退出清理
+        STARTING.store(false, Ordering::SeqCst);
     }
 
     unsafe fn run(vm_addr: usize, view_addr: usize) {
@@ -62,12 +110,30 @@ mod imp {
         };
         crate::log::setprop("jq.wgpu_state3", "attached");
 
+        // ★ F-08 UAF 根治：线程自持一份 GLView 的 JNI global ref，生命周期与本线程绑定，
+        //   不再依赖 jni.rs 的 G_VIEW。stop() 超时 detach 后 OnDestroy 删除 G_VIEW 也不会
+        //   让本线程的 view 引用悬空（NewGlobalRef 生成的是独立引用，删原件不影响副本）。
+        //   GlobalRef 随 run() 返回自动 Drop → DeleteGlobalRef，不会泄漏。
+        let view_local = jni::objects::JObject::from_raw(view_addr as jni::sys::jobject);
+        let view_owned = match env.new_global_ref(&view_local) {
+            Ok(g) => Some(g),
+            Err(_) => {
+                // 极端 OOM：清 pending 异常，回退到旧行为（raw 引用），功能不变
+                if env.exception_check().unwrap_or(false) { let _ = env.exception_clear(); }
+                crate::log::setprop("jq.wgpu_state3", "view_globalref_fail");
+                None
+            }
+        };
+        let view: &jni::objects::JObject<'static> = match view_owned.as_ref() {
+            Some(g) => g.as_obj(),
+            None => &view_local,
+        };
+
         #[allow(unused_assignments)]
         let mut gpu: Option<crate::render::gpu::GpuRenderer> = None;
 
         // ① 轮询等 Surface 有效（setContentView 后异步创建）
         let mut window: *mut std::ffi::c_void = std::ptr::null_mut();
-        let view = jni::objects::JObject::from_raw(view_addr as jni::sys::jobject);
         for _ in 0..150 {
             if STOP.load(Ordering::SeqCst) { return; } // ★ JNI-04: 启动期也响应停止，防 stop() join 长时间阻塞→ANR
             // ★ P2 根治：每轮轮询的 getHolder/getSurface/isValid 局部引用必须在独立 local frame 内，
@@ -75,7 +141,7 @@ mod imp {
             //   ART 512 上限，慢启动时会 local reference table overflow 崩溃）。
             let mut got_window: *mut std::ffi::c_void = std::ptr::null_mut();
             let _ = env.with_local_frame(8, |env| -> jni::errors::Result<()> {
-                let surf = env.call_method(&view, "getHolder", "()Landroid/view/SurfaceHolder;", &[])
+                let surf = env.call_method(view, "getHolder", "()Landroid/view/SurfaceHolder;", &[])
                     .ok().and_then(|v| v.l().ok())
                     .and_then(|holder| env.call_method(holder, "getSurface", "()Landroid/view/Surface;", &[]).ok().and_then(|s| s.l().ok()));
                 if let Some(so) = surf {
@@ -139,7 +205,7 @@ mod imp {
                 //   故每帧直接从 SurfaceHolder.getSurfaceFrame() 读真值——不依赖回调，
                 //   非 900×1600 屏幕也不会被拉伸/留黑边（C da36d6bc 同类根因）。
                 let (rw, rh) = if let Some(s) = cached_size { s } else {
-                    let s = super::surface_frame_size(&mut env, &view).unwrap_or_else(crate::jni::render_size);
+                    let s = super::surface_frame_size(&mut env, view).unwrap_or_else(crate::jni::render_size);
                     cached_size = Some(s);
                     // ★ 真机 OnGraphChange 不回调 → 写回原子量供 OnTouch 归一化（真机 1236×2664 触摸必需）
                     crate::jni::set_render_size(s.0, s.1);
@@ -166,7 +232,7 @@ mod imp {
                 //   ~9 ref/帧 × 400ms → 约 20-60s 触发 ART "local reference table overflow (max=512)" 崩溃。
                 //   with_local_frame 在帧末 PopLocalFrame 一次性回收本帧全部局部引用。
                 let _ = env.with_local_frame(16, |env| -> jni::errors::Result<()> {
-                    let cur = env.call_method(&view, "getHolder", "()Landroid/view/SurfaceHolder;", &[])
+                    let cur = env.call_method(view, "getHolder", "()Landroid/view/SurfaceHolder;", &[])
                         .ok().and_then(|v| v.l().ok())
                         .and_then(|holder| env.call_method(holder, "getSurface", "()Landroid/view/Surface;", &[]).ok().and_then(|s| s.l().ok()));
                     if let Some(surface) = cur {

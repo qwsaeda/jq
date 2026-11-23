@@ -100,10 +100,13 @@ mod tests {
     #[test]
     fn menu_scene_has_background_and_buttons() {
         let q = scene_quads(450, 800, None, crate::ui::Screen::Menu, None);
-        assert!(q.len() >= 6, "菜单应含背景+2大按钮+3小按钮+房子，实际 {}", q.len());
+        // ★ F-03：只画 2 个有业务的大按钮 + 背景 = 3 个 quad；
+        //   3 小按钮(联网/联机/四国)+房子已删除（画了点不动的假按钮），故断言不含它们。
+        assert_eq!(q.len(), 3, "菜单应含背景+2大按钮（无假按钮），实际 {}", q.len());
         assert_eq!(q[0].tex, Tex::MenuBg);
-        assert!(q.iter().any(|x| x.tex == Tex::MenuBig));
-        assert!(q.iter().any(|x| x.tex == Tex::House));
+        assert_eq!(q.iter().filter(|x| x.tex == Tex::MenuBig).count(), 2);
+        assert!(!q.iter().any(|x| x.tex == Tex::House), "不应画无业务的房子（假按钮）");
+        assert!(!q.iter().any(|x| x.tex == Tex::MenuSmall), "不应画无业务的小按钮（假按钮）");
         for x in &q {
             assert!(x.dx0 >= -1.0 && x.dy0 >= -1.0, "quad 不得负坐标");
             assert!(x.dw > 0.0 && x.dh > 0.0, "quad 尺寸必须正");

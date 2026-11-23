@@ -3,6 +3,8 @@
 //! 对齐 C evt55_dispatch.c jq_evt55_count_7code + junqi.h JQ_EVENT_NAMES[7]：
 //!   事件码 0-6 → 事件名级（音效按名匹配 14 WAV）
 //!   事件码     → 统计计数（码分流，EV_MINE 与 EV_MOVE 同名但码不同，计数按码）
+//!   ★ F-05：OnEvent（jni.rs）为名级事件表提供生产消费者——名→73 表查表→sfx_for_name→sfx::play，
+//!     不再是"仅自测消费"；OnTouch/OnTimer 仍走码级 sfx_for_code（两条链共享 7 码真值）。
 //!
 //! 关键：EV_MINE(5) 名级 = "Junqi.Move"（与 EV_MOVE(0) 同名不同码）；
 //! EV_FLIP(6) 名级 = "Junqi.Flip"。分发成功 ≠ 业务实现（部分事件为分发桩）。
@@ -253,6 +255,20 @@ pub fn sfx_for_name(name: &str) -> &'static str {
     }
 }
 
+/// ★ F-05：73 名表中的主事件名 → 7 码 Ev（OnEvent 真分发时计入 EventCounter，名级表获得生产消费者）。
+///   EV_MINE 无独立名（名级=Junqi.Move），归 EV_MOVE 码；终局/登录/联机等非主事件名返回 None。
+pub fn code_for_event_name(name: &str) -> Option<Ev> {
+    match name {
+        "Junqi.Move" => Some(Ev::Move),
+        "Junqi.Eat" => Some(Ev::Eat),
+        "Junqi.Bomb" => Some(Ev::Bomb),
+        "Junqi.Flag" => Some(Ev::Flag),
+        "Junqi.Dead" => Some(Ev::Dead),
+        "Junqi.Flip" => Some(Ev::Flip),
+        _ => None,
+    }
+}
+
 
 #[cfg(test)]
 mod sfx_tests {
@@ -266,5 +282,22 @@ mod sfx_tests {
         assert_eq!(sfx_for_name("Junqi.BlueWin"), "win");
         assert_eq!(sfx_for_name("Junqi.Draw"), "draw");
         assert_eq!(sfx_for_name("Junqi.Unknown"), "move"); // 默认
+    }
+
+    /// ★ F-05：名级事件生产链（名→73 表→7 码→音效）可消费，且与码级链逐码一致。
+    #[test]
+    fn event_name_dispatch_chain() {
+        // 73 表命中（OnEvent 用它写 jq.on_event 属性，证明名级表有生产消费者）
+        assert!(name_to_73_index("Junqi.Move").is_some());
+        assert!(name_to_73_index("Junqi.BlueWin").is_some());
+        assert!(name_to_73_index("Junqi.NotExist").is_none());
+        // 名 → 7 码（主事件命中，终局类无 7 码）
+        assert_eq!(code_for_event_name("Junqi.Move"), Some(Ev::Move));
+        assert_eq!(code_for_event_name("Junqi.Flip"), Some(Ev::Flip));
+        assert_eq!(code_for_event_name("Junqi.BlueWin"), None);
+        // 码级 sfx_for_code 与名级 sfx_for_name(ev_name) 对 7 码全等（防两链静默分叉）
+        for c in [Ev::Move, Ev::Eat, Ev::Bomb, Ev::Flag, Ev::Dead, Ev::Mine, Ev::Flip] {
+            assert_eq!(sfx_for_code(c), sfx_for_name(ev_name(c)), "码/名音效链对齐 {:?}", c);
+        }
     }
 }

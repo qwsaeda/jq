@@ -26,3 +26,42 @@
 | F-08 | P1 | `wgpu_thread.rs:28-52` RUNNING 先置后 spawn | `RUNNING.swap(true)` 在 `thread::spawn` 之前，spawn 失败（资源耗尽）则 RUNNING 永久 true → 渲染永不启动；stop() 超时 detach 留 UAF 窗口 | 先 spawn 成功再置 RUNNING；或 spawn 失败回滚 RUNNING=false；stop 用 join 超时后确认线程真退出再释放 G_VIEW | 待修 |
 | F-09 | P1 | `jni.rs` live_state 保存点不全 | 复盘/终局的 live_state 只在复盘入口保存，其他屏态切换可能丢实时局面 | 统一在进入任何覆盖性屏态前保存 live_state；加 round-trip 测试 | 待修 |
 | F-10 | P2 | `gametest.rs` D5-02 困毙统计维度恒0 | `run_game_selftest` 的 stalemates 统计条件 `stage==Over && winner==None` 实际不触发（困毙走 on_draw 判和）→ 维度虚设 | 要么接真实困毙判定，要么从返回值删除该维度并改判据 | 待修 |
+
+## 来源：ROUND_05（父会话核验，即时修已存档，队列项追加）
+
+| 编号 | 严重度 | 文件:行 | 问题 | 修复建议 | 状态 |
+|---|---|---|---|---|---|
+| F-11 | P1 | `jni.rs:495` | Game 按 BACK 进 ExitConfirm 未 begin_popup，screen_snap 陈旧→"继续"错落 IngameMenu | 进 ExitConfirm 前 begin_popup(st) 快照 | 待修（B组）|
+| F-12 | P1 | `jni.rs:287-298` | OnCreate 不重置 undo/replay/live_state → 进程内存活时 Activity 重建↩闪回旧局 | OnCreate 清空 g.undo/g.rp/g.live_state | 待修（B组）|
+| F-13 | P2 | `sfx.rs:59` + `jni.rs:926-927` | 固定 WAV 路径 + 玩家/AI 连播同名 → 并发覆盖 | 按事件名分文件（已有 jq_sfx_{name}.wav，确认无同名并发覆盖）| 待修（B组）|
+| F-14 | P2 | sfx 音效开关/音量无持久化 | OnPause 只存 State，C 版有 sfx_sound_load/save | 音效开关/音量纳入存档 | 待修（B组，低优先）|
+| F-15 | P2 | `sfx_for_code` 无 C 真值源/交叉门禁 | 生产按码播放绕过名级链 | 加 evt55_sfx 交叉门禁 | 待修（B组，低优先）|
+
+## ROUND_05 即时修（已存档，不进队列）
+- D2-01 打包链：patch 脚本 set -eu + rebuild 查 rc（静默 P0 守卫缺失根治）
+- D2-04 生成器 rc：gen_ai_score_bridge_test.py 失败即 FAIL（防陈旧文件假绿）
+- D1-01 sfx setVolume 异常清理：setVolume 结果检查 + clear（防 pending 异常 abort）
+
+## 批量修复完成状态（2026-11-23，5 组并行子代理 + 父会话核验，待统一提交）
+
+按用户决策"删假按钮/接最小事件分发/合并后一次提交"，5 组文件隔离并行修复，父会话统一编译验证：
+
+| F 项 | 组 | 状态 | 验证 |
+|---|---|---|---|
+| F-01 text_rows 中心语义 | A | ✅ 已修（6 调用点全同步，C rs_atlas_label 同源）| 121 测试 + 离线图 |
+| F-02 背景 cover vs 按钮 contain | A | ✅ 已修（统一 720 基准+居中锚点，cover 铺满不留黑边）| 离线图 + 真机截图 |
+| F-03 假按钮删除 | A | ✅ 已修（只画 2 有效大按钮，3小+房子绘制删除）| quad 测试断言更新 + ui_offline 判据更新 |
+| F-04 软件信息 btn6 | B | ✅ 已修（jq_show_dialog 弹原生 AlertDialog）| 编译 |
+| F-05 事件分发接线 | B | ✅ 已修（OnEvent 名→code→EventCounter→sfx 真通路 + 7码交叉测试）| 121 测试 |
+| F-07 复盘 rp.cur 复位 | B | ✅ 已修（返回 Game 前 cur_set(count)）| 编译 |
+| F-09 live_state 保存点 | B | ✅ 已修（save_live_state 统一助手，5 处入口）| 编译 |
+| F-11 ExitConfirm begin_popup | B | ✅ 已修（screen_snap=Game，继续正确回对局）| 编译 |
+| F-12 OnCreate 重置 | B | ✅ 已修（with_game 原子重置 undo/rp/live_state）| 编译 |
+| F-13 WAV 并发 | B | 观察项（实锤主线程串行无并发，不改行为，写注释）| — |
+| F-08 渲染线程竞态 | C | ✅ 已修（STARTING CAS + spawn 回滚 + COMMIT 闸门 + 线程自持 global ref 解耦 UAF）| 编译 + 模拟器真机出屏（待设备恢复补验）|
+| F-06 真机判据分流 | D | ✅ 已修（DEV_REAL 走无属性截图+tombstone，模拟器保留 wait_prop）| bash -n + 模拟器全量 PASS；真机分支因设备 183 离线 PENDING 待补验 |
+| F-10 困毙统计 | E | ✅ 已修（is_stalemate_terminal 真实判定，四元组保持）| 120→121 测试全绿 |
+| ROUND05 #6 STORE/zipalign 静默降级 | 父 | ✅ 已修（rm 旧产物 + 查 rc + STORE 后置校验 compress=0）| 模拟器全量 PASS |
+| ROUND05 其他即时修 | 父 | ✅ 已修（patch set -eu + rebuild rc / GEN_RC / sfx setVolume 异常清理）| 模拟器全量 PASS |
+
+**统一验证**：121 桌面测试全绿 / clippy 0 警 / android so 0 警 14 符号 / 模拟器 `rust_all --device` 全量 PASS / 真机 183 分支因设备离线 PENDING（环境，非代码）。
