@@ -70,5 +70,5 @@
 
 | 编号 | 严重度 | 文件:行 | 问题 | 修复建议 | 状态 |
 |---|---|---|---|---|---|
-| F-16 | P2 | `ui_icon_pos_check.py:18` | 私存第三份 TRUTH_720，与 coord.rs:58 公共常量无绑定 | Python 无法 import Rust 常量；加"值同步自 coord.rs ICON_CENTERS_720"注释，或由构建脚本从 coord.rs 提取注入 | 待修（低风险）|
-| F-17 | P2 | `asset.rs build_menu` | 背景铺满整画布 vs 按钮走 letterbox，非 9:16 屏两套几何 | 背景是美术资源自适应非基准几何；若要统一可走 cover 裁切，影响小 | 待修（低优先）|
+| F-16 | P2 | `ui_icon_pos_check.py:18` | 私存第三份 TRUTH_720，与 coord.rs:58 公共常量无绑定 | ✅ 已修：判据直接从 coord.rs 源码正则解析 ICON_CENTERS_720，消除魔数副本；离线图标 Δ2.2px | 已修 |
+| F-17 | P2 | `asset.rs build_menu` | 背景铺满整画布 vs 按钮走 letterbox，非 9:16 屏两套几何 | **核验为设计决策非缺陷**：美术背景铺满（不留黑边）与 UI 几何走基准（画点=触点）是正确分工，语义不同；非真实错位 | 撤回（设计决策）|

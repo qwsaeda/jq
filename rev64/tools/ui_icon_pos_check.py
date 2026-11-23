@@ -15,9 +15,24 @@ import argparse
 import sys
 from PIL import Image
 
-# ★ 自洽真值：720 基准命中中心 ×1.25 = 900 基准（与 jni.rs in_icon / asset.rs base_rect 同源）
-TRUTH_720 = [(217.6, 699.2), (500.0, 698.4)]
-TRUTH = [(x * 1.25, y * 1.25) for x, y in TRUTH_720]  # [(272,874),(625,873)]
+# ★ F-16 修复：真值不再硬编码第三份，直接从唯一真值源 coord.rs 解析（消除魔数副本）
+import re
+_COORD_RS = "/disk/workspaces/jq/rev64/forward/src_rs_rust/src/render/coord.rs"
+def load_truth_720():
+    """从 coord.rs::ICON_CENTERS_720 解析 720 基准中心——与渲染/触摸共用同一常量。"""
+    try:
+        src = open(_COORD_RS, encoding="utf-8").read()
+        m = re.search(r'ICON_CENTERS_720:\s*\[\(f32,\s*f32\);\s*2\]\s*=\s*\[(.*?)\];', src, re.S)
+        if m:
+            nums = [float(x) for x in re.findall(r'-?\d+\.?\d*', m.group(1))]
+            if len(nums) >= 4:
+                return [(nums[0], nums[1]), (nums[2], nums[3])]
+    except OSError:
+        pass
+    raise RuntimeError("无法从 coord.rs 解析 ICON_CENTERS_720——单一真值源缺失")
+
+TRUTH_720 = load_truth_720()
+TRUTH = [(x * 1.25, y * 1.25) for x, y in TRUTH_720]  # 720基准 ×1.25 → 900基准
 
 
 def detect_icons(path):
