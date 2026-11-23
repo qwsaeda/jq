@@ -623,15 +623,29 @@ mod android_impl {
                         u.begin_popup(st); u.menu_two_player();
                         Some("two")
                     } else if ui::MENU_BTN_NET.contains(bx as i32, by as i32) {
-                        Some("net")    // 原版按钮已绘；联网不在人机对战范围 → 仅记录诚实边界
+                        Some("net")
                     } else if ui::MENU_BTN_LOCAL.contains(bx as i32, by as i32) {
-                        Some("local")  // 联机同上
+                        Some("local")
                     } else if ui::MENU_BTN_FOUR.contains(bx as i32, by as i32) {
-                        Some("four")   // 四国军棋同上
+                        Some("four")
                     } else if ui::MENU_BTN_HOUSE.contains(bx as i32, by as i32) {
-                        Some("house")  // 原版房子→官网；按用户指令不跳转，仅记录
+                        Some("house")
                     } else { None } // 菜单空白不消费（规格 §10.2 防穿透）
                 });
+                // ★ ROUND_06 D9-01 假按钮回归修复：4 个范围外按钮（联网/联机/四国/房子）
+                //   此前只 setprop 无业务动作=画了点不动。按 SPEC_BUSINESS §4 reachable≠usable，
+                //   弹【诚实边界对话框】明确"不在人机对战范围"，消除假按钮（锁外调 JNI，安全）。
+                if let Some(ref which) = hit {
+                    let boundary = match &**which {
+                        "net" | "local" | "four" => Some(
+                            ("功能边界", "当前为人机对战版本，联网/联机/四国功能未开放")),
+                        "house" => Some(("官方信息", "军棋 · 人机对战版本")),
+                        _ => None,
+                    };
+                    if let Some((title, text)) = boundary {
+                        jq_show_dialog(&mut je, title, text);
+                    }
+                }
                 if let Some(which) = hit {
                     crate::log::setprop("jq.menu_hit", which);
                     // ★ 音频路由落地（原版 sound.xml Ui SoundSet + BtnSound 开关）：

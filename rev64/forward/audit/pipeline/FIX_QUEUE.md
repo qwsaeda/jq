@@ -65,3 +65,10 @@
 | ROUND05 其他即时修 | 父 | ✅ 已修（patch set -eu + rebuild rc / GEN_RC / sfx setVolume 异常清理）| 模拟器全量 PASS |
 
 **统一验证**：121 桌面测试全绿 / clippy 0 警 / android so 0 警 14 符号 / 模拟器 `rust_all --device` 全量 PASS / 真机 183 分支因设备离线 PENDING（环境，非代码）。
+
+## 来源：ROUND_06（父会话核验，转队列）
+
+| 编号 | 严重度 | 文件:行 | 问题 | 修复建议 | 状态 |
+|---|---|---|---|---|---|
+| F-16 | P2 | `ui_icon_pos_check.py:18` | 私存第三份 TRUTH_720，与 coord.rs:58 公共常量无绑定 | Python 无法 import Rust 常量；加"值同步自 coord.rs ICON_CENTERS_720"注释，或由构建脚本从 coord.rs 提取注入 | 待修（低风险）|
+| F-17 | P2 | `asset.rs build_menu` | 背景铺满整画布 vs 按钮走 letterbox，非 9:16 屏两套几何 | 背景是美术资源自适应非基准几何；若要统一可走 cover 裁切，影响小 | 待修（低优先）|

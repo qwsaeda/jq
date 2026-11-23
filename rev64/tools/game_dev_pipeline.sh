@@ -14,7 +14,6 @@
 set -uo pipefail
 WS=/disk/workspaces/jq
 TOOLS=$WS/rev64/tools
-REPORT=$WS/rev64/forward/audit/GATE_REPORT.md
 export PATH="$HOME/.cargo/bin:$PATH"
 
 STAGE=""; TO_STAGE=""; NO_DEVICE=0; DEV=10.0.182.152:5555
@@ -27,6 +26,12 @@ while [ $# -gt 0 ]; do
     *) echo "未知参数: $1"; exit 2;;
   esac
 done
+# ★ ROUND_06 D2-02 修复：单阶段运行不能覆盖全量报告——单阶段写到带后缀文件（参数解析后赋值）
+if [ -n "$STAGE" ] || [ -n "$TO_STAGE" ]; then
+  REPORT=$WS/rev64/forward/audit/GATE_REPORT_${STAGE:-to${TO_STAGE}}.md
+else
+  REPORT=$WS/rev64/forward/audit/GATE_REPORT.md
+fi
 
 RESULTS=()   # "Gx:PASS/FAIL/PENDING:备注"
 log(){ echo "[game_dev] $*"; }
@@ -38,6 +43,11 @@ run_gate(){
     return 0
   else
     local rc=$?
+    # ★ ROUND_06 D2-03 修复：rc=3 = PENDING（工具缺失/设备离线），与 G5 口径统一，不冒充 FAIL
+    if [ $rc -eq 3 ]; then
+      log "PENDING $id $name (rc=3)"; RESULTS+=("$id:PENDING:$name(rc=3)")
+      return 0   # PENDING 不置 fail，但记录到 RESULTS（最终判定会区分）
+    fi
     log "FAIL $id $name (rc=$rc)"; tail -8 /tmp/gdp_${id}.log
     RESULTS+=("$id:FAIL:$name(rc=$rc)")
     return 1
@@ -79,10 +89,17 @@ gate_G4(){ bash $TOOLS/rebuild_rust_apk.sh >/tmp/gdp_G4_full.log 2>&1; }
 gate_G5(){ DEV="$DEV" bash $TOOLS/rust_all.sh --device >/tmp/gdp_G5_full.log 2>&1; }
 # G6 对抗审计（一轮，产出 ROUND_XX，不自动修——修是回路）
 gate_G6(){
+  # ★ ROUND_06 D2-01 修复：旧版吞 rc + 无条件 return 0 = 恒 PASS 假绿。
+  #   查审计脚本真退出码；任务书生成成功只证明"任务书就绪"（审计由子代理执行），
+  #   校验 BRIEF 文件确实生成，否则 FAIL。
   local last=$(ls -t $WS/rev64/forward/audit/pipeline/ROUND_*.md 2>/dev/null | head -1 | grep -oE 'ROUND_[0-9]+' | grep -oE '[0-9]+')
   local next=$(( ${last:-0} + 1 ))
-  bash $TOOLS/adversarial_audit_pipeline.sh --round $next --per-round 100 >/dev/null 2>&1
-  echo "审计任务书 BRIEF_$(printf '%02d' $next) 已生成；子代理执行后产出 ROUND_$(printf '%02d' $next).md"
+  bash $TOOLS/adversarial_audit_pipeline.sh --round $next --per-round 100 >/tmp/gdp_G6_full.log 2>&1
+  local rc=$?
+  [ $rc -eq 0 ] || { echo "审计任务书生成失败 rc=$rc"; tail -5 /tmp/gdp_G6_full.log; return 1; }
+  local brief="$WS/rev64/forward/audit/pipeline/BRIEF_$(printf '%02d' $next).md"
+  [ -s "$brief" ] || { echo "任务书未生成: $brief"; return 1; }
+  echo "审计任务书 BRIEF_$(printf '%02d' $next) 已生成并校验；子代理执行后产出 ROUND_$(printf '%02d' $next).md"
   return 0
 }
 # G7 渗透（fuzz_all quick）
@@ -146,5 +163,9 @@ should_run G6 && { run_gate G6 "对抗审计任务书" gate_G6 || fail=1; }
 should_run G7 && { run_gate G7 "渗透门禁" gate_G7 || fail=1; }
 
 write_report
-if [ $fail -eq 0 ]; then log "判定: 全流程 PASS（见 $REPORT）"; exit 0;
-else log "判定: FAIL（见 $REPORT）"; exit 1; fi
+# ★ ROUND_06 D2-03：有 PENDING 时不报"全流程 PASS"——rc=3 区分（设备离线/工具缺失非代码问题）
+pending=0
+for r in "${RESULTS[@]}"; do case "$r" in *:PENDING:*) pending=$((pending+1));; esac; done
+if [ $fail -ne 0 ]; then log "判定: FAIL（见 $REPORT）"; exit 1;
+elif [ $pending -gt 0 ]; then log "判定: PENDING（$pending 阶段未验，非 FAIL；见 $REPORT）"; exit 3;
+else log "判定: 全流程 PASS（见 $REPORT）"; exit 0; fi
