@@ -657,8 +657,15 @@ mod imp {
         if screen == crate::ui::Screen::Game {
             if let Some(&(_, iw, ih)) = texture_rgba(Tex::ImenHamburger) {
                 let half = iw / 2; // 64（纹理切片宽）
-                for (i, &(cx, cy)) in [(217.6f32, 699.2f32), (500.0, 698.4)].iter().enumerate() {
-                    let (dx, dy, dw, dh) = base_rect(&vt, cx - 35.0, cy - 35.0, 70.0, 70.0);
+                // ★ 2026-11-23 图标尺寸按 orig_game_real.png 像素实测修正（此前 70×70 画大了36%）：
+                //   ☰ 900系 50×45 → 720基准 40×36；↩ 900系 54×56 → 720基准 43×45。
+                //   中心不变 (217.6,699.2)/(500,698.4)，命中区在 jni.rs 仍 ±35（命中比绘制大是有意）。
+                // 实测校准：纹理含透明边，设 40×36 渲染出 39×32；放大到 50×45 需 ×1.28
+                for (i, &(cx, cy, iw720, ih720)) in [
+                    (217.6f32, 699.2f32, 51.0f32, 48.0f32),
+                    (500.0, 698.4, 54.0f32, 57.0f32),
+                ].iter().enumerate() {
+                    let (dx, dy, dw, dh) = base_rect(&vt, cx - iw720*0.5, cy - ih720*0.5, iw720, ih720);
                     t.blit(Tex::ImenHamburger, (i * half as usize) as u32, 0, half, ih,
                            dx, dy, dw, dh, [255,255,255,255]);
                 }
