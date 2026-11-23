@@ -45,7 +45,7 @@
 | F2 | 规则 | save.rs:122 | 暗棋复盘必然失败（全翻开后 flip 重放失败） | ✅ 已修（删强制全翻开，按 init_cells 开局真实状态重放；加暗棋 flip 复盘测试） |
 | F3 | 规则 | save.rs:180 | validate_state 不校验 side↔rank 域，脏 rank 变军旗 | ✅ 已修（rank_ok side 感知：红≤24/蓝未知≤12；测试蓝rank20归零/红保留） |
 | F4 | 规则 | state.rs:164/rules.rs | pieces_left 全程不更新，字段契约虚假 | ✅ 已修（注释改诚实描述：仅开局置25/归零/域校验，无增量递减，对齐 C 已删 refresh） |
-| UI-08 | UI | strings.rs | 全表死代码，终局无文字 | 已知边界（C 版终局也色块） |
+| UI-08 | UI | strings.rs | 全表死代码，终局无文字 | ✅ 核实非缺陷（2026-11-23）：事实源 C `rs_draw_overlay`（render.c:1264-1313）**只画胜负色块+再来一局按钮、无文字**；SPEC_HUMAN_PLAY §10/UI_COMPARE 均无终局文字条目，`data_config_string.xml` 虽有 Win/BlueWin 等文案但无 datah 终局文字布局。加文字 = 自创非忠实，`strings.rs` 保留为**原版文案事实源**（不消费） |
 | UI-09 | UI | render/*.rs | 多套互斥死渲染实现 + handle_touch 坐标 bug | ✅ 修（轮6：cpu_board_rgba/draw_rects_rgba/menu_rects/handle_touch 加 #[deprecated] 防误接；handle_touch 坐标 view×0.8 修正） |
 | UI-10 | UI | jni.rs:426-441 | Difficulty 面板外无返回菜单处理 | ✅ 已修（面板外 cancel_popup 回菜单 + jq.diff_cancel 属性） |
 | JNI-09 | JNI | canvas.rs/sfx.rs | 错误路径残留 Java 异常；sfx 无 release | ✅ 修：canvas 异常先清再 unlock（RJNI-007）；sfx 有界池(8)+OnDestroy release_all 显式释放 |
