@@ -497,7 +497,7 @@ pub fn side_stalemated(st: &State, side: Side) -> bool {
             continue;
         }
         for t in 0..N_CELLS {
-            if move_legal_ignore_flip_gate(st, f, t) {
+            if move_legal_for_stalemate(st, f, t) {
                 return false;
             }
         }
@@ -505,8 +505,9 @@ pub fn side_stalemated(st: &State, side: Side) -> bool {
     true
 }
 
-/// 困毙扫描专用：走子合法性（跳过暗棋 0xFF 源不可动前置——困毙要看"该方已翻子能否走"）
-fn move_legal_ignore_flip_gate(st: &State, from: usize, to: usize) -> bool {
+/// 困毙扫描专用：走子合法性（RRULE-006 命名修正：旧名 `_ignore_flip_gate` 误导——
+///   实际并未跳过暗棋揭示门，而是直接复用 move_legal 的前置门判断"该方已翻子能否走"）
+fn move_legal_for_stalemate(st: &State, from: usize, to: usize) -> bool {
     // 复用 move_legal 的回合忽略 + 暗棋源揭示门：move_legal 已含 `!src.revealed||side==0xFF→false`，
     // 困毙扫描需"已揭示己方子能否走"——直接调 move_legal(-1) 即可（前置门自动拦 0xFF/未翻）
     move_legal(st, from, to, None)
