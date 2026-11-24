@@ -93,10 +93,29 @@ gate_G3(){
 }
 # G4 打包交付（编译→注入→STORE→zipalign→双签→装机→对账）
 gate_G4(){
-  bash $TOOLS/rebuild_rust_apk.sh >/tmp/gdp_G4_full.log 2>&1 || return $?
+  # ★ ROUND_12 D6-N1 修复：rebuild 失败（如设备离线装机失败 exit 1）时 APK 其实已产出，
+  #   哈希基准仍须同步——旧版 `|| return $?` 提前返回导致 sync 永不执行 → 基准陈旧。
+  #   现无论 rebuild rc 如何都先 sync（APK 存在即同步），最后再返回 rebuild 的失败信号。
+  bash $TOOLS/rebuild_rust_apk.sh >/tmp/gdp_G4_full.log 2>&1
+  local rebuild_rc=$?
   # ★ ROUND_10 D6-N1 根治：打包后自动回写哈希基准（MANIFEST/INDEX_FORWARD），
   #   否则每次 rebuild 产物哈希变更 → 三文档基准陈旧、设备侧三方核对口径失效。
+  #   sync 脚本内部有 APK 存在性检查，APK 缺失时自身 rc=2（不会误同步）。
   python3 $TOOLS/sync_rust_hash_baseline.py >>/tmp/gdp_G4_full.log 2>&1
+  local sync_rc=$?
+  if [ $sync_rc -ne 0 ]; then
+    echo "哈希基准同步失败 rc=$sync_rc（文档格式失配？）"; tail -5 /tmp/gdp_G4_full.log
+    return $sync_rc
+  fi
+  # ★ ROUND_12 D8-N1 提交级门禁：sync 后校验三处一致（实算=MANIFEST=INDEX），
+  #   防 git add 早于同步的时序竞态混入不一致基准（82a00fff 实证）。
+  python3 $TOOLS/hash_baseline_consistency_check.py >>/tmp/gdp_G4_full.log 2>&1
+  local check_rc=$?
+  if [ $check_rc -ne 0 ]; then
+    echo "哈希基准一致性门禁 FAIL rc=$check_rc"; tail -6 /tmp/gdp_G4_full.log
+    return $check_rc
+  fi
+  return $rebuild_rc
 }
 # G5 设备验收（MuMu 五判据）
 gate_G5(){ DEV="$DEV" bash $TOOLS/rust_all.sh --device >/tmp/gdp_G5_full.log 2>&1; }

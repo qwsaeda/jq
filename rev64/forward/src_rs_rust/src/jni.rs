@@ -806,7 +806,9 @@ mod android_impl {
                         crate::log::setprop("jq.ingame_act", "settings");
                     }
                     Some(5) => { // 战况统计 → Stats 屏（F3：事件计数可视化）
-                        with_lock(|_s, u, _c| { u.screen = ui::Screen::Stats; });
+                        // ★ ROUND_12 D9-N1：Stats 是覆盖性屏态，补 begin_popup 快照——
+                        //   否则 BACK 经 cancel_popup 读陈旧 cfg_snap → 用户规则开关设置静默回滚。
+                        with_lock(|st, u, _c| { u.begin_popup(st); u.screen = ui::Screen::Stats; });
                         // 精确数值同时写属性（判据可读）
                         with_game(|g| crate::log::setprop("jq.stats", &format!("{}:{}:{}:{}:{}:{}:{} t{}",
                             g.cnt.by_code[0], g.cnt.by_code[1], g.cnt.by_code[2], g.cnt.by_code[3],
@@ -917,7 +919,9 @@ mod android_impl {
                         _ => { // 返回对局：恢复实时终局局面（ROUND_07 复用统一 helper）
                             let restored = restore_live_and_reset_rp();
                             with_lock(|_s, u, _c| { u.screen = ui::Screen::Game; });
-                            crate::log::setprop("jq.replay_act", if restored { "back" } else { "back_restored" });
+                            // ★ ROUND_12 D10-N1：标签语义修正——restored=true 才是"恢复了实时局面"，
+                            //   旧版 `if restored {"back"} else {"back_restored"}` 语义反转误导诊断。
+                            crate::log::setprop("jq.replay_act", if restored { "back_restored" } else { "back" });
                         }
                     }
                     return 1;
@@ -931,7 +935,11 @@ mod android_impl {
                 let in_btn = |x0: f32, x1: f32| bx >= x0 && bx <= x1 && by >= 745.0 && by <= 805.0;
                 if in_btn(175.0, 285.0) { // 复盘 → Replay 屏
                     save_live_state(); // ★ F-09：进复盘统一存实时局面（原仅此入口内联保存）
+                    // ★ ROUND_12 D9-N1：Stats→Replay 补 begin_popup 快照（与 Game→Replay 入口一致）——
+                    //   必须在 rewind 之前快照（rewind 会改 g.state），否则 cfg_snap 取自历史态 →
+                    //   BACK 经 cancel_popup 用陈旧 cfg_snap → 规则开关回滚。
                     with_game(|g| {
+                        g.ui.begin_popup(&g.state);
                         let cur = g.rp.count();
                         g.rp.rewind_to(&mut g.state, cur);
                         g.ui.screen = crate::ui::Screen::Replay;

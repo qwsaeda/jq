@@ -68,14 +68,21 @@ log "=== [2/4] cargo clippy -D warnings（零警告门禁）==="
 if [ $? -eq 0 ]; then log "PASS clippy -D warnings"; else log "FAIL clippy"; fail=1; fi
 
 log "=== [3/4] android target 编译（0 错 0 警 / 14 符号）==="
-B=$(cd "$RUST" && cargo build --target aarch64-linux-android --release 2>&1)
-E=$(echo "$B" | grep -c 'error:'); W=$(echo "$B" | grep -c '^warning:')
+# ★ ROUND_12 D2-N1 假绿根治：对齐 rebuild_rust_apk.sh 三重守卫——
+#   旧版只 grep 'error:' 文案判失败（linker error/OOM 等非该文案漏检）+ 不删旧 so
+#   → 编译失败仍用陈旧 so 的 14 符号假 PASS，架空 G1/G2。
 SO=$RUST/target/aarch64-linux-android/release/libjunqi_rs.so
+rm -f "$SO"   # 先删旧产物，使后续 -f 守卫真正有意义
+B=$(cd "$RUST" && cargo build --target aarch64-linux-android --release 2>&1)
+BUILD_RC=$?
+E=$(echo "$B" | grep -c 'error:'); W=$(echo "$B" | grep -c '^warning:')
 S=$(nm -D "$SO" 2>/dev/null | grep -cE 'Java_com_qwsaeda_App_')
-if [ "$E" = 0 ] && [ "$W" = 0 ] && [ "$S" = 14 ]; then
-  log "PASS android 0错/0警/14符号"
+if [ "$BUILD_RC" -eq 0 ] && [ "$E" = 0 ] && [ "$W" = 0 ] && [ -f "$SO" ] && [ "$S" = 14 ]; then
+  log "PASS android 0错/0警/14符号（rc=$BUILD_RC）"
 else
-  log "FAIL android errors=$E warnings=$W symbols=$S"; fail=1
+  log "FAIL android rc=$BUILD_RC errors=$E warnings=$W symbols=$S so_exists=$([ -f "$SO" ] && echo yes || echo no)"
+  echo "$B" | tail -8
+  fail=1
 fi
 
 if [ "$QUICK" = 0 ]; then

@@ -34,8 +34,11 @@ def main():
         return 3
     print('① 基准 binary 在位 OK（dist/jq_gametest -DRS_NO_GL 桌面）')
 
-    out = subprocess.run([GT], capture_output=True, text=True).stdout
-    rc = subprocess.run([GT], capture_output=True, text=True).returncode
+    # ★ ROUND_12 D2-N2 修复：旧版跑两遍 subprocess，stdout 与 rc 来自不同进程——
+    #   两次结果可能不一致（如 flaky）导致判据错乱。现只跑一次，stdout/rc 同源。
+    result = subprocess.run([GT], capture_output=True, text=True)
+    out = result.stdout
+    rc = result.returncode
     all_ok = '== 全部通过 ==' in out
 
     # ② 完整 60 局对局含吃子/炸弹事件（非全空移）

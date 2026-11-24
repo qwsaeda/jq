@@ -163,8 +163,9 @@ pub struct State {
     pub mines_cleared: [i32; 2], // 暗棋工兵挖雷计数 [蓝,红]
     pub pieces_left: [i32; 2],   // 存活子数快照（仅开局置25/存档归零/域校验；无增量递减——对齐 C 已删 refresh 口径）
     pub mode: u8,          // MODE_LAY / MODE_FLIP
-    /// 规则开关快照（规格 §2：cfg[0]和棋 cfg[1]大本营 cfg[2]吃雷 cfg[3]吃旗 cfg[4]暗棋门槛）
-    /// 开局快照语义（UI 层改开关写此字段，规则引擎读快照，避免 C 版运行时全局竞态）
+    /// 规则开关实时值（规格 §2：cfg[0]和棋 cfg[1]大本营 cfg[2]吃雷 cfg[3]吃旗 cfg[4]暗棋门槛）
+    /// ★ ROUND_12 D3-N1 注释更正：旧注释"开局快照语义"与 SPEC §2 相反——cfg 是 UI 层改开关
+    ///   即写的【实时全局值】（规则引擎读当前值），不是开局快照；快照回滚由 Ui::cfg_snap 负责。
     pub cfg: [u8; 5],
     /// wgpu 出屏初始化标记（OnUpdate 首次 create_wgpu_device 后置 true）
     pub wgpu_init_done: bool,

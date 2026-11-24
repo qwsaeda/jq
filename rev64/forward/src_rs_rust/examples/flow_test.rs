@@ -92,6 +92,19 @@ fn main() {
     ui.exit_confirm(false); // 取消
     check("退出取消回 Game", ui.screen == Screen::Game);
 
+    // ⑦ 规则开关快照恢复（ROUND_12 D9-N1 行为级回归）：进入覆盖性屏态前 begin_popup
+    //   快照当前 cfg，BACK 经 cancel_popup 必须恢复该快照——否则用户规则开关设置静默回滚。
+    //   （jni.rs 入口是否调 begin_popup 由静态核验保证；此处验证快照原语本身正确。）
+    println!("=== 规则开关快照恢复 ===");
+    let mut st = State::new();
+    let mut ui = Ui::new();
+    let custom_cfg = [1u8, 0, 1, 0, 1]; // 用户改后的规则开关（含 cfg0 关）
+    st.cfg = custom_cfg;
+    ui.begin_popup(&st);                  // 进覆盖屏前快照（jni 入口已补）
+    st.cfg = [1, 1, 1, 1, 1];             // 模拟覆盖屏期间 cfg 被改
+    ui.cancel_popup(&mut st);             // BACK 恢复快照
+    check("BACK恢复用户规则开关cfg", st.cfg == custom_cfg);
+
     if fails == 0 {
         println!("== 完整流程门 PASS（菜单→难度→开局→走子→终局→重开 + 退出确认）==");
     } else {
