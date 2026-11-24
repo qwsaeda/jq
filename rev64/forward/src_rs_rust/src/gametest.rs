@@ -42,7 +42,9 @@ fn is_stalemate_terminal(st: &State) -> bool {
             // 否则（双方无普通子的死局和棋）= 困毙。
             !(st.cfg[0] == 1 && (st.moves_since_eat >= 70 || st.total_moves >= 1000))
         }
-        Winner::None => true, // 无 winner：ai_pick 无合法着法（当前方困毙）或 guard 截断兜底
+        // ★ ROUND_10 D5-N1：Winner::None 在本统计口径下不可达（未收敛局已被 ROUND_08 D5-N2
+        //   排除在合法终局外，不会调用本判定），保留 true 仅为 match 穷尽的防御兜底。
+        Winner::None => true,
     }
 }
 

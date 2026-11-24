@@ -77,17 +77,27 @@ gate_G2(){ bash $TOOLS/rust_all.sh >/tmp/gdp_G2_full.log 2>&1; }
 gate_G3(){
   cd "$WS/rev64/forward/src_rs_rust" || return 1
   export PATH="$HOME/.cargo/bin:$PATH"
-  cargo run --release --example render_ui >/dev/null 2>&1 || return 1
+  # ★ ROUND_10 D2-N1：所有子步输出统一进 _full.log，供 run_gate FAIL 分支诊断
+  #   （ROUND_09 改 FAIL 读 _full.log，但 G3 从不写它 → 失败零根因）
+  : >/tmp/gdp_G3_full.log
+  cargo run --release --example render_ui >>/tmp/gdp_G3_full.log 2>&1 || return 1
   # ★ 端到端流程门（ROUND_08 新增）：菜单→难度→开局→走子→终局→重开 + 退出确认
-  cargo run --release --example flow_test >/tmp/gdp_G3_flow.log 2>&1 || { tail -8 /tmp/gdp_G3_flow.log; return 1; }
-  python3 $TOOLS/ui_offline_check.py >/tmp/gdp_G3_ui.log 2>&1 || return 1
-  python3 $TOOLS/ui_color_check.py >>/tmp/gdp_G3_ui.log 2>&1 || return 1
-  python3 $TOOLS/geometry_const_check.py >>/tmp/gdp_G3_ui.log 2>&1 || return 1
-  python3 $TOOLS/layout_align_check.py --baseline >>/tmp/gdp_G3_ui.log 2>&1 || return 1
+  cargo run --release --example flow_test >/tmp/gdp_G3_flow.log 2>&1 || {
+    cat /tmp/gdp_G3_flow.log >>/tmp/gdp_G3_full.log; return 1; }
+  python3 $TOOLS/ui_offline_check.py >/tmp/gdp_G3_ui.log 2>&1 || { cat /tmp/gdp_G3_ui.log >>/tmp/gdp_G3_full.log; return 1; }
+  python3 $TOOLS/ui_color_check.py >>/tmp/gdp_G3_ui.log 2>&1 || { cat /tmp/gdp_G3_ui.log >>/tmp/gdp_G3_full.log; return 1; }
+  python3 $TOOLS/geometry_const_check.py >>/tmp/gdp_G3_ui.log 2>&1 || { cat /tmp/gdp_G3_ui.log >>/tmp/gdp_G3_full.log; return 1; }
+  python3 $TOOLS/layout_align_check.py --baseline >>/tmp/gdp_G3_ui.log 2>&1 || { cat /tmp/gdp_G3_ui.log >>/tmp/gdp_G3_full.log; return 1; }
+  cat /tmp/gdp_G3_ui.log >>/tmp/gdp_G3_full.log
   return 0
 }
 # G4 打包交付（编译→注入→STORE→zipalign→双签→装机→对账）
-gate_G4(){ bash $TOOLS/rebuild_rust_apk.sh >/tmp/gdp_G4_full.log 2>&1; }
+gate_G4(){
+  bash $TOOLS/rebuild_rust_apk.sh >/tmp/gdp_G4_full.log 2>&1 || return $?
+  # ★ ROUND_10 D6-N1 根治：打包后自动回写哈希基准（MANIFEST/INDEX_FORWARD），
+  #   否则每次 rebuild 产物哈希变更 → 三文档基准陈旧、设备侧三方核对口径失效。
+  python3 $TOOLS/sync_rust_hash_baseline.py >>/tmp/gdp_G4_full.log 2>&1
+}
 # G5 设备验收（MuMu 五判据）
 gate_G5(){ DEV="$DEV" bash $TOOLS/rust_all.sh --device >/tmp/gdp_G5_full.log 2>&1; }
 # G6 对抗审计（一轮，产出 ROUND_XX，不自动修——修是回路）

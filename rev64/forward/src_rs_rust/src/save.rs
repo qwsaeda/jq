@@ -99,9 +99,9 @@ impl Replay {
     ///
     /// 返回：false=重建失败（已恢复调用方状态）/ true=重建成功。
     ///
-    /// 注：本方法只做"快照还原 + 重置计数器"的纯逻辑部分；实际逐条 `try_move`/
-    /// `flip` 重放由调用方（rules.rs 落地后）驱动，此处提供重建骨架 + 重放前态还原。
-    /// 完整重放（含走子判定）待 rules.rs 落地后在调用方串接。
+    /// ★ ROUND_10 D3-N1 注释修正：旧注释称"仅骨架、重放由调用方驱动"已过时——
+    ///   现实现（下方 ①② ... 及逐条重放段）已内置完整重放，本方法自洽完成"快照还原 +
+    ///   计数器重置 + 逐条重放"，调用方无需再串接 try_move/flip。
     pub fn rewind_to(&self, st: &mut State, cur: usize) -> bool {
         // ★ 审计 A11：越界 cur clamp 到有效范围（与 cur_set 一致，不再直接拒绝）
         let cur = if cur > self.n { self.n } else { cur };

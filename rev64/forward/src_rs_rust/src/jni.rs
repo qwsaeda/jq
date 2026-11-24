@@ -387,9 +387,14 @@ mod android_impl {
         let activity_obj = unsafe { jni::objects::JObject::from_raw(activity) };
         // ★ F1 音效链：保存 Activity global ref（sfx::play 需要 Context.getAssets()）。
         //   forget 保活，OnDestroy 经 JNI 函数表 DeleteGlobalRef（与 G_VIEW 同策略）。
-        if let Ok(g) = je.new_global_ref(&activity_obj) {
-            G_ACTIVITY.store(g.as_obj().as_raw() as usize, std::sync::atomic::Ordering::Release);
-            std::mem::forget(g);
+        // ★ ROUND_10 D1-N1 修复：new_global_ref 失败时独漏 exception_clear——
+        //   同函数另两处 JNI 调用均有 check/clear，失败不清理会把 OOM 异常带出 native 层。
+        match je.new_global_ref(&activity_obj) {
+            Ok(g) => {
+                G_ACTIVITY.store(g.as_obj().as_raw() as usize, std::sync::atomic::Ordering::Release);
+                std::mem::forget(g);
+            }
+            Err(_) => { if je.exception_check().unwrap_or(false) { let _ = je.exception_clear(); } }
         }
         const VIEW_CLASS: &str = "com/qwsaeda/GLView";
         // new_object 内部按类名 find_class（失败返 Err，已被下方 match 捕获）——无需单独 find_class
