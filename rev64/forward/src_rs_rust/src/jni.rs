@@ -25,6 +25,15 @@ mod android_impl {
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| $f))
                 .unwrap_or_else(|_| { crate::log::setprop("jq.jni_panic", "jboolean"); 0 })
         };
+        (jboolean, $f:expr) => {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| $f))
+                .unwrap_or_else(|_| { crate::log::setprop("jq.jni_panic", "jboolean"); 0 })
+        };
+        // ★ ROUND_16 D1-N3：JNI_OnLoad 返回 jint（JNI_VERSION），panic 兜底 0
+        (jint, $f:expr) => {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| $f))
+                .unwrap_or_else(|_| { crate::log::setprop("jq.jni_panic", "jint"); 0 })
+        };
         (void, $f:expr) => {{
             if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| $f)).is_err() {
                 crate::log::setprop("jq.jni_panic", "void");
@@ -97,10 +106,13 @@ mod android_impl {
     //   旧路径每帧拿 ANativeWindow + 建第二个 wgpu device/queue，与 GpuRenderer 重复且易与 lockCanvas 冲突。
     //   唯一渲染链 = wgpu_thread::run → render::gpu::GpuRenderer。
     /// JNI_OnLoad：保存 JavaVM（native EGL 线程 attach JVM 用）
+    /// ★ ROUND_16 D1-N3：纳入 jni_guard 兜底（第 15 个 extern "C" 导出，不再裸奔跨 FFI）。
     #[no_mangle]
     pub extern "C" fn JNI_OnLoad(vm: *mut jni::sys::JavaVM, _reserved: *mut std::ffi::c_void) -> jni::sys::jint {
-        G_VM.store(vm as usize, std::sync::atomic::Ordering::Relaxed);
-        jni::sys::JNI_VERSION_1_6 as jni::sys::jint
+        jni_guard!(jint, {
+            G_VM.store(vm as usize, std::sync::atomic::Ordering::Relaxed);
+            jni::sys::JNI_VERSION_1_6 as jni::sys::jint
+        })
     }
 
     // wgpu 出屏攻坚：GLView global ref + wgpu 资源

@@ -87,9 +87,13 @@ mod imp {
         FIRED.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
     }
     pub fn hook_triggered(name: &str) -> bool {
-        // ① 进程内去重：已触发过直接 false（不依赖文件删除成功）
-        if let Ok(set) = fired_set().lock() {
-            if set.contains(name) { return false; }
+        // ★ ROUND_16 D1-N2 / F-22：单次 entry 占位原子化去重——
+        //   旧版 contains(:91) 与 insert(:101) 两次独立加锁，run_test_hooks 双调用点
+        //   （OnUpdate Java 线程 + 渲染线程）可双双通过 contains → 钩子双触发。
+        //   现用 insert 返回值原子占位：已存在（含并发占位）直接 false。
+        {
+            let mut set = fired_set().lock().unwrap_or_else(|e| e.into_inner());
+            if !set.insert(name.to_string()) { return false; }
         }
         let path = format!("/data/local/tmp/jq_hook_{}", name);
         // 用 open 读判断（不依赖 Path::exists，houdini 下更可靠）
@@ -97,8 +101,9 @@ mod imp {
             Ok(_) => { let _ = std::fs::remove_file(&path); true }
             Err(_) => false,
         };
-        if got {
-            if let Ok(mut set) = fired_set().lock() { set.insert(name.to_string()); }
+        if !got {
+            // 读失败（文件尚未写入）→ 回滚占位，允许后续帧重试
+            if let Ok(mut set) = fired_set().lock() { set.remove(name); }
         }
         got
     }

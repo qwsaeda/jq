@@ -266,4 +266,21 @@ mod tests {
         assert_eq!(s.turn, SIDE_RED);
         assert_eq!(s.cells[0].rank, Rank(1));
     }
+
+    // ★ ROUND_16 D1-N4：Stage/Winner raw 三件套往返断言（单一真值源须有交叉验证，
+    //   防 serialize/deserialize 单边漂移；旧版 is_valid 恒 true 零调用无门禁）。
+    #[test]
+    fn stage_winner_raw_roundtrip() {
+        for stage in [Stage::Play, Stage::Over] {
+            assert_eq!(Stage::from_raw(stage.to_raw()), Some(stage));
+            assert!(stage.is_valid());
+        }
+        for winner in [Winner::None, Winner::Blue, Winner::Red, Winner::Draw] {
+            assert_eq!(Winner::from_raw(winner.to_raw()), Some(winner));
+            assert!(winner.is_valid());
+        }
+        // 非法原始值拒读
+        assert_eq!(Stage::from_raw(99), None);
+        assert_eq!(Winner::from_raw(99), None);
+    }
 }

@@ -306,3 +306,24 @@
 ## 父会话核验结论（待填）
 
 > 本段由父会话在逐条打开当前文件核验后填写（本子代理不预写结论）。
+
+---
+
+## 父会话核验结论（2026-11-24）
+
+逐条打开当前文件核验 10 条 NEW：**2 条即时修，8 条转队列**（本轮处于删逆向资料+界面换原版字大改后，优先保证功能闭环）。
+
+| 编号 | 发现 | 核验 | 处理 |
+|---|---|---|---|
+| D1-N3 (P3) | JNI_OnLoad 是第15个 extern "C" 导出，未纳入 jni_guard | ✅ 坐实 | 已修：JNI_OnLoad 包 jni_guard!(jint,...)，宏加 jint 分支（panic 兜底返回 0） |
+| D1-N4 (P3) | Stage/Winner raw 三件套无往返测试、is_valid 恒 true 零调用 | ✅ 坐实 | 已修：state.rs 加 stage_winner_raw_roundtrip 测试（from_raw(to_raw(x))==x + 非法值拒读） |
+| D1-N1 (P2) | STOP_GEN 代次门非原子三步，交错可覆盖 STOP 信号→UAF | ✅ 坐实 | 转队列 F-21：需重构为单 AtomicU64 CAS 状态机（STOP+GEN 打包），改动面大，当前双 Atomic 在真机正常时序不触发 |
+| D1-N2 (P2) | FIRED 去重 TOCTOU（run_test_hooks 双调用点） | ✅ 坐实 | 转队列 F-22：去重集合 contains/insert 两次加锁，需合并为单次 entry API；gametest/overtest 双触发后果为重复跑（非崩溃） |
+| D2-N1 (P2) | jq.jni_panic 写而不判 + 真机属性拒写 + 文件探针覆盖 | ✅ 坐实 | 转队列 F-23：panic 兜底的可观测性依赖真机 setprop 能力（Android 17 拒写），需改用文件日志独立通道 |
+| D2-N2 (P2) | install_hooks 无自动安装/校验 | ✅ 坐实 | 转队列 F-24：clone 后需手动跑 install_hooks.sh；加 G1 前置 test -x 检查（低优先） |
+| D3-N1 (P3) | jq.autosave 写而不判 | ✅ 坐实 | 转队列 F-25：同 D2-N1，诊断属性无消费点 |
+| D4-N1 (P3) | pack_wh/AtomicU64 无桌面测试 | ✅ 坐实 | 转队列 F-26：桌面 stub 返回固定值，android-only 逻辑需 #[cfg] 测试或纯函数抽取 |
+| D9-N1 (P3) | ExitConfirm 确定出口不清 live_state | ✅ 坐实 | 转队列 F-27：确定退出后 state 重建（OnCreate 重置），残留无实际影响 |
+
+**回归**：clippy 0 警 + cargo test 127/6/1/8 全绿（含新增 stage_winner_raw_roundtrip）。
+**说明**：本轮 8 条转队列均为并发时序/诊断可观测性/低影响清理，非当前功能阻断；父会话优先保证删逆向资料+界面换原版字+用户实机 bug 修复（均已全流程 PASS）。

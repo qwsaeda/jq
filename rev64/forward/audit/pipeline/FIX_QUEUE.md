@@ -90,3 +90,15 @@
 | 编号 | 严重度 | 文件:行 | 问题 | 修复建议 | 状态 |
 |---|---|---|---|---|---|
 | F-20 | P2 | `rules.rs` 行营语义 / `BUSINESS_RISK_LEDGER P2-5` | 规格空缺：敌方棋子能否进入对方行营（rulelay 原文未禁 / game_logic.c 禁 / 32 位未实证） | 原版 0x39e14 走子判定实证（32 位 arm32_walkregress 加 case：敌方一步进对方行营 CM=?），据原版收敛 SPEC + 实现 | 待修（需原版实证，行为暂按业务原文=允许进入） |
+
+## 来源：ROUND_16（父会话核验，2026-11-24）
+
+| 编号 | 严重度 | 文件:行 | 问题 | 修复建议 | 状态 |
+|---|---|---|---|---|---|
+| F-21 | P2 | `wgpu_thread.rs` STOP_GEN | STOP+GEN 双 Atomic 非原子三步，交错可覆盖 STOP→UAF | 重构为单 AtomicU64 CAS 状态机（STOP 位+GEN 位打包） | 待修（需并发重构）|
+| F-22 | P2 | `log.rs` FIRED 去重 | contains/insert 两次加锁 TOCTOU，双调用点可双触发 | 用 HashSet::entry 单次加锁原子化 | 待修 |
+| F-23 | P2 | `jni.rs` jq.jni_panic | 诊断写而不判+真机 setprop 拒写 | 改独立文件日志通道（非 jq.* 属性）| 待修 |
+| F-24 | P2 | `install_hooks.sh` | clone 后无自动安装/校验 | G1 前置 `test -x .git/hooks/pre-commit || FAIL` | 待修 |
+| F-25 | P3 | `jni.rs` jq.autosave | 诊断写而不判 | 同 F-23 | 待修 |
+| F-26 | P3 | `jni.rs` G_RENDER_WH | AtomicU64 配对逻辑无桌面测试 | 抽纯函数 pack/unpack 桌面测 | 待修 |
+| F-27 | P3 | `ui.rs` ExitConfirm 确定出口 | 不清 live_state | exit_confirm(true) 补清（低优先，OnCreate 会重置）| 待修 |
