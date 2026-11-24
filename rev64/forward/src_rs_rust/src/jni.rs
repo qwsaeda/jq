@@ -264,6 +264,10 @@ mod android_impl {
                     g.state = ls;
                     g.ui.screen = crate::ui::Screen::Game;
                     g.rp = crate::save::Replay::new(&g.state);
+                    // ★ ROUND_09 D9-N2 修复：读档后必须清 live_state + undo 栈——
+                    //   否则返回对局时旧快照覆盖新读档局面，↩ 也闪回读档前的整盘。
+                    g.live_state = None;
+                    g.ui.clear_undo();
                 });
                 true
             } else { false };
@@ -311,7 +315,10 @@ mod android_impl {
         // ⑧ 复盘画面钩子：jq.replayuitest=1 → Replay 态（验证复盘控制条渲染）
         if crate::log::hook_triggered("replayuitest") {
             save_live_state(); // ★ F-09：进复盘前统一存实时局面（与其他复盘入口一致）
-            with_lock(|_st, u, _c| {
+            // ★ ROUND_09 D9-N1 修复：钩子进 Replay 也补 begin_popup——与游戏内 Replay 入口一致，
+            //   否则 BACK 经 cancel_popup 读到陈旧 screen_snap（ROUND_07 快照整族修复的非用户路径遗漏）。
+            with_lock(|st, u, _c| {
+                u.begin_popup(st);
                 u.screen = ui::Screen::Replay;
                 crate::log::setprop("jq.replayuitest_res", "replay_ready");
             });

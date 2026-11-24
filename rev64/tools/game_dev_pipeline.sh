@@ -48,7 +48,8 @@ run_gate(){
       log "PENDING $id $name (rc=3)"; RESULTS+=("$id:PENDING:$name(rc=3)")
       return 0   # PENDING 不置 fail，但记录到 RESULTS（最终判定会区分）
     fi
-    log "FAIL $id $name (rc=$rc)"; tail -8 /tmp/gdp_${id}.log
+    # ★ ROUND_09 D2-N1 修复：诊断读真实 _full.log（wrapper .log 只有函数自身 echo，几乎为空）
+    log "FAIL $id $name (rc=$rc)"; tail -12 /tmp/gdp_${id}_full.log 2>/dev/null || tail -8 /tmp/gdp_${id}.log
     RESULTS+=("$id:FAIL:$name(rc=$rc)")
     return 1
   fi

@@ -511,14 +511,24 @@ pub fn deserialize_state(text: &str) -> Option<State> {
         mines_cleared: [p(6)?, p(7)?], pieces_left: [p(8)?, p(9)?],
         mode, cfg, wgpu_init_done: false, wgpu_log_done: false,
     };
-    // cells 逐格：原始 side 域硬拒（非法 side 值拒读）；rank/revealed 越域就地净化
+    // ★ ROUND_09 D1-N1 修复：cells 逐格【就地净化】（与 SPEC §8 / validate_state 契约一致）——
+    //   旧版对非法 side / revealed="2" / parse 失败走 ? / return None = 硬拒整档，
+    //   单格脏字段就丢整份存档，与"越域格强制归零、不拒读"的规格相反。
+    //   现所有单格字段异常都归零该格（Cell::empty），整档仍可读。
     for i in 0..N_CELLS {
         let cell_fields: Vec<&str> = parts[16 + i].split(',').collect();
-        if cell_fields.len() != 3 { return None; }
-        let rank = cell_fields[0].parse::<u8>().ok()? as i32; // parse::<u8> 自身拒 >255（不截断）
-        let side_raw = cell_fields[1].parse::<u8>().ok()?;
-        let side = crate::state::Side::from_raw(side_raw)?; // 非法阵营域拒读
-        let revealed = match cell_fields[2] { "0" => false, "1" => true, _ => return None }; // 严格 0/1，拒 "2"/"yes"
+        // 字段结构异常（非 3 段）也只归零该格，不拒整档
+        if cell_fields.len() != 3 { st.cells[i] = Cell::empty(); continue; }
+        let rank = match cell_fields[0].parse::<u8>() { Ok(v) => v as i32, Err(_) => { st.cells[i] = Cell::empty(); continue; } };
+        let side_raw = match cell_fields[1].parse::<u8>() { Ok(v) => v, Err(_) => { st.cells[i] = Cell::empty(); continue; } };
+        // 非法阵营域 → 归 UNKNOWN（不拒整档）；后续 rank 净化按未定方域（≤12）
+        let side = crate::state::Side::from_raw(side_raw).unwrap_or(SIDE_UNKNOWN);
+        // revealed 非 0/1 → 归 false（不拒整档）
+        let mut revealed = match cell_fields[2] { "0" => false, "1" => true, _ => false };
+        // ★ ROUND_09 D5-N1 修复：脏档 revealed=true 但 side=UNKNOWN(0xFF) 是不一致态（揭示必已定色）——
+        //   困毙扫描两分支都会跳过该格（分支1要 !revealed，分支2要 side≠UNKNOWN）→ 误判困毙。
+        //   归一为 revealed=false，退回"可翻未定色子"语义，两分支不再同时落空。
+        if revealed && side == SIDE_UNKNOWN { revealed = false; }
         // rank 域 side 感知净化（红≤24 / 蓝·未定≤12，越域归零）
         let rank_limit = RANK_TOP.0 as i32 + if side == SIDE_RED { 0x0c } else { 0 };
         let rank_ok = rank >= 0 && rank <= rank_limit;
@@ -569,12 +579,24 @@ mod save_roundtrip_tests {
         let mut parts: Vec<&str> = text.split('|').collect();
         parts[11] = "256"; // cfg[0]=256（截断成 0 会被旧逻辑接受）
         assert!(deserialize_state(&parts.join("|")).is_none(), "cfg 越域整数应拒读");
-        // revealed 严格 0/1（cell 字段 revealed=2 应拒读）
+        // ★ ROUND_09 D1-N1：cells 单格脏字段【就地净化不拒读】——与 SPEC §8 / validate_state 契约一致。
+        //   整档仍可读，仅该格归零；全局元字段（magic/turn/mode/cfg）仍严格拒读（上方断言）。
         let mut parts: Vec<String> = text.split('|').map(str::to_string).collect();
-        let cell_parts: Vec<&str> = parts[16].split(',').collect();
+        let cell_parts: Vec<String> = parts[16].split(',').map(str::to_string).collect();
         assert_eq!(cell_parts.len(), 3);
-        parts[16] = format!("{},{},2", cell_parts[0], cell_parts[1]);
-        assert!(deserialize_state(&parts.join("|")).is_none(), "revealed 越域应拒读");
+        let (rank_s, side_s, _reveal_s) = (&cell_parts[0], &cell_parts[1], &cell_parts[2]);
+        // revealed=2 → 净化为 false，整档可读
+        parts[16] = format!("{},{},2", rank_s, side_s);
+        let purified = deserialize_state(&parts.join("|")).expect("单格 revealed 越域不应拒整档");
+        assert!(!purified.cells[0].revealed, "revealed 越域应净化为 false");
+        // side=9（非法阵营）→ 净化为 UNKNOWN，整档可读
+        parts[16] = format!("{},9,{}", rank_s, _reveal_s);
+        let purified = deserialize_state(&parts.join("|")).expect("单格 side 越域不应拒整档");
+        assert_eq!(purified.cells[0].side, SIDE_UNKNOWN, "side 越域应净化为 UNKNOWN");
+        // rank parse 失败 → 净化该格为空，整档可读
+        parts[16] = format!("bad,{},{}", side_s, _reveal_s);
+        let purified = deserialize_state(&parts.join("|")).expect("单格 rank parse 失败不应拒整档");
+        assert_eq!(purified.cells[0].rank.0, RANK_EMPTY.0, "rank parse 失败应净化为空格");
     }
 }
 

@@ -9,17 +9,10 @@ use crate::{ai, rules};
 
 /// 单方走一步（暗棋先翻，明棋走子/吃子，贪心同 ai_score）。对齐 C ai_step。
 fn ai_step(st: &mut State, _me: Side, level: u8) -> Option<(usize, usize, bool)> {
-    // 走子候选（吃子族优先，复用 ai::ai_pick 的贪心 + 难度分流）
-    if let Some(mv) = ai::ai_pick(st, level) {
-        if !mv.is_flip {
-            return Some((mv.from, mv.to, false));
-        }
-    }
-    // 翻棋（ai_pick 已含翻棋候选回退）
-    if let Some(mv) = ai::ai_pick(st, level) {
-        return Some((mv.from, mv.to, mv.is_flip));
-    }
-    None
+    // ★ ROUND_09 D1-N2 简化：ai_pick 是纯函数（不改 st），旧版双调两次结果必然相同——
+    //   第一次返回 flip 时第二次还是 flip，第二次调用纯属冗余。直接返回唯一结果。
+    //   ai_pick 内部已含"吃子族优先 + 翻棋候选回退"的贪心，无需外层再分流。
+    ai::ai_pick(st, level).map(|mv| (mv.from, mv.to, mv.is_flip))
 }
 
 /// 终局成因识别（FIX_QUEUE F-10 / 审计 D5-02）：判定一局终局是否由【困毙】造成。
