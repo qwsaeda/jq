@@ -264,9 +264,19 @@ fn move_legal(st: &State, from: usize, to: usize, turn: Option<Side>) -> bool {
     let dr = tr - fr;
     let dc = tc - fc;
     let adjacent = (dr == 0 && (dc == 1 || dc == -1)) || (dc == 0 && (dr == 1 || dr == -1));
-    // 行营落点仅允许一步相邻（非铁路不可穿行）
+    // ★ 用户 2026-11-24 指正"行营也不能移动到行营中"——真 bug：
+    //   旧版 `is_camp(to) && !adjacent → 拒` 对【所有】行营目标强制一步相邻，
+    //   但 10 个行营格彼此都不相邻（都是隔格/对角）→ 行营→行营永远被拦。
+    //   业务原文 rulelay 只禁"敌方吃行营中子"，未禁行营之间移动 → 放行。
+    //   修：源格也是行营时允许跨行营（非铁路滑行，仅这一步特例）；其余行营目标仍须相邻一步。
+    let src_in_camp = is_camp(fr, fc);
     if is_camp(tr, tc) && !adjacent {
-        return false;
+        if src_in_camp {
+            // 行营 → 另一行营：允许（行营间互达）——直接放行，不走下方铁路滑行分支
+            //   （行营格 is_rail=false，走铁路分支会因目标非铁路被拒）。
+            return true;
+        }
+        return false; // 非行营源 → 远行营：仍须一步相邻，不可滑行进入
     }
     if adjacent {
         return true;
@@ -853,6 +863,41 @@ mod tests {
         assert_eq!(s.cells[25].side, SIDE_UNKNOWN, "暗棋开局未定色 0xFF");
         assert!(flip(&mut s, 25));
         assert_eq!(s.cells[25].side, SIDE_BLUE, "蓝首翻定色蓝");
+    }
+
+    // ★ 用户 2026-11-24 二次指正"行营也不能移动到行营中"——真 bug 回归：
+    //   两个行营格彼此都不相邻（隔格/对角），旧版 `is_camp(to) && !adjacent → 拒`
+    //   使行营→行营永远被拦。业务原文 rulelay 只禁"敌方吃行营中子"，未禁行营间移动。
+    #[test]
+    fn camp_to_camp_move_allowed() {
+        let mut s = State::new();
+        s.mode = crate::state::MODE_LAY;
+        s.turn = SIDE_BLUE;
+        s.stage = crate::state::Stage::Play;
+        s.winner = Winner::None;
+        s.cfg = [1, 1, 1, 1, 0];
+        for c in s.cells.iter_mut() { *c = Cell::empty(); }
+        // 蓝方两个行营：(2,1)=idx11 → (4,1)=idx21，不相邻（隔 row3）
+        let from = crate::board::cell_index(2, 1);
+        let to = crate::board::cell_index(4, 1);
+        assert!(crate::board::is_camp(2, 1) && crate::board::is_camp(4, 1));
+        s.cells[from] = Cell { rank: Rank(5), side: SIDE_BLUE, revealed: true };
+        assert!(can_move(&s, from, to), "行营→行营必须可移动（旧版被 !adjacent 拦死）");
+        match try_move(&mut s, from, to) {
+            Ok(_) => {
+                assert!(s.cells[from].is_empty(), "源行营应清空");
+                assert!(!s.cells[to].is_empty(), "目标行营应有子");
+            }
+            Err(e) => panic!("行营→行营 try_move 应成功，实际 {:?}", e),
+        }
+        // 对照：非行营源 → 远行营仍须相邻，不可滑行进入
+        let mut s2 = State::new();
+        s2.mode = crate::state::MODE_LAY; s2.turn = SIDE_BLUE;
+        s2.stage = crate::state::Stage::Play; s2.cfg = [1,1,1,1,0];
+        for c in s2.cells.iter_mut() { *c = Cell::empty(); }
+        let outside = crate::board::cell_index(0, 0); // (0,0) 非行营，与 (4,1) 不相邻
+        s2.cells[outside] = Cell { rank: Rank(5), side: SIDE_BLUE, revealed: true };
+        assert!(!can_move(&s2, outside, to), "非行营源不可滑行进入远行营");
     }
 
     // ★ 用户 2026-11-24 指正项：行营里的己方子【能出营吃子】（行营是安全岛非陷阱）
