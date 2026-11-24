@@ -478,9 +478,9 @@ const SAVE_MAGIC: &str = "JQRS1";
 /// 全量序列化 State → 文本（60 格 + turn/stage/winner/计数/mode/cfg）。
 /// 格式：magic|turn|stage|winner|mse|tm|mc0|mc1|pl0|pl1|mode|cfg0..4|60×(rank,side,revealed)
 pub fn serialize_state(st: &State) -> String {
-    use crate::state::{Stage, Winner};
-    let stage = match st.stage { Stage::Play => 0, Stage::Over => 1 };
-    let winner = match st.winner { Winner::None => -1, Winner::Blue => 0, Winner::Red => 1, Winner::Draw => 2 };
+    // ★ ROUND_15 D1-N4：改用 state 单一真值源的 to_raw（原硬编码两处 match 易漂移）
+    let stage = st.stage.to_raw();
+    let winner = st.winner.to_raw();
     let mut s = format!(
         "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
         SAVE_MAGIC, st.turn.to_raw(), stage, winner, st.moves_since_eat, st.total_moves,
@@ -508,8 +508,9 @@ pub fn deserialize_state(text: &str) -> Option<State> {
     // 枚举原始域（硬拒，拒读不改调用方）
     let turn = crate::state::Side::from_raw(pu8(1)?)?;
     if !turn.is_valid() { return None; }
-    let stage = match p(2)? { 0 => Stage::Play, 1 => Stage::Over, _ => return None };
-    let winner = match p(3)? { -1 => Winner::None, 0 => Winner::Blue, 1 => Winner::Red, 2 => Winner::Draw, _ => return None };
+    // ★ ROUND_15 D1-N4：改用 state 单一真值源的 from_raw（与 serialize 对称）
+    let stage = Stage::from_raw(p(2)?)?;
+    let winner = Winner::from_raw(p(3)?)?;
     let mode = pu8(10)?; // 头部 16 字段：magic(0) turn(1) stage(2) winner(3) mse(4) tm(5) mc0(6) mc1(7) pl0(8) pl1(9) mode(10) cfg(11..16)
     if mode > 1 { return None; }
     let cfg: [u8; 5] = [pu8(11)?, pu8(12)?, pu8(13)?, pu8(14)?, pu8(15)?];

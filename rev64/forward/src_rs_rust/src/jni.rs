@@ -13,6 +13,25 @@ mod android_impl {
     use crate::{ai, evt, rules, ui};
     use jni::objects::JClass;
 
+    // ★ ROUND_15 D1-N1：JNI 导出 panic 兜底——extern "C" 函数 panic 会 abort 整个进程
+    //   （Rust 不允许 panic unwind 跨 FFI）。wrapper 用 catch_unwind 包住 _inner 调用，
+    //   panic 时记 jq.jni_panic 属性 + 返回该返回类型的默认值，绝不把 panic 带出 FFI 边界。
+    macro_rules! jni_guard {
+        (jobject, $f:expr) => {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| $f))
+                .unwrap_or_else(|_| { crate::log::setprop("jq.jni_panic", "jobject"); std::ptr::null_mut() })
+        };
+        (jboolean, $f:expr) => {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| $f))
+                .unwrap_or_else(|_| { crate::log::setprop("jq.jni_panic", "jboolean"); 0 })
+        };
+        (void, $f:expr) => {{
+            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| $f)).is_err() {
+                crate::log::setprop("jq.jni_panic", "void");
+            }
+        }};
+    }
+
     static G_VM: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     /// ★ F1 音效链：Activity global ref（sfx::play 需要 Context.getAssets()）。
     ///   OnTouch 的 me 是 MotionEvent 非 Activity，故 OnCreate 单独保存 activity 引用。
@@ -91,20 +110,25 @@ mod android_impl {
     /// ★ 真实 surface 尺寸（OnGraphChange 写入，渲染线程读取）——替代旧的 450×800 / 900×1600 硬编码。
     ///   默认 900×1600 仅作 OnGraphChange 未回调时兜底（真机应回调；见 jq.graph_size 判据）。
     ///   与 C 版 da36d6bc 同类问题：view 基准必须等于渲染几何，否则小竖条/黑边。
-    static G_RENDER_W: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(900);
-    static G_RENDER_H: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(1600);
+    // ★ ROUND_15 D1-N3：w/h 打包为单个 AtomicU64，配对读写原子——
+    //   旧版两个 AtomicI32 分开读写，OnTouch 可能拿到 (newW, oldH) 混合尺寸 → 触摸几何错。
+    //   打包后一次 load/store 即一致快照（arm64 原生 64 位原子）。
+    static G_RENDER_WH: std::sync::atomic::AtomicU64 =
+        std::sync::atomic::AtomicU64::new((900u64 << 32) | 1600u64);
+    #[inline]
+    fn pack_wh(w: u32, h: u32) -> u64 { ((w as u64) << 32) | (h as u64) }
     pub(crate) fn render_size() -> (u32, u32) {
         use std::sync::atomic::Ordering::Acquire;
-        let w = G_RENDER_W.load(Acquire);
-        let h = G_RENDER_H.load(Acquire);
-        ((w.max(1)) as u32, (h.max(1)) as u32)
+        let wh = G_RENDER_WH.load(Acquire); // ★ ROUND_15 D1-N3：单次原子读，w/h 必配对
+        let w = (wh >> 32) as u32;
+        let h = (wh & 0xffff_ffff) as u32;
+        (w.max(1), h.max(1))
     }
     /// 渲染线程把 surfaceFrame 真值写回，供 OnTouch 归一化使用（真机 OnGraphChange 不回调时唯一真值源）
     pub(crate) fn set_render_size(w: u32, h: u32) {
         use std::sync::atomic::Ordering::Release;
         if w > 0 && h > 0 {
-            G_RENDER_W.store(w as i32, Release);
-            G_RENDER_H.store(h as i32, Release);
+            G_RENDER_WH.store(pack_wh(w, h), Release); // ★ ROUND_15 D1-N3：配对原子写
         }
     }
     /// 走子计数（刷新画面用）
@@ -355,12 +379,12 @@ mod android_impl {
         with_lock(|st, u, c| Some((st.clone(), u.screen, evt::EventCounter { by_code: c.by_code, total: c.total })))
     }
 
-    #[no_mangle]
-    pub extern "C" fn Java_com_qwsaeda_App_OnCreate(
+    #[allow(non_snake_case)]
+    fn Java_com_qwsaeda_App_OnCreate_inner(
         env: *mut jni::sys::JNIEnv,
         _cls: JClass,
         activity: jni::sys::jobject,
-    ) -> jni::sys::jobject {
+    )-> jni::sys::jobject {
         // ★ F-12 / D9-02：OnCreate 必须重置整局状态——进程内存活时 Activity 重建（旋屏/回前台）
         //   若不清 undo/replay/live_state，↩ 会闪回上一局整盘快照。改用 with_game 一次拿全
         //   Game（state/ui/cnt/rp/live_state）原子重置，与 ui.rs difficulty_select 清 undo 对齐。
@@ -453,8 +477,8 @@ mod android_impl {
         view.into_raw()
     }
 
-    #[no_mangle]
-    pub extern "C" fn Java_com_qwsaeda_App_OnDestroy(env: *mut jni::sys::JNIEnv, _cls: JClass) {
+    #[allow(non_snake_case)]
+    fn Java_com_qwsaeda_App_OnDestroy_inner(env: *mut jni::sys::JNIEnv, _cls: JClass) {
         // ★ 先停渲染线程（start 会等旧线程退出），再释放 GlobalRef，避免跨 Activity 重建泄漏。
         crate::wgpu_thread::stop();
         // ★ JNI-09: 释放音效有界池中的 MediaPlayer（避免 native 播放器跨 Activity 残留）
@@ -481,8 +505,8 @@ mod android_impl {
         with_lock(|st, _u, _c| { st.wgpu_init_done = false; st.wgpu_log_done = false; });
     }
 
-    #[no_mangle]
-    pub extern "C" fn Java_com_qwsaeda_App_OnPause(_env: *mut jni::sys::JNIEnv, _cls: JClass) {
+    #[allow(non_snake_case)]
+    fn Java_com_qwsaeda_App_OnPause_inner(_env: *mut jni::sys::JNIEnv, _cls: JClass) {
         // ★ F4 自动存档：退到后台时全量保存当前棋盘态（SPEC §8）。
         //   读档由 jq.loadsave 钩子显式触发（不自动恢复，避免破坏"重进=新开局"判据与 UX 预期）。
         let saved = with_lock(|st, _u, _c| crate::save::serialize_state(st));
@@ -491,18 +515,23 @@ mod android_impl {
         //   下次 loadsave 反序列化失败（读不到完整档）。先写 .tmp 再 rename 原子替换。
         let path = "/data/user/0/com.qwsaeda.junqirs/files/jq_rust_save.txt";
         let tmp = format!("{}.tmp", path);
-        if std::fs::write(&tmp, saved.as_bytes()).is_ok() {
-            let _ = std::fs::rename(&tmp, path);
-        }
+        // ★ ROUND_15 D7-N1：写失败/重命名失败写诊断属性（旧版静默 let _= 吞错误，
+        //   存档丢失时无任何信号）。成功写 jq.autosave=ok，失败写对应原因。
+        let wr = std::fs::write(&tmp, saved.as_bytes());
+        let result = match wr {
+            Ok(_) => std::fs::rename(&tmp, path).map_err(|e| format!("rename:{}", e)),
+            Err(e) => Err(format!("write:{}", e)),
+        };
+        crate::log::setprop("jq.autosave", match &result { Ok(_) => "ok", Err(e) => e.as_str() });
     }
 
-    #[no_mangle]
-    pub extern "C" fn Java_com_qwsaeda_App_OnResume(_env: *mut jni::sys::JNIEnv, _cls: JClass) {
+    #[allow(non_snake_case)]
+    fn Java_com_qwsaeda_App_OnResume_inner(_env: *mut jni::sys::JNIEnv, _cls: JClass) {
         with_lock(|_s, _u, _c| {});
     }
 
-    #[no_mangle]
-    pub extern "C" fn Java_com_qwsaeda_App_OnTimer(env: *mut jni::sys::JNIEnv, _cls: JClass) {
+    #[allow(non_snake_case)]
+    fn Java_com_qwsaeda_App_OnTimer_inner(env: *mut jni::sys::JNIEnv, _cls: JClass) {
         let (ai_ev, sound_on) = with_game(|g| {
             let st = &mut g.state; let u = &mut g.ui; let cnt = &mut g.cnt;
             if !ai::ai_enabled(st, u.vs_ai) {
@@ -527,11 +556,11 @@ mod android_impl {
         if sound_on { play_sfx_with_env(env, sound_on, ai_ev); }
     }
 
-    #[no_mangle]
-    pub extern "C" fn Java_com_qwsaeda_App_OnUpdate(
+    #[allow(non_snake_case)]
+    fn Java_com_qwsaeda_App_OnUpdate_inner(
         env: *mut jni::sys::JNIEnv,
         _cls: JClass,
-    ) -> jni::sys::jboolean {
+    )-> jni::sys::jboolean {
         // ★ 2026-11-23：setRenderer 已移除 → GLThread 不回调本函数（真机 jq.wgpu_state 空实证）。
         //   保留导出（14 符号契约）+ 异常清理 + 钩子泵，其余 wgpu/ANativeWindow 死路径全删。
         if !env.is_null() {
@@ -542,8 +571,8 @@ mod android_impl {
         1
     }
 
-    #[no_mangle]
-    pub extern "C" fn Java_com_qwsaeda_App_OnEvent(
+    #[allow(non_snake_case)]
+    fn Java_com_qwsaeda_App_OnEvent_inner(
         env: *mut jni::sys::JNIEnv,
         _cls: JClass,
         name: jni::sys::jstring,
@@ -578,8 +607,8 @@ mod android_impl {
         crate::log::setprop("jq.on_event", &format!("{}->{} idx73={:?}", name_s, sfx, idx73));
     }
 
-    #[no_mangle]
-    pub extern "C" fn Java_com_qwsaeda_App_OnInput(
+    #[allow(non_snake_case)]
+    fn Java_com_qwsaeda_App_OnInput_inner(
         _env: *mut jni::sys::JNIEnv,
         _cls: JClass,
         _text: jni::sys::jstring,
@@ -587,12 +616,12 @@ mod android_impl {
         with_lock(|_s, _u, _c| {});
     }
 
-    #[no_mangle]
-    pub extern "C" fn Java_com_qwsaeda_App_OnKey(
+    #[allow(non_snake_case)]
+    fn Java_com_qwsaeda_App_OnKey_inner(
         env: *mut jni::sys::JNIEnv,
         _cls: JClass,
         key: jni::sys::jobject,
-    ) -> jni::sys::jboolean {
+    )-> jni::sys::jboolean {
         // ★ F1 根治：smali 的 onKeyDown/onKeyUp 【都】调 OnKey，且返回 false 会走
         //   super.onKeyDown → finish()。旧实现不读 action/keyCode：Game 态返回 true、
         //   其余全 false → 一次 BACK 的 KEY_UP 立刻 finish()，退出确认框形同虚设；
@@ -630,12 +659,12 @@ mod android_impl {
         1 // 始终消费
     }
 
-    #[no_mangle]
-    pub extern "C" fn Java_com_qwsaeda_App_OnTouch(
+    #[allow(non_snake_case)]
+    fn Java_com_qwsaeda_App_OnTouch_inner(
         env: *mut jni::sys::JNIEnv,
         _cls: JClass,
         me: jni::sys::jobject,
-    ) -> jni::sys::jboolean {
+    )-> jni::sys::jboolean {
         let mut je = match unsafe { jni::JNIEnv::from_raw(env) } { Ok(e) => e, Err(_) => return 0 };
         let ev = unsafe { jni::objects::JObject::from_raw(me) };
         let action = je.call_method(&ev, "getAction", "()I", &[]).ok().and_then(|v| v.i().ok()).unwrap_or(-1);
@@ -757,7 +786,9 @@ mod android_impl {
                         with_lock(|st, u, _c| u.cancel_popup(st));
                         crate::log::setprop("jq.ingame_act", "newgame_cancel");
                     }
-                    _ => unreachable!(),
+                    // ★ ROUND_15 D1-N1：去掉可触发的 unreachable!()——异常按钮 index
+                    //   （触摸命中区越界/未来新增按钮未接）不应 panic 跨 FFI 导致进程 abort。
+                    _ => { crate::log::setprop("jq.ingame_act", "unknown_btn"); }
                 }
                 return 1;
             }
@@ -1102,13 +1133,13 @@ mod android_impl {
     }
 
 
-    #[no_mangle]
-    pub extern "C" fn Java_com_qwsaeda_App_OnGraphCreate(_env: *mut jni::sys::JNIEnv, _cls: JClass) {
+    #[allow(non_snake_case)]
+    fn Java_com_qwsaeda_App_OnGraphCreate_inner(_env: *mut jni::sys::JNIEnv, _cls: JClass) {
         with_lock(|_s, _u, _c| {});
     }
 
-    #[no_mangle]
-    pub extern "C" fn Java_com_qwsaeda_App_OnGraphChange(
+    #[allow(non_snake_case)]
+    fn Java_com_qwsaeda_App_OnGraphChange_inner(
         _env: *mut jni::sys::JNIEnv,
         _cls: JClass,
         w: jni::sys::jint,
@@ -1118,15 +1149,14 @@ mod android_impl {
         //   写入原子量供 GPU 渲染线程用真实 surface 尺寸出图（不再硬编码 450×800）。
         if w > 0 && h > 0 {
             use std::sync::atomic::Ordering::Release;
-            G_RENDER_W.store(w, Release);
-            G_RENDER_H.store(h, Release);
+            G_RENDER_WH.store(pack_wh(w as u32, h as u32), Release); // ★ ROUND_15 D1-N3：配对原子写
             crate::log::setprop("jq.graph_size", &format!("{}x{}", w, h));
         }
         with_lock(|_s, _u, _c| {});
     }
 
-    #[no_mangle]
-    pub extern "C" fn Java_com_qwsaeda_App_OnResult(
+    #[allow(non_snake_case)]
+    fn Java_com_qwsaeda_App_OnResult_inner(
         _env: *mut jni::sys::JNIEnv,
         _cls: JClass,
         _req: jni::sys::jint,
@@ -1136,13 +1166,110 @@ mod android_impl {
         with_lock(|_s, _u, _c| {});
     }
 
+    #[allow(non_snake_case)]
+    fn Java_com_qwsaeda_App_OnBluetooth_inner(
+        _env: *mut jni::sys::JNIEnv,
+        _cls: JClass,
+        _intent: jni::sys::jobject,
+    ) {
+        // 诚实边界：人机对战无蓝牙，导出空实现保 smali 14 符号契约
+    }
+
+    // ★ ROUND_15 D1-N1：14 个 JNI 导出的 catch_unwind wrapper（见 jni_guard 宏定义）
+    #[no_mangle]
+    pub extern "C" fn Java_com_qwsaeda_App_OnCreate(
+        env: *mut jni::sys::JNIEnv,
+        _cls: JClass,
+        activity: jni::sys::jobject,
+    )-> jni::sys::jobject {
+        jni_guard!(jobject, Java_com_qwsaeda_App_OnCreate_inner(env, _cls, activity))
+    }
+    #[no_mangle]
+    pub extern "C" fn Java_com_qwsaeda_App_OnDestroy(env: *mut jni::sys::JNIEnv, _cls: JClass) {
+        jni_guard!(void, Java_com_qwsaeda_App_OnDestroy_inner(env, _cls))
+    }
+    #[no_mangle]
+    pub extern "C" fn Java_com_qwsaeda_App_OnPause(_env: *mut jni::sys::JNIEnv, _cls: JClass) {
+        jni_guard!(void, Java_com_qwsaeda_App_OnPause_inner(_env, _cls))
+    }
+    #[no_mangle]
+    pub extern "C" fn Java_com_qwsaeda_App_OnResume(_env: *mut jni::sys::JNIEnv, _cls: JClass) {
+        jni_guard!(void, Java_com_qwsaeda_App_OnResume_inner(_env, _cls))
+    }
+    #[no_mangle]
+    pub extern "C" fn Java_com_qwsaeda_App_OnTimer(env: *mut jni::sys::JNIEnv, _cls: JClass) {
+        jni_guard!(void, Java_com_qwsaeda_App_OnTimer_inner(env, _cls))
+    }
+    #[no_mangle]
+    pub extern "C" fn Java_com_qwsaeda_App_OnUpdate(
+        env: *mut jni::sys::JNIEnv,
+        _cls: JClass,
+    )-> jni::sys::jboolean {
+        jni_guard!(jboolean, Java_com_qwsaeda_App_OnUpdate_inner(env, _cls))
+    }
+    #[no_mangle]
+    pub extern "C" fn Java_com_qwsaeda_App_OnEvent(
+        env: *mut jni::sys::JNIEnv,
+        _cls: JClass,
+        name: jni::sys::jstring,
+        _value: jni::sys::jstring,
+    ) {
+        jni_guard!(void, Java_com_qwsaeda_App_OnEvent_inner(env, _cls, name, _value))
+    }
+    #[no_mangle]
+    pub extern "C" fn Java_com_qwsaeda_App_OnInput(
+        _env: *mut jni::sys::JNIEnv,
+        _cls: JClass,
+        _text: jni::sys::jstring,
+    ) {
+        jni_guard!(void, Java_com_qwsaeda_App_OnInput_inner(_env, _cls, _text))
+    }
+    #[no_mangle]
+    pub extern "C" fn Java_com_qwsaeda_App_OnKey(
+        env: *mut jni::sys::JNIEnv,
+        _cls: JClass,
+        key: jni::sys::jobject,
+    )-> jni::sys::jboolean {
+        jni_guard!(jboolean, Java_com_qwsaeda_App_OnKey_inner(env, _cls, key))
+    }
+    #[no_mangle]
+    pub extern "C" fn Java_com_qwsaeda_App_OnTouch(
+        env: *mut jni::sys::JNIEnv,
+        _cls: JClass,
+        me: jni::sys::jobject,
+    )-> jni::sys::jboolean {
+        jni_guard!(jboolean, Java_com_qwsaeda_App_OnTouch_inner(env, _cls, me))
+    }
+    #[no_mangle]
+    pub extern "C" fn Java_com_qwsaeda_App_OnGraphCreate(_env: *mut jni::sys::JNIEnv, _cls: JClass) {
+        jni_guard!(void, Java_com_qwsaeda_App_OnGraphCreate_inner(_env, _cls))
+    }
+    #[no_mangle]
+    pub extern "C" fn Java_com_qwsaeda_App_OnGraphChange(
+        _env: *mut jni::sys::JNIEnv,
+        _cls: JClass,
+        w: jni::sys::jint,
+        h: jni::sys::jint,
+    ) {
+        jni_guard!(void, Java_com_qwsaeda_App_OnGraphChange_inner(_env, _cls, w, h))
+    }
+    #[no_mangle]
+    pub extern "C" fn Java_com_qwsaeda_App_OnResult(
+        _env: *mut jni::sys::JNIEnv,
+        _cls: JClass,
+        _req: jni::sys::jint,
+        _res: jni::sys::jint,
+        _data: jni::sys::jobject,
+    ) {
+        jni_guard!(void, Java_com_qwsaeda_App_OnResult_inner(_env, _cls, _req, _res, _data))
+    }
     #[no_mangle]
     pub extern "C" fn Java_com_qwsaeda_App_OnBluetooth(
         _env: *mut jni::sys::JNIEnv,
         _cls: JClass,
         _intent: jni::sys::jobject,
     ) {
-        // 诚实边界：人机对战无蓝牙，导出空实现保 smali 14 符号契约
+        jni_guard!(void, Java_com_qwsaeda_App_OnBluetooth_inner(_env, _cls, _intent))
     }
 }
 

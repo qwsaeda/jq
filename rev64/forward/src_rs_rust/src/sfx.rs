@@ -1,5 +1,29 @@
 //! sfx — 原版 14 WAV 音效播放（业务真值：事件→WAV，对齐 C evt55_sfx + sfx_wav）
 //! WAV 用 include_bytes! 编进 so（200K），落地到 app 私有目录后用 MediaPlayer 播放。
+// ★ ROUND_15 D2-N2：wav_bytes 提到模块级（平台无关）——桌面判据可直接调它验证
+//   match 臂覆盖真实 WAV 字节，不再只验 assets 目录文件存在（自证假绿）。
+//   桌面 lib 编译仅测试消费此函数，故 allow(dead_code)（android 生产路径必用）。
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn wav_bytes(name: &str) -> Option<&'static [u8]> {
+    match name {
+        "move" => Some(include_bytes!("../assets/wav/data_junqi_move.wav")),
+        "eat" => Some(include_bytes!("../assets/wav/data_junqi_eat.wav")),
+        "bomb" => Some(include_bytes!("../assets/wav/data_junqi_bomb.wav")),
+        "flag" => Some(include_bytes!("../assets/wav/data_junqi_flag.wav")),
+        "dead" => Some(include_bytes!("../assets/wav/data_junqi_dead.wav")),
+        "flip" => Some(include_bytes!("../assets/wav/data_junqi_flip.wav")),
+        "win" => Some(include_bytes!("../assets/wav/data_junqi_win.wav")),
+        "lose" => Some(include_bytes!("../assets/wav/data_junqi_lose.wav")),
+        "draw" => Some(include_bytes!("../assets/wav/data_junqi_draw.wav")),
+        "over" => Some(include_bytes!("../assets/wav/data_junqi_over.wav")),
+        "select" => Some(include_bytes!("../assets/wav/data_junqi_select.wav")),
+        "start" => Some(include_bytes!("../assets/wav/data_junqi_start.wav")),
+        "close" => Some(include_bytes!("../assets/wav/data_ui_close.wav")),
+        "pop" => Some(include_bytes!("../assets/wav/data_ui_pop.wav")),
+        _ => None,
+    }
+}
+
 #[cfg(target_os = "android")]
 mod imp {
     use jni::objects::{GlobalRef, JValue};
@@ -26,26 +50,6 @@ mod imp {
         }
     }
 
-    /// 事件名→WAV 字节（原版 14 WAV）
-    fn wav_bytes(name: &str) -> Option<&'static [u8]> {
-        match name {
-            "move" => Some(include_bytes!("../assets/wav/data_junqi_move.wav")),
-            "eat" => Some(include_bytes!("../assets/wav/data_junqi_eat.wav")),
-            "bomb" => Some(include_bytes!("../assets/wav/data_junqi_bomb.wav")),
-            "flag" => Some(include_bytes!("../assets/wav/data_junqi_flag.wav")),
-            "dead" => Some(include_bytes!("../assets/wav/data_junqi_dead.wav")),
-            "flip" => Some(include_bytes!("../assets/wav/data_junqi_flip.wav")),
-            "win" => Some(include_bytes!("../assets/wav/data_junqi_win.wav")),
-            "lose" => Some(include_bytes!("../assets/wav/data_junqi_lose.wav")),
-            "draw" => Some(include_bytes!("../assets/wav/data_junqi_draw.wav")),
-            "over" => Some(include_bytes!("../assets/wav/data_junqi_over.wav")),
-            "select" => Some(include_bytes!("../assets/wav/data_junqi_select.wav")),
-            "start" => Some(include_bytes!("../assets/wav/data_junqi_start.wav")),
-            "close" => Some(include_bytes!("../assets/wav/data_ui_close.wav")),
-            "pop" => Some(include_bytes!("../assets/wav/data_ui_pop.wav")),
-            _ => None,
-        }
-    }
 
     /// 播放事件音效：WAV 字节 include_bytes 编进 so → 写 app 私有目录 → MediaPlayer.setDataSource(path)
     /// ★ 不依赖 APK assets 的 STORE/压缩（旧 openFd 方案因 WAV 被压缩抛 FileNotFoundException，
@@ -54,7 +58,7 @@ mod imp {
     /// volume: 0-100（原版 AudioManager.getMinVolume/getMaxVolume + setStereoVolume 语义；
     ///   正向走 MediaPlayer，对应 MediaPlayer.setVolume(float,float)，0..1 线性映射）
     pub fn play(env: &mut JNIEnv, _context: &jni::objects::JObject<'_>, sfx_name: &str, volume: u8) -> bool {
-        let wav = match wav_bytes(sfx_name) { Some(b) => b, None => return false };
+        let wav = match super::wav_bytes(sfx_name) { Some(b) => b, None => return false };
         // ① 写 WAV 字节到私有目录（纯 Rust，无 JNI）
         // ★ F-13 / D1-02（观察项，不改行为）：固定路径 jq_sfx_{name}.wav 按名复用，理论上同名事件
         //   连播会并发覆盖。实锤无真实并发风险：① 全部 play() 调用点（OnTouch/OnTimer/OnEvent）都在
@@ -106,7 +110,16 @@ mod imp {
                     let _ = env.call_method(&old, "release", "()V", &[]);
                     if env.exception_check().unwrap_or(false) { let _ = env.exception_clear(); }
                 }
-                if let Ok(g) = env.new_global_ref(&mp) { pool.push(SharedGlobalRef(g)); }
+                // ★ ROUND_15 D3-N1：new_global_ref 入池失败时，mp 已 start 但未入池 ——
+                //   既不归池管理亦未 release → 泄漏。失败即 release 补漏（ROUND_13 只修了
+                //   setDataSource/prepare/setVolume/start 失败分支，漏了入池失败这一支）。
+                match env.new_global_ref(&mp) {
+                    Ok(g) => pool.push(SharedGlobalRef(g)),
+                    Err(_) => {
+                        let _ = env.call_method(&mp, "release", "()V", &[]);
+                        clear(env);
+                    }
+                }
             }
             Ok(true)
         });
@@ -134,6 +147,10 @@ mod audio_route_tests {
         for n in junqi.iter().chain(ui.iter()) {
             let p = format!("{}data_{}_{}.wav", dir, if ui.contains(n) { "ui" } else { "junqi" }, n);
             assert!(std::path::Path::new(&p).exists(), "sound.xml 音效 {} 缺 wav: {}", n, p);
+            // ★ ROUND_15 D2-N2：再验 wav_bytes 的 match 臂真返回非空字节——
+            //   旧版只验文件存在，若 match 臂漏名/返回空仍 PASS（自证假绿）。
+            let bytes = super::wav_bytes(n).unwrap_or_else(|| panic!("wav_bytes match 臂缺音效 {}", n));
+            assert!(bytes.len() > 44, "音效 {} 的 WAV 字节过短（{}B，疑空 match 臂）", n, bytes.len());
         }
     }
 

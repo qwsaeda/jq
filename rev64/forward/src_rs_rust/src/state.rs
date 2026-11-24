@@ -110,6 +110,32 @@ pub enum Winner {
     Draw, // 2
 }
 
+// ★ ROUND_15 D1-N4：Stage/Winner 补齐与 Side 对称的 raw 转换——单一真值源，
+//   存档序列化/反序列化不再各自硬编码映射（原 save.rs 两处 match 分散，易漂移）。
+impl Stage {
+    /// 存档原始值：Play=0 / Over=1
+    pub fn to_raw(self) -> i32 {
+        match self { Stage::Play => 0, Stage::Over => 1 }
+    }
+    /// 从存档原始值构造；非法值返回 None（反序列化边界拒读）
+    pub fn from_raw(v: i32) -> Option<Self> {
+        match v { 0 => Some(Stage::Play), 1 => Some(Stage::Over), _ => None }
+    }
+    pub fn is_valid(self) -> bool { true } // 两个判别值均合法（无 Unknown 态）
+}
+
+impl Winner {
+    /// 存档原始值：None=-1 / Blue=0 / Red=1 / Draw=2
+    pub fn to_raw(self) -> i32 {
+        match self { Winner::None => -1, Winner::Blue => 0, Winner::Red => 1, Winner::Draw => 2 }
+    }
+    /// 从存档原始值构造；非法值返回 None
+    pub fn from_raw(v: i32) -> Option<Self> {
+        match v { -1 => Some(Winner::None), 0 => Some(Winner::Blue), 1 => Some(Winner::Red), 2 => Some(Winner::Draw), _ => None }
+    }
+    pub fn is_valid(self) -> bool { true }
+}
+
 // ---- 事件码（音效/统计分流，规格 §11：7 类，EV_MINE 与 EV_MOVE 同名不同码）----
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Ev {

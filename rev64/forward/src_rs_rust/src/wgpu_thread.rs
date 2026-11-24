@@ -1,9 +1,13 @@
 //! wgpu_thread — 纯 Rust native 渲染线程：attach JVM 轮询 Surface → ANativeWindow → wgpu surface → 循环渲染
 #[cfg(target_os = "android")]
 mod imp {
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     static RUNNING: AtomicBool = AtomicBool::new(false);
     static STOP: AtomicBool = AtomicBool::new(false);
+    /// ★ ROUND_15 D1-N2：停止代次——每次 stop() 增 1。start() 用代次识别
+    ///   "清 STOP 前 vs spawn 后"之间是否发生了 stop，避免 start 的 STOP.store(false)
+    ///   覆盖 stop 信号 → 新线程持将删 view_addr（UAF 窗口）。
+    static STOP_GEN: AtomicU64 = AtomicU64::new(0);
     /// ★ F-08: start() 独占位——并发 start 时只有一个线程能进入 spawn 段，
     ///   防"两个 start 同时看到 RUNNING=false → 双 spawn"。
     static STARTING: AtomicBool = AtomicBool::new(false);
@@ -17,6 +21,7 @@ mod imp {
     /// 停止渲染线程（OnDestroy 调用，防退出 SIGABRT）
     pub fn stop() {
         STOP.store(true, Ordering::SeqCst);
+        STOP_GEN.fetch_add(1, Ordering::SeqCst); // ★ ROUND_15 D1-N2：停止代次 +1
         // ★ JNI-04: 不无界 join（启动期 150×33ms≈5s + block_on 会让 UI 线程 ANR）。
         //   轮询 RUNNING 最多 2s；RUNNING=false 即证明 run() 已完全返回、线程不再触碰 view。
         for _ in 0..200 {
@@ -56,8 +61,17 @@ mod imp {
             crate::log::setprop("jq.wgpu_state3", "start_blocked_old_thread");
             return;
         }
+        // ★ ROUND_15 D1-N2：记录代次后清 STOP；若清完发现 stop() 已增代次（说明 stop
+        //   抢在 spawn 前发生），立即撤销 STOP=false 并放弃启动——绝不覆盖 stop 信号。
+        let gen0 = STOP_GEN.load(Ordering::SeqCst);
         STOP.store(false, Ordering::SeqCst);
         COMMIT.store(false, Ordering::SeqCst);
+        if STOP_GEN.load(Ordering::SeqCst) != gen0 {
+            STOP.store(true, Ordering::SeqCst); // 撤销：恢复 stop 信号
+            STARTING.store(false, Ordering::SeqCst);
+            crate::log::setprop("jq.wgpu_state3", "start_preempted_by_stop");
+            return;
+        }
 
         // ★ F-08: 用 catch_unwind 包住 thread::spawn——资源耗尽时 spawn 会 panic；
         //   不捕获则 RUNNING 永久停在 true（旧代码先置 true 再 spawn）→ 线程永不启动 → 黑屏。

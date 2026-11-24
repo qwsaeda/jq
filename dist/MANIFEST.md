@@ -19,8 +19,8 @@
 ## Rust 正向交付物基准（★ 2026-11-23 补录，关闭"MANIFEST 无 Rust APK 基准"边界）
 | 项 | 值 |
 |---|---|
-| APK | `dist/phase_rs_rust.apk` md5 = **e6c51cd60a1adfdb72092863cd0674df**（27MB，包名 `com.qwsaeda.junqirs`） |
-| arm64 so（APK 内） | `lib/arm64-v8a/libjunqi.so` md5 = **8839dfab72d8ca0e0ce90d6e970ef2e0**（Rust `src_rs_rust` 交叉编译，14 `Java_com_qwsaeda_App_*`） |
+| APK | `dist/phase_rs_rust.apk` md5 = **89f5e5ab6ef5f965b3eacf13bc6fa38e**（27MB，包名 `com.qwsaeda.junqirs`） |
+| arm64 so（APK 内） | `lib/arm64-v8a/libjunqi.so` md5 = **88cc09fc17c0f251174bfacebdf86928**（Rust `src_rs_rust` 交叉编译，14 `Java_com_qwsaeda_App_*`） |
 | 签名 | v1+v2+v3 true（apksigner verify 实锤，1 signer） |
 | 设备对账判据 | `rust_all.sh --device` 以**本 APK 内 so** 为基准比对设备装机 so（并发编译时本地 target/so 会刷新，不作基准） |
 | 真机实证 | 10.0.182.152 全判据 PASS：GPU `render_ok` + `jq.render_size == wm size` + 走子/悔棋/终局/重进/切后台回前台 + 0 Fatal |
@@ -33,7 +33,7 @@
 
 ## 验签口径
 - 重签工具: `rev64/sign_apk.sh` (v1+v2 双签, junqi.keystore) / apksigner (NDK build-tools)
-- 验证: `apksigner verify --verbose dist/phaseX.apk` 须 v1+v2 = true
+- 验证: `apksigner verify --verbose dist/phaseX.apk` 须 v1+v2+v3 = true（★ ROUND_15 D6-N1：旧口径 v1+v2 与实测 v1+v2+v3 产物矛盾，已更正）
 - STORE 三件套: .so/.arsc/.png 不压缩 + resources.arsc 4 字节对齐 (zipalign -p 4)
 
 ## 真机五判据实证 (2026-11-22, 设备 10.0.182.152:5555 恢复后)
