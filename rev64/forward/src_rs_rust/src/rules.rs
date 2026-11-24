@@ -203,6 +203,12 @@ fn move_legal(st: &State, from: usize, to: usize, turn: Option<Side>) -> bool {
     if is_camp(tr, tc) && !dst.is_empty() && dst.side != me {
         return false;
     }
+    // ★ 2026-11-24 核验（按业务开发，rulelay 原文为准）：
+    //   曾按兄弟实现 game_logic.c:93「敌方不可入行营」加限制，但业务第一手原文
+    //   rulelay「行营是个安全岛，进入以后，敌方棋子不能吃行营中的棋子」只禁"吃"、未禁"进"，
+    //   且 R-028 标记该条为「两引擎结论相反、需人工确认原版 0x39e14、未实证」——
+    //   即加限制属超出业务原文的自创规则 → 回退，保持"敌方可进行营、但营中敌子吃不掉"。
+    //   行营内己方子可自由走出吃子（R-072 对齐，源侧无行营拦截）。
     // 暗棋 + cfg4 开：大本营安全岛（敌方不可吃大本营普通子，雷/旗除外）
     if st.mode == crate::state::MODE_FLIP
         && st.cfg[4] == 1
@@ -237,7 +243,10 @@ fn move_legal(st: &State, from: usize, to: usize, turn: Option<Side>) -> bool {
             }
         }
     }
-    // 大本营目标格：空格恒拒（布局期仅旗/雷可入，对局期空大本营无落点）
+    // 大本营目标格：空大本营恒拒（布局期仅旗/雷可入，对局期空大本营无落点）
+    // ★ 2026-11-24 核验：曾按 game_logic.c:96（「大本营只可吃旗/雷」）改过，但与 64 位实测真值
+    //   冲突（rule_probe_bridge case_a2_bottom_row：A2 底线工兵吃 (0,1) 大本营内红 rank1 = CM=1）
+    //   → 原版/64位实测真值优先，回退为「空大本营拒 + cfg4 暗棋大本营安全岛」。
     if is_base(tr, tc) {
         if dst.is_empty() {
             return false;
@@ -847,5 +856,38 @@ mod tests {
         assert_eq!(s.cells[25].side, SIDE_UNKNOWN, "暗棋开局未定色 0xFF");
         assert!(flip(&mut s, 25));
         assert_eq!(s.cells[25].side, SIDE_BLUE, "蓝首翻定色蓝");
+    }
+
+    // ★ 用户 2026-11-24 指正项：行营里的己方子【能出营吃子】（行营是安全岛非陷阱）
+    //   业务依据：rulelay「行营是个安全岛，进入以后，敌方棋子不能吃行营中的棋子」（只禁"吃"）
+    //   + 32 位翻译体 R-072「源在行营可自由走出」+ game_logic.c:6「行营：己方可进出」。
+    //   明暗两棋各验一遍（暗棋下目标为未翻 0xFF 也可吃——原版 inc:397-406 真值 EV_EAT）。
+    #[test]
+    fn camp_piece_can_leave_and_eat_adjacent() {
+        for &flip_mode in &[false, true] {
+            let mut s = State::new();
+            s.mode = if flip_mode { crate::state::MODE_FLIP } else { crate::state::MODE_LAY };
+            s.turn = SIDE_BLUE;
+            s.stage = crate::state::Stage::Play;
+            s.winner = Winner::None;
+            s.cfg = [1, 1, 1, 1, 1];
+            for c in s.cells.iter_mut() { *c = Cell::empty(); }
+            // 蓝子驻行营 (3,2)=cell17；相邻外格 (3,3)=cell18 放一枚敌子
+            let camp = crate::board::cell_index(3, 2);
+            let outside = crate::board::cell_index(3, 3);
+            s.cells[camp] = Cell { rank: Rank(5), side: SIDE_BLUE, revealed: true };
+            s.cells[outside] = Cell {
+                rank: Rank(if flip_mode { 7 } else { 19 }), // 明棋红方 rank+0xc=19
+                side: if flip_mode { SIDE_UNKNOWN } else { SIDE_RED },
+                revealed: !flip_mode,
+            };
+            assert!(can_select_for_touch(&s, camp), "行营里的己方子必须可选中");
+            assert!(can_move(&s, camp, outside), "行营里的己方子必须能出营吃相邻子");
+            let ev = try_move(&mut s, camp, outside);
+            assert!(ev.is_ok(), "出营吃子必须成功：{:?}", ev);
+            assert_eq!(ev.unwrap(), Ev::Eat, "出营吃相邻敌子 = EV_EAT");
+            assert!(s.cells[camp].is_empty(), "出营后原营格应为空");
+            assert!(!s.cells[outside].is_empty(), "被吃的目标格应换成我方子");
+        }
     }
 }
