@@ -118,7 +118,16 @@ gate_G4(){
   return $rebuild_rc
 }
 # G5 设备验收（MuMu 五判据）
-gate_G5(){ DEV="$DEV" bash $TOOLS/rust_all.sh --device >/tmp/gdp_G5_full.log 2>&1; }
+gate_G5(){
+  DEV="$DEV" bash $TOOLS/rust_all.sh --device >/tmp/gdp_G5_full.log 2>&1 || return $?
+  # ★ 用户 2026-11-24 质问"E2E测试了没有"：补真实触摸路径判据——
+  #   暗棋单击即翻 / 明棋切换 / 重进。之前只验 input tap 属性注入 + 纯状态机，
+  #   从没验"点一下就翻"的用户实际路径（旧版要点两次 + 点A翻B）。
+  bash $TOOLS/e2e_touch_check.sh "$DEV" >/tmp/gdp_G5_e2e.log 2>&1
+  local erc=$?
+  tail -12 /tmp/gdp_G5_e2e.log >>/tmp/gdp_G5_full.log
+  return $erc
+}
 # G6 对抗审计（一轮，产出 ROUND_XX，不自动修——修是回路）
 gate_G6(){
   # ★ ROUND_06 D2-01 修复：旧版吞 rc + 无条件 return 0 = 恒 PASS 假绿。

@@ -1,0 +1,55 @@
+#!/bin/bash
+# 真机 E2E 触摸判据（用户 2026-11-24 质问"E2E测试了没有"后固化）
+# 走真实 input tap 路径验证：暗棋单击即翻 / 明棋切换 / 走子 / 重进，并抓图人工核对棋子显示。
+# 用法: bash rev64/tools/e2e_touch_check.sh [设备地址]
+set -uo pipefail
+DEV=${1:-10.0.182.152:5555}
+A="adb -s $DEV"
+PKG=com.qwsaeda.junqirs
+FAIL=0
+pass(){ echo "  PASS $1"; }
+fail(){ echo "  FAIL $1"; FAIL=1; }
+prop(){ $A shell getprop "$1" 2>/dev/null | tr -d '\r'; }
+tap(){ $A shell "input tap $1 $2" >/dev/null 2>&1; }
+waitp(){ # key expect secs
+  local k=$1 e=$2 n=$3 v
+  for ((i=0;i<n;i++)); do v=$(prop "$k"); [ "$v" = "$e" ] && return 0; sleep 1; done
+  return 1
+}
+
+echo "=== E2E 触摸判据 @ $DEV ==="
+$A shell "am force-stop $PKG; sleep 1; am start -n $PKG/com.qwsaeda.App" >/dev/null 2>&1
+sleep 4
+
+# ① 暗棋单击即翻（用户"点击没反应/点A翻B"根因：旧版要点两次）
+echo "[1] 暗棋单击即翻"
+$A shell "setprop jq.move NONE; setprop jq.touch NONE"
+tap 98 1470                       # 我方底线 col0 暗子
+sleep 2
+M=$(prop jq.move); T=$(prop jq.touch)
+[ "$T" = "cell0" ] && pass "坐标命中 cell0" || fail "坐标命中=$T 期望 cell0"
+[ "$M" = "Flip" ] && pass "单击即翻 move=Flip" || fail "单击未翻 move=$M（要点两次的 bug 回归）"
+
+# ② 明棋切换（☰→电脑变着→布局 = mode0 明棋）
+echo "[2] 切明棋"
+$A shell "setprop jq.game_icon NONE"; tap 272 874; sleep 1
+waitp jq.game_icon menu 5 && pass "☰ 打开游戏内菜单" || fail "☰ 无响应"
+$A shell "setprop jq.ingame_act NONE"; tap 559 681; sleep 1
+waitp jq.ingame_act difficulty 5 && pass "电脑变着→难度弹窗" || fail "变着无响应"
+$A shell "setprop jq.difficulty NONE"; tap 438 659; sleep 1.5
+D=$(prop jq.difficulty)
+[[ "$D" == 1_0 || "$D" == 3_0 ]] && pass "切明棋 difficulty=$D" || fail "切明棋失败 difficulty=$D"
+
+# ③ 抓图（棋子显示人工核对：明棋应 50 枚完整椭圆棋子）
+$A exec-out screencap -p >/tmp/e2e_mingqi.png 2>/dev/null
+echo "  截图: /tmp/e2e_mingqi.png（明棋棋子显示人工核对）"
+
+# ④ 重进不崩
+echo "[3] 重进不崩"
+$A shell "am force-stop $PKG; sleep 1; am start -n $PKG/com.qwsaeda.App" >/dev/null 2>&1
+sleep 4
+PID=$($A shell pidof $PKG 2>/dev/null | tr -d '\r' | head -1)
+[ -n "$PID" ] && pass "重进 pid=$PID" || fail "重进无 pid"
+
+echo "=== E2E 判定: $([ $FAIL -eq 0 ] && echo PASS || echo FAIL) ==="
+exit $FAIL

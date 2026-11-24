@@ -1057,7 +1057,18 @@ mod android_impl {
                 };
                 crate::log::setprop("jq.touch", &format!("cell{}", cell));
                 // 选中态纳入锁管理（A8：替代 static mut SEL）
-                let sel = {
+                // ★ 用户实测修复：暗棋可翻子【单击即翻】，不走"先选中再点同格"两步态机——
+                //   旧逻辑首次点只写 G_SEL（无任何视觉反馈）→ 用户"点击没反应"；再点别的格
+                //   变成 from=A→to=B 走子（暗棋未翻子不能走）→ 失败 → "点A翻B"。
+                //   可翻的暗子直接当"二次点同格"处理（进下方 from==cell 翻棋路径）。
+                let dark_flip_now = with_game(|g| {
+                    g.state.mode == crate::state::MODE_FLIP
+                        && !g.state.cells[cell].revealed
+                        && rules::can_flip(&g.state, cell)
+                });
+                let sel = if dark_flip_now {
+                    Some(cell)
+                } else {
                     let mut g = match G_SEL.lock() { Ok(g) => g, Err(e) => e.into_inner() };
                     g.take()
                 };
