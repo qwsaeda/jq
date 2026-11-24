@@ -257,10 +257,13 @@
 
 ### 9.3 AI 选着策略（对齐 C jni_bridge.c ai_pick:309）
 - **候选生成**：遍历 AI 方（turn=RED）已翻子（side==me 且 revealed），跳过旗/雷源；
-  对每个合法目标（`can_move`）算 ai_score；**暗棋下未翻非空目标不入候选**（与 move_legal 拦截一致）。
-- **难度分流**：level==1（新手区）取 `sc>=2` 中**最小分**（被动游走）；level>=2 取**最高分**（贪心）。
+  对每个合法目标（`can_move`）算 ai_score；**暗棋下未翻暗子可作目标**（ROUND_22：删旧"不入候选"限制——
+  rules 允许撞暗子，ai_score 对暗目标恒返 2 不透视）。
+- **难度分流**：level==1（新手区）在**空移候选**中取 eff 最大（走远但不主动吃子，ROUND_18 修正）；
+  level>=2 取**最高分**（贪心，会主动吃子）。
 - **无走子 → 翻棋回退**：遍历未翻子，接受 `side==me || side==0xFF`（0xFF 定色归 me），
-  跳过军旗，过 `can_flip` 者执行翻棋（from==to, is_flip=1）。
+  **所有暗子含军旗/地雷均可翻**（ROUND_20/21 修正，ruleflip「轮流翻棋定色」），
+  过 `can_flip` 者执行翻棋（from==to, is_flip=1）。
 - **兜底**：无候选返回 -1（困局，等待对方/判困毙）。
 - **入参假设**：src_rank 为 AI 方棋子裸 rank（红方 +0xc 编码），dst_revealed 为目标揭示位。
 

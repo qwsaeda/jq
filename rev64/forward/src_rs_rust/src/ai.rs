@@ -65,10 +65,11 @@ pub fn ai_pick(st: &State, level: u8) -> Option<Move> {
                 continue;
             }
             let d = &st.cells[t];
-            // 暗棋：未翻暗子目标不入候选（与 move_legal 拦截语义一致，双重保险）
-            if st.mode == crate::state::MODE_FLIP && d.rank != RANK_EMPTY && !d.revealed {
-                continue;
-            }
+            // ★ ROUND_22 P1 修复（AI 死锁根治）：删旧"暗棋未翻目标不入候选"限制。
+            //   旧注释称"与 move_legal 拦截语义一致"是误述——rules.rs 早就允许撞暗子
+            //   （R26-Q7 移除不可撞限制）。AI 拒吃暗子但 can_move=true + 困毙不判 +
+            //   ai_pick=None 时 OnTimer 不动作也不复查 → 玩家可感知"电脑不走卡住"（Probe 实证）。
+            //   不透视由 ai_score 保证（暗目标恒返 2，不读真 rank），无需此处再拦。
             let sc = match ai_score(c.rank.0 as i32, d.rank.0 as i32, d.revealed) {
                 Some(v) => v,
                 None => continue, // 脏输入/不可走源（原 -2/-1 哨兵）跳过，不污染

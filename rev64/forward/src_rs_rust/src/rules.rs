@@ -491,21 +491,19 @@ pub fn side_stalemated(st: &State, side: Side) -> bool {
         return false; // 已终局
     }
     // 还有未翻暗子可翻 → 未困毙
-    // ★ 困毙扫描的"可翻"口径（依据 = SPEC §4.1 + 原版规则文本 ruleflip）：
-    //   未翻的暗子算"还能翻"→ 就不算困毙；其中**地雷**不可翻（挖雷需工兵）、
-    //   **军旗**可翻（翻开才知是不是己方军旗）——故只排地雷、不排军旗。
+    // ★ 困毙"可翻"集合 = can_flip 集合（ROUND_20/21 修正后：暗棋所有背面子含军旗/地雷均可翻）。
+    //   ROUND_22 D5-N2：加 mode 门——明棋 MODE_LAY 下 can_flip 恒 false（无翻子动作），
+    //   脏档（MODE_LAY+未翻子）不能把未翻子算"还能翻"→ 否则 can_flip/can_sel/can_move 全 false
+    //   却 stalemated=false = softlock。明棋正常无未翻子，此门只影响脏档。
+    let can_flip_mode = st.mode == crate::state::MODE_FLIP;
     for i in 0..N_CELLS {
         let c = &st.cells[i];
-        // ★ ROUND_21 P1：删旧 `cn != RANK_MINE`——ROUND_20 已让 can_flip 允许翻任意背面子
-        //   （含地雷，ruleflip「轮流翻棋定色」），困毙"可翻"集合必须 = can_flip 集合才自洽。
-        //   旧版困毙扫描排地雷但 can_flip 允许翻地雷 → 仅剩暗地雷时 can_flip=true 却判困毙
-        //   → 玩家可感知的"提前终局"（子代理 Probe B2/B3 实证）。
-        //   翻开后成明雷需工兵挖（ruleflip「地雷只有工兵能吃」），但"翻"这个动作本身始终允许。
-        if !c.is_empty()
+        if can_flip_mode
+            && !c.is_empty()
             && !c.revealed
             && (c.side == SIDE_UNKNOWN || c.side == side)
         {
-            return false;
+            return false; // 暗棋未翻己方/0xFF 子可翻 → 未困毙
         }
     }
     // 还有可动子（忽略回合扫描）→ 未困毙
