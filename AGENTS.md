@@ -1,42 +1,51 @@
-# 军棋 APK 逆向工程工作区
+# 军棋 正向开发工作区
 
-这是"军棋"游戏的 APK 逆向工程工作区，**不是** 源码仓库（指游戏源码；工作区本身的规范/经验/路线代码已建 git 仓库存入 `https://github.com/qwsaeda/jq.git`，remote `origin` / branch `main`，排除二进制/大文件/PDF/课程素材，见 `.gitignore`）。
+这是"军棋"游戏的**纯正向开发**工作区（64 位行为级重写，包名 `com.qwsaeda.junqirs`）。
+工作区规范/经验/路线代码已建 git 仓库存入 `https://github.com/qwsaeda/jq.git`（remote `origin` / branch `main`，见 `.gitignore`）。
 用户回答任何问题（能否装、能否玩、进度、状态）时，**只能回答"在阶段 X"**，不展开细节。
 
-## 仓库结构
+## ★ 纯正向开发指令（2026-11-24 用户固化）
 
-### 正逆向物理区分（★ 2026-11-11 用户"完全区分整理"指令固化）
+**用户指令原文**："你到底是在正向开发还是在逆向开发，如果逆向资料影响了你，可以全删除，只留正向开发的资料"。
+
+执行结果：
+- **已删除逆向资料**：`rev64/reverse/`（32 位翻译体/逆向笔记/分析数据）、`frida-dump/`（Frida dump）、
+  `course_unidbg/`（unidbg 课程）、`rev64/tools/` 下 44 个逆向专用工具（dispatch_insert / jqt_mem_fuzz /
+  arm32_static_evidence / rust_anything_check 依赖的逆向 C 基准等）。删除已 git rm 记录，历史可从 git 恢复。
+- **G2 门禁已去逆向依赖**：原 `[4/4] rust_anything_check`（对照逆向 C 翻译体）已移除；正向行为对齐由
+  rprobe 23 case + rule_probe_bridge 11 case（依据 = 原版规则文本 rulelay/ruleflip）+ ai_score_orig_bridge 覆盖。
+- **正向 crate 逆向依据已清零**：48 处反汇编地址 / game_logic.c 行号 / "C 基准"措辞全部改为业务规格依据。
+- **两道门禁固化**：`forward_purity_check.py`（正向代码/文档禁逆向依据 + 空实现）、
+  `ui_control_audit.py`（原版 datah 控件清单 vs 正向实现逐控件对账）。
+
+**正向开发的合法依据**（只有这三类）：
+1. **原版解包业务资源** `rev64/dist/spak_res/`：`datah_*.bin`（XML 界面定义）、`data_junqi_rulelay.txt` /
+   `ruleflip.txt`（游戏内规则说明，业务第一手）、美术图集（piece_atlas / board_bg / 按钮皮肤 / 共用文字图集）。
+2. **正向规格文档** `rev64/forward/docs_rs/`（SPEC_HUMAN_PLAY / SPEC_BUSINESS / GAME_DEV_GUIDELINE / CODE_STYLE / UI_AUTONOMOUS_DESIGN）。
+3. **正向源码自身** `rev64/forward/src_rs_rust/`（以 1、2 为准实现的规则/UI/事件/存档）。
+
+**禁止**：拿反汇编地址（0x…）、逆向翻译体（game_logic.c / jq_rs_rules.c）、"C 基准"当正向决策依据。
+下文历史条目中提到的逆向内容仅作**历史存档**，不再是开发依据。
+
+## 仓库结构（纯正向）
 
 ```
-军棋.apk                    原始 APK（com.cnvcs.junqi v152，逆向源头）
+军棋.apk                    原始 APK（com.cnvcs.junqi v152，业务资源来源）
 rev64/
-├── reverse/                逆向工程（32 位原版 so → 翻译体）
-│   ├── src/                逆向翻译体源码（game_logic/junqi_jni/render_gles2/spak_load）
-│   ├── src_jni_translated/ 32 位 R6 翻译体（jq_rs_rules/jq_rs_walkbridge/jq_rs_layout）
-│   ├── src_shadow/         影子翻译体（jq_rt/jq_jni）
-│   ├── phases/             逆向笔记（REVERSE_NOTES_*/R0-R6/hand_route）
-│   ├── docs/               逆向规范（CONVENTIONS/LESSONS/SO2JAVA_CALLBACKS）
-│   ├── analysis/           逆向分析数据（callgraph/got_map/plt_map/spak 分析）
-│   └── dist/               逆向产物（libjunqi_arm*_aligned.so/event 表/spak_assets）
-├── forward/                正向开发（64 位行为级重写）
-│   ├── src_rs/             正向源码（board/render/evt55_*/bt_session/audio + CONSISTENCY.md）
-│   ├── docs_rs/            正向文档（SPEC_BUSINESS/GAME_DEV_GUIDELINE/CODE_STYLE/
-│   │                        UI_COMPARE/EXPERIENCE_LOG/AUDIT_CHECKLIST/PIPELINE + uicmp/）
-│   └── audit/              正向审计（r2/r3/r4/ui_align_audit）
-├── tools/                  共享构建/打包/回归（正逆向工具混合，按子集归属）
-├── dist/                   共享产物（spak_res 资源/布局/四阶段交付物）
+├── forward/                正向开发（64 位行为级重写，主战场）
+│   ├── src_rs_rust/        正向源码（Rust：state/rules/ai/save/ui/evt/render/jni）
+│   ├── docs_rs/            正向文档（SPEC_*/GAME_DEV_GUIDELINE/CODE_STYLE/EXPERIENCE_LOG/... ）
+│   └── audit/              正向审计 + 对抗审计流水线（pipeline/）
+├── tools/                  正向工具（构建/打包/回归/门禁；逆向专用工具已删）
+├── dist/                   共享产物（spak_res 原版解包资源/布局/四阶段交付物）
 ├── build_*.sh              共享构建脚本
 └── ROADMAP.md              路线图
-frida-dump/                 Frida 工作流（逆向：18 地址 dump/Jnitrace/Stalker/.bss dump）
-course_unidbg/              unidbg 课程（逆向）
-dist/                       四阶段交付物（phase0-3.apk）
+dist/                       四阶段交付物（phase0-3.apk + phase_rs_rust.apk）
 ```
 
-**归属判据（2026-11-22 更新）**：逆向 = 32 位原版 so 的翻译/重写/分析（`com.zxj` 逆向 app）；正向 = 64 位行为级重写（`com.qwsaeda` 正向 app）。**只做正向开发**：`forward/` 是主战场，**所有逆向工作（`reverse/`、32 位 so 反汇编、datah XML、原版真机截图）都是为正向服务**——作为正向的事实源与验收手段，不作为独立目标。旧的"reverse/ 与 forward/ 互不跨界、不抢活"口径已作废。
-
-- 解码产物放 `/tmp/opencode/jq_apk/`（apktool 输出 `/tmp/opencode/jq_apk/dec/`；src_rs 构建树 `/tmp/opencode/jq_apk/rs_a64/dec_rs`，包名随 src_rs 演进同步改）
+- 源码构建树：`rev64/forward/src_rs_rust/`（cargo build --target aarch64-linux-android）
+- 原版业务资源（正向事实源）：`rev64/dist/spak_res/`（不动，是规则/UI 的第一手依据）
 - 各阶段产物放 `/disk/workspaces/jq/dist/`
-- 32 位 native `.rodata` 明文 dump 放 `/disk/workspaces/jq/frida-dump/`（非壳解密，静态文件即明文）；Frida 工作流系统参考见 `frida-dump/FRIDA_NOTES.md`（18 地址 dump / Jnitrace 看 JNI 调用流 / 与 unidbg 两条路互补 / §9 Stalker 指令级追踪模板 / §十二 .bss dump 对照基准（bss_dump_align.py 16 槽+事件表 17×17+scudo 特征判读+MuMu 实锤值表）/ §十三 事件分发完整数据模型（74 事件名→17 事件码→42 code→24 handler 全链+修正链 4 公式防复发））
 
 ## git 仓库（工作区规范/经验/路线代码入库）
 

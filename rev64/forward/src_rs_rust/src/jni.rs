@@ -986,7 +986,7 @@ mod android_impl {
                             crate::log::setprop("jq.replay_act", "menu");
                         }
                         1 | 2 | 3 => { // 回退/前进/跳转（ROUND_08 D9-N1：rewind 失败回滚游标）
-                            let (ok, label) = with_game(|g| {
+                            let (_ok, label) = with_game(|g| {
                                 let old = g.rp.cur();
                                 let target = match btn {
                                     1 => old.saturating_sub(1),

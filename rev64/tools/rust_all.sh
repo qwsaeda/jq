@@ -86,17 +86,13 @@ else
 fi
 
 if [ "$QUICK" = 0 ]; then
-  log "=== [4/4] rust_anything_check（原版32位行为 154 case 对齐 + 负向分叉可检出）==="
-  A=$(python3 "$WS/rev64/tools/rust_anything_check.py" 2>&1); RC=$?
-  if [ $RC -eq 0 ] && echo "$A" | grep -q '判定: PASS'; then
-    log "PASS $(echo "$A" | tail -1)"
-  elif [ $RC -eq 3 ]; then
-    log "PENDING rust-anything 未装（非 FAIL）"
-  else
-    echo "$A" | tail -8; log "FAIL rust_anything_check rc=$RC"; fail=1
-  fi
-else
-  log "=== [4/4] 跳过（--quick）==="
+  # ★ 用户 2026-11-24 指令：只做正向开发，删除逆向资料。
+  #   rust_anything_check.py 以逆向侧 C 翻译体（rev64/reverse/src_jni_translated/jq_rs_rules.c）
+  #   为行为基准——属逆向驱动，已移除。正向行为对齐由下方纯正向判据覆盖：
+  #   · rprobe.rs 23 case + rule_probe_bridge 11 case（依据=rulelay/ruleflip 原版规则文本 + SPEC）
+  #   · ai_score_orig_bridge（[4a]，原版规则真值表测生产 ai_score）
+  #   · ui_offline/ui_color/ui_icon_pos/ui_control_audit（[4d]，原版 datah/美术资源）
+  log "=== [4/4] rust_anything_check 已移除（逆向资料依赖；正向行为对齐见 [4a][4c][4d]）==="
 fi
 
 # [4b] 行为对齐扩展：棋盘几何 950 case + 32/64 位规则双端（桌面 -m32）
@@ -128,17 +124,10 @@ if [ "$QUICK" = 0 ]; then
   log "=== [4e] ai_pick_decision_check（C 选着语义→生产 ai_pick）==="
   AP=$(cd "$RUST" && cargo test --release --test ai_pick_decision_check 2>&1); AP_RC=$?
   test_ok "$AP" "$AP_RC" && log "PASS 生产ai_pick选着对齐C语义（6分支）" || { echo "$AP" | tail -8; log "FAIL ai_pick_decision_check"; fail=1; }
-  # ★ P2-9 口径修正：不写死 case 数（脚本随审计增补，历史 950→272 漂移造成输出与判据不符）
-  log "=== [4b] rust_geom_check（几何6函数，case 数见脚本输出）+ rp_desktop_compare（32/64双端）==="
-  G=$(python3 "$WS/rev64/tools/rust_geom_check.py" 2>&1); GR=$?
-  if [ $GR -eq 0 ] && echo "$G" | grep -q '判定: PASS'; then
-    log "PASS $(echo "$G" | tail -1)"
-  elif [ $GR -eq 3 ]; then log "PENDING rust-anything 未装"
-  else echo "$G" | tail -6; log "FAIL rust_geom_check rc=$GR"; fail=1; fi
-  R=$(bash "$WS/rev64/tools/rp_desktop_compare.sh" 2>&1); RR=$?
-  if [ $RR -eq 0 ]; then log "PASS $(echo "$R" | tail -1)"
-  elif [ $RR -eq 3 ]; then log "PENDING -m32 不可用"
-  else echo "$R" | tail -6; log "FAIL rp_desktop_compare rc=$RR"; fail=1; fi
+  # ★ 用户 2026-11-24 指令：逆向资料已全删，[4b] rust_geom_check（读逆向 jq_rs_board.c）
+  #   与 rp_desktop_compare（32/64 双端）已移除。正向几何判据由 G3 的 geometry_const_check /
+  #   layout_align_check / ui_control_audit（原版 datah XML 真值）覆盖，详见 G3。
+  log "=== [4b] 逆向几何对照已移除（正向几何判据见 G3：geometry_const/layout_align/ui_control_audit）==="
 fi
 
 if [ "$DEVICE" = 1 ]; then

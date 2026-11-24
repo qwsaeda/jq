@@ -3,7 +3,6 @@
 //!   唯一 device 通路已迁入 render/gpu.rs::create_wgpu_device；出屏由 GpuRenderer 独占。
 #[cfg(target_os = "android")]
 pub(crate) mod gles_render {
-    use crate::state::State;
     use crate::ui::Rect;
 
     // ---- 触摸坐标 → cell 映射（对齐 C OnTouch 归一化 [0,1]² + 等比缩放 + yoff 居中，da36d6bc）----
