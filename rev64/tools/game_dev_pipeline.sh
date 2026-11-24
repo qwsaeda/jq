@@ -88,6 +88,17 @@ gate_G3(){
   python3 $TOOLS/ui_color_check.py >>/tmp/gdp_G3_ui.log 2>&1 || { cat /tmp/gdp_G3_ui.log >>/tmp/gdp_G3_full.log; return 1; }
   python3 $TOOLS/geometry_const_check.py >>/tmp/gdp_G3_ui.log 2>&1 || { cat /tmp/gdp_G3_ui.log >>/tmp/gdp_G3_full.log; return 1; }
   python3 $TOOLS/layout_align_check.py --baseline >>/tmp/gdp_G3_ui.log 2>&1 || { cat /tmp/gdp_G3_ui.log >>/tmp/gdp_G3_full.log; return 1; }
+  # ★ 用户 2026-11-24 指正"声音设置UI是屎UI"后新增：界面控件对账门禁——
+  #   把原版 datah XML（业务第一手）的控件清单与正向实现逐控件比对，
+  #   抓「控件名不符 / 原版带字而我用自烘焙 / Slider 画成色块 / 空实现」四类自创 UI。
+  #   此前所有 UI 判据都是几何自证（我的实现 == 我的常量），从不断言我的常量 == 原版控件。
+  python3 $TOOLS/ui_control_audit.py >/tmp/gdp_G3_uictrl.log 2>&1
+  local uictrl_rc=$?
+  cat /tmp/gdp_G3_uictrl.log >>/tmp/gdp_G3_full.log
+  if [ $uictrl_rc -ne 0 ]; then
+    echo "★ 界面控件对账 FAIL（原版 datah 控件清单 vs 正向实现 有差异，见日志）"
+    return 1
+  fi
   cat /tmp/gdp_G3_ui.log >>/tmp/gdp_G3_full.log
   return 0
 }

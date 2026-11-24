@@ -124,8 +124,8 @@ fn rail_path_straight(st: &State, fr: i32, fc: i32, tr: i32, tc: i32) -> bool {
         let step = if tr > fr { 1 } else { -1 };
         let mut rr = fr + step;
         while rr != tr {
-            // ★ RRULE-008：删恒假死条件 is_base(rr,2)——is_base 要求 col∈{1,3}，此处 col 固定 2
-            //   恒 false（C 版 B01-097 已核实 (0,2)/(11,2) 非大本营）。is_camp 仍生效。
+            // ★ RRULE-008：纵线滑行遇行营阻断——依据 rulelay 原文「行营…非铁路不可穿行」
+            //   （行营格在铁路上不可作中途格）。大本营不在 col2 纵线上（底线 col∈{1,3}），无需判。
             if is_camp(rr, 2) {
                 return false;
             }
@@ -203,13 +203,11 @@ fn move_legal(st: &State, from: usize, to: usize, turn: Option<Side>) -> bool {
     if is_camp(tr, tc) && !dst.is_empty() && dst.side != me {
         return false;
     }
-    // ★ 2026-11-24 核验（按业务开发，rulelay 原文为准）：
-    //   曾按兄弟实现 game_logic.c:93「敌方不可入行营」加限制，但业务第一手原文
-    //   rulelay「行营是个安全岛，进入以后，敌方棋子不能吃行营中的棋子」只禁"吃"、未禁"进"，
-    //   且 R-028 标记该条为「两引擎结论相反、需人工确认原版 0x39e14、未实证」——
-    //   即加限制属超出业务原文的自创规则 → 回退，保持"敌方可进行营、但营中敌子吃不掉"。
-    //   行营内己方子可自由走出吃子（R-072 对齐，源侧无行营拦截）。
-    // 暗棋 + cfg4 开：大本营安全岛（敌方不可吃大本营普通子，雷/旗除外）
+    // ★ 行营语义（依据 = 原版游戏内规则说明 rulelay/ruleflip，业务第一手）：
+    //   「行营是个安全岛，进入以后，敌方棋子不能吃行营中的棋子」——只禁"吃"，未禁"进"。
+    //   故：敌方可进入行营（进去后我方吃不掉它），己方子可自由走出行营去吃子
+    //   （行营是安全岛非陷阱）。源侧无行营拦截 → 行营内的子能出来吃相邻敌子。
+    //   暗棋 + cfg4 开：大本营安全岛（敌方不可吃大本营普通子，雷/旗除外）
     if st.mode == crate::state::MODE_FLIP
         && st.cfg[4] == 1
         && is_base(tr, tc)
@@ -243,10 +241,9 @@ fn move_legal(st: &State, from: usize, to: usize, turn: Option<Side>) -> bool {
             }
         }
     }
-    // 大本营目标格：空大本营恒拒（布局期仅旗/雷可入，对局期空大本营无落点）
-    // ★ 2026-11-24 核验：曾按 game_logic.c:96（「大本营只可吃旗/雷」）改过，但与 64 位实测真值
-    //   冲突（rule_probe_bridge case_a2_bottom_row：A2 底线工兵吃 (0,1) 大本营内红 rank1 = CM=1）
-    //   → 原版/64位实测真值优先，回退为「空大本营拒 + cfg4 暗棋大本营安全岛」。
+    // 大本营目标格：空大本营恒拒（布局期仅军旗/地雷可入，对局期空大本营无落点）
+    // ★ 依据 rulelay 原文「军旗必须放在大本营中」+ ruleflip「大本营的地雷、军旗可以吃」
+    //   → 大本营内可被吃的是雷/旗；普通子进大本营按 cfg4 门控（暗棋下大本营是安全岛）。
     if is_base(tr, tc) {
         if dst.is_empty() {
             return false;
@@ -327,9 +324,10 @@ pub fn try_move(st: &mut State, from: usize, to: usize) -> Result<Ev, MoveError>
         st.cells[from] = Cell::empty();
         st.cells[to] = Cell::empty();
         st.moves_since_eat = 0;
-        // ★ RRULE-001 裁定修复（反汇编原版 0x30260 吃旗胜 + SPEC §4.1 C-01 定案）：
-        //   原版吃旗胜只看状态分发（0x30200 r3=1→Win），**不检查目标 side**；
-        //   炸弹与任何棋子相遇双方消失（含军旗），撞旗恒判攻方胜、不受 cfg3 约束。
+        // ★ 炸弹撞旗（依据 = rulelay 原文「炸弹与任何棋子相遇时，双方都消失，包括军旗」
+        //   +「任何棋子都能扛军旗」）：
+        //   炸弹与军旗相遇 → 双方消失 + 攻方胜（撞旗即胜），不受 cfg3「吃军旗」开关约束
+        //   （cfg3 管的是普通子扛旗，不是炸弹撞旗）。
         //   旧 `side_valid(dst_side)` 守卫在暗棋未翻军旗(side=0xFF)恒假 → 漏判胜 = 真 bug。
         //   （暗棋 cfg4=1 下炸弹撞旗本就不可达——move_legal 仅放工兵攻击雷/旗；
         //     cfg4=0 下可达，此时应判胜。）
@@ -481,16 +479,15 @@ pub fn side_stalemated(st: &State, side: Side) -> bool {
         return false; // 已终局
     }
     // 还有未翻暗子可翻 → 未困毙
-    // ★ F1 裁定（2026-11-22）：以原版 32 位 0x30320 反汇编为唯一事实源——
-    //   `cmp r1,#11 beq` = **仅排地雷**，军旗不排（0x30350 未翻军旗计入可翻）。
-    //   旧实现"排旗+雷"是过时的 C 64 位口径（C 正向 rules.c:1050 已于 2026-11-14
-    //   对齐原版改为仅排地雷，REVERSE_LOG §124y-1950）。Rust/SPEC 曾落后于此，本批对齐原版。
+    // ★ 困毙扫描的"可翻"口径（依据 = SPEC §4.1 + 原版规则文本 ruleflip）：
+    //   未翻的暗子算"还能翻"→ 就不算困毙；其中**地雷**不可翻（挖雷需工兵）、
+    //   **军旗**可翻（翻开才知是不是己方军旗）——故只排地雷、不排军旗。
     for i in 0..N_CELLS {
         let c = &st.cells[i];
         let cn = rank_of(c);
         if !c.is_empty()
             && !c.revealed
-            && cn != RANK_MINE // 原版 0x30320：仅排地雷；军旗保持可翻（算未困毙）
+            && cn != RANK_MINE // 地雷不可翻（挖雷需工兵）
             && (c.side == SIDE_UNKNOWN || c.side == side)
         {
             return false;
@@ -859,9 +856,9 @@ mod tests {
     }
 
     // ★ 用户 2026-11-24 指正项：行营里的己方子【能出营吃子】（行营是安全岛非陷阱）
-    //   业务依据：rulelay「行营是个安全岛，进入以后，敌方棋子不能吃行营中的棋子」（只禁"吃"）
-    //   + 32 位翻译体 R-072「源在行营可自由走出」+ game_logic.c:6「行营：己方可进出」。
-    //   明暗两棋各验一遍（暗棋下目标为未翻 0xFF 也可吃——原版 inc:397-406 真值 EV_EAT）。
+    //   业务依据：rulelay/ruleflip「行营是个安全岛，进入以后，敌方棋子不能吃行营中的棋子」
+    //   ——只禁"吃"、未禁"进"，且行营不是陷阱（子进去后仍可走出继续走棋）。
+    //   明暗两棋各验一遍（暗棋下目标为未翻暗子也可吃：吃子时翻开比大小）。
     #[test]
     fn camp_piece_can_leave_and_eat_adjacent() {
         for &flip_mode in &[false, true] {

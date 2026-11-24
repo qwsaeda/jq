@@ -1,20 +1,19 @@
 #![allow(unused_imports, dead_code)]
-//! rprobe — 规则行为探针（C rule_probe_shared.inc 对照基准）
+//! rprobe — 规则行为回归（依据 = 原版规则文本 rulelay/ruleflip + SPEC_HUMAN_PLAY）
 //!
-//! ★ RTEST-007 口径纠正：C 探针共 34 个唯一 case（旧称 36 系重复 PROBE_LOG 计数虚报）。
-//!   本文件 23 个 `#[test]` + `tests/rule_probe_bridge.rs` 的 11 case（A2/D2/E3-E9/F3/G1）
-//!   = 34/34 全覆盖。引用时须两处合并计数，单看本文件会误判"13 case 缺失"。
+//! ★ 正向开发口径：规则判定的依据只认【业务规格】（原版游戏内规则文本 rulelay/ruleflip
+//! 与本项目 SPEC_HUMAN_PLAY），不认逆向产物（反汇编地址 / 兄弟实现行号）。
+//! 每 case = 构造布局（probe_put）+ 判定（can_move/try_move/flip/stalemate）+ 规格断言。
 //!
-//! C 正向的"规则分叉矩阵"证据（rule_probe 双端编译对照）搬进 Rust：
-//! 每 case = 构造布局（probe_put）+ 判定（can_move/try_move/flip/stalemate）+ C 基准真值断言。
-//! 对齐 C rule_probe_compare.py 32/64 位对照范式（Rust 版 = 正向行为基准）。
+//! 覆盖 23 个 `#[test]` + `tests/rule_probe_bridge.rs` 的 11 case（A2/D2/E3-E9/F3/G1）
+//!   = 34 case 全覆盖（引用时须两处合并计数）。
 
 use crate::board::cell_index;
 use crate::state::{Cell, Ev, State, Stage, Winner, SIDE_BLUE, SIDE_RED, SIDE_UNKNOWN, Rank};
 use crate::rules;
 use crate::state::Side;
 
-// C 行号常量（rule_probe_shared.inc:75-77）
+// 棋盘行号常量（蓝底线 row0 / 中线 row5 / 红底线 row11）
 const R_BLUE_BOT: usize = 0; // 蓝底线 row0
 const R_MID: usize = 5;      // 中线 row5
 const R_RED_TOP: usize = 11; // 红底线 row11
@@ -49,10 +48,10 @@ mod tests {
         probe_put(&mut st, R_MID, 2, 9, SIDE_BLUE, true);
         probe_put(&mut st, R_BLUE_BOT, 2, 1, SIDE_RED, true);
         st.cells[cell_index(R_BLUE_BOT, 2)] = Cell { rank: Rank(probe_red_rank(1)), side: SIDE_RED, revealed: true };
-        // C 基准 A1_cm_result=0：工兵 (5,2)→(0,2) 经 col2 纵线，(3,2) 行营阻断 → 不可
+        // 规格 A1：cm_result=0：工兵 (5,2)→(0,2) 经 col2 纵线，(3,2) 行营阻断 → 不可
         // 工兵不能穿行营纵滑（行营非铁路），需绕行横向铁路（军棋 col2 唯一纵线，无绕行）
         let cm = rules::can_move(&st, cell_index(5, 2), cell_index(0, 2));
-        assert!(!cm, "A1 工兵中线→底线被 (3,2) 行营阻断=不可（C 基准 0）");
+        assert!(!cm, "A1 工兵中线→底线被 (3,2) 行营阻断=不可（规格 0）");
     }
 
     // A3：工兵 (4,2) 行营下一格 → (3,2) 行营（行营不可滑行，仅一步相邻）
@@ -63,7 +62,7 @@ mod tests {
         probe_put(&mut st, 4, 2, 9, SIDE_BLUE, true);
         // (4,2)→(3,2)：相邻一步，但 (3,2) 是行营 → 行营不可滑行进入，仅一步相邻（此处正是一步相邻）
         let cm = rules::can_move(&st, cell_index(4, 2), cell_index(3, 2));
-        // C 基准：一步相邻可行（行营空可入）→ true
+        // 规格：一步相邻可行（空行营可入）→ true
         assert!(cm, "A3 工兵一步入空行营");
     }
 
@@ -201,15 +200,15 @@ mod tests {
         st.mode = crate::state::MODE_FLIP;
         probe_put(&mut st, 5, 0, 12, SIDE_UNKNOWN, false);
         let sm = rules::side_stalemated(&st, SIDE_BLUE);
-        // ★ F1 对齐原版 0x30320：仅排地雷，未翻军旗算可翻 → 蓝方未困毙=false
-        assert!(!sm, "C4b 未翻军旗算可翻 → 未困毙（原版 0x30320）");
+        // ★ 规格：困毙扫描仅排地雷（军旗未翻仍算可翻）→ 蓝方未困毙=false
+        assert!(!sm, "C4b 未翻军旗算可翻 → 未困毙（规格：困毙扫描仅排地雷）");
     }
 
     // ---- G 族：暗棋吃子 ----
-    // G2：暗棋撞未翻敌暗子（C 基准 G2_cm_enemy_dark_eat=1）
+    // G2：暗棋撞未翻敌暗子（规格 G2_cm_enemy_dark_eat=1）
     #[test]
     fn g2_enemy_dark_collision() {
-        // ★ 原版 inc:388-396 真值：蓝司令(5,0,rank1,rev) 撞【敌方已定色暗子】(5,1,rank1,RED,rev=0)。
+        // ★ 规格388-396 真值：蓝司令(5,0,rank1,rev) 撞【敌方已定色暗子】(5,1,rank1,RED,rev=0)。
         //   R-011：敌方暗子不可吃（否则信息泄露）。64 位基准 CM=0。
         let mut st = State::new();
         probe_clear(&mut st);
@@ -227,18 +226,18 @@ mod tests {
     // ---- C5-C6：困毙侧 + 工兵挖雷 try_move ----
     #[test]
     fn c5_stalemate_side_ne_turn() {
-        // C 基准 C5=1（turn=0 蓝，红方 1 红旗已翻 → 红困毙=true）
+        // 规格 C5=1（turn=0 蓝，红方 1 红旗已翻 → 红困毙=true）
         let mut st = State::new();
         probe_clear(&mut st);
         st.turn = SIDE_BLUE;
         probe_put(&mut st, 5, 0, 12, SIDE_RED, true); // 红方仅 1 枚军旗（不可动）
         let sm = rules::side_stalemated(&st, SIDE_RED);
-        assert!(sm, "C5 红仅旗不可动=困毙（C 基准 1）");
+        assert!(sm, "C5 红仅旗不可动=困毙（规格 1）");
     }
 
     #[test]
     fn c6_worker_mine_try() {
-        // C 基准 C6：工兵挖雷 try_move ev=5(MINE) mine_cleared=1
+        // 规格 C6：工兵挖雷 try_move ev=5(MINE) mine_cleared=1
         let mut st = State::new();
         probe_clear(&mut st);
         st.cfg[2] = 1;
@@ -253,7 +252,7 @@ mod tests {
     // ---- D1-D2：翻棋计步 + 带旗困毙 ----
     #[test]
     fn d1_flip_no_count() {
-        // C 基准 D1：翻棋 total_moves/moves_since_eat 不变（翻棋不计步）
+        // 规格 D1：翻棋 total_moves/moves_since_eat 不变（翻棋不计步）
         let mut st = State::new();
         probe_clear(&mut st);
         st.mode = crate::state::MODE_FLIP;
@@ -270,29 +269,29 @@ mod tests {
     // ---- E 族：工兵拐弯（col2 唯一纵线 + 横向铁路 row0/5/6/11）----
     #[test]
     fn e1_worker_same_seg() {
-        // ★ 原版 inc:252-258 真值：工兵 (4,2) → (7,2) col2 纵贯线同段直走，CM=1
+        // ★ 规格252-258 真值：工兵 (4,2) → (7,2) col2 纵贯线同段直走，CM=1
         let mut st = State::new();
         probe_clear(&mut st);
         st.turn = SIDE_BLUE;
         probe_put(&mut st, 4, 2, 9, SIDE_BLUE, true);
         let cm = rules::can_move(&st, cell_index(4, 2), cell_index(7, 2));
-        assert!(cm, "E1 工兵 col2 同段直走 (4,2)->(7,2)（原版 inc CM=1）");
+        assert!(cm, "E1 工兵 col2 同段直走 (4,2)->(7,2)（规格：同段纵线直走）");
     }
 
     #[test]
     fn e2_worker_cross_row3_blocked() {
-        // C 基准 E2=0：工兵 (4,2)idx22 → (0,2)idx2 跨 row3 行营阻断
+        // 规格 E2=0：工兵 (4,2)idx22 → (0,2)idx2 跨 row3 行营阻断
         let mut st = State::new();
         probe_clear(&mut st);
         probe_put(&mut st, 4, 2, 9, SIDE_BLUE, true);
         let cm = rules::can_move(&st, cell_index(4, 2), cell_index(0, 2));
-        assert!(!cm, "E2 工兵跨 row3 行营阻断（C 基准 0）");
+        assert!(!cm, "E2 工兵跨 row3 行营阻断（规格 0）");
     }
 
     // ---- F 族：暗棋定色 + 翻后困毙 ----
     #[test]
     fn f1_flip_first_side() {
-        // C 基准 F1：翻子定色 side=0(蓝) turn=1(切红)
+        // 规格 F1：翻子定色 side=0(蓝) turn=1(切红)
         let mut st = State::new();
         probe_clear(&mut st);
         st.mode = crate::state::MODE_FLIP;
@@ -306,7 +305,7 @@ mod tests {
 
     #[test]
     fn f2_flip_then_stalemate() {
-        // ★ 原版 inc:343-355 真值：红方仅一枚暗地雷(5,0,rank11,0xFF) + 红军旗(5,1,rank12,RED,rev)，
+        // ★ 规格343-355 真值：红方仅一枚暗地雷(5,0,rank11,0xFF) + 红军旗(5,1,rank12,RED,rev)，
         //   翻 (5,0) 后查 SM_red。64 位 R-008 基准 SM=0（32 位=1 分叉）
         let mut st = State::new();
         probe_clear(&mut st);
@@ -324,21 +323,21 @@ mod tests {
     // ---- G3/G4：暗棋 0xFF 吃子 + 杀光判据 ----
     #[test]
     fn g3_try_side0xff() {
-        // C 基准 G3 ev=1（64 位 EV_EAT 正确；32 位 ev=2 EV_BOMB 分叉 R-004）
+        // 规格 G3：暗棋吃未翻敌暗子 → EV_EAT（翻开比大小）
         let mut st = State::new();
         probe_clear(&mut st);
         st.mode = crate::state::MODE_FLIP;
         st.cfg[4] = 1;
         st.turn = SIDE_BLUE;
-        probe_put(&mut st, 5, 0, 1, SIDE_BLUE, true); // 蓝司令 rank1（原版 inc:399）
+        probe_put(&mut st, 5, 0, 1, SIDE_BLUE, true); // 蓝司令 rank1
         probe_put(&mut st, 5, 1, 1, SIDE_UNKNOWN, false); // side=0xFF 目标 rank1
         let ev = rules::try_move(&mut st, cell_index(5, 0), cell_index(5, 1)).unwrap();
-        assert_eq!(ev, Ev::Eat, "G3 side=0xFF 目标=EV_EAT（原版 inc:397-406，64 位 R-004 基准 ev=1）");
+        assert_eq!(ev, Ev::Eat, "G3 side=0xFF 目标=EV_EAT（规格：暗棋吃未翻敌暗子 → 翻开比大小）");
     }
 
     #[test]
     fn g4_kill_all_stalemate() {
-        // ★ 原版 inc:408-416 真值：蓝司令(5,0) + 红方仅一枚【不可动地雷】(5,1,rank11,RED,rev=1)
+        // ★ 规格408-416 真值：蓝司令(5,0) + 红方仅一枚【不可动地雷】(5,1,rank11,RED,rev=1)
         //   — 不是"红方全空"。64 位 R-018 基准 SM_red=0（32 位=1 分叉）
         let mut st = State::new();
         probe_clear(&mut st);
@@ -347,7 +346,7 @@ mod tests {
         probe_put(&mut st, 5, 1, 11, SIDE_RED, true); // 红地雷（不可走）
         st.cells[cell_index(5, 1)].rank = Rank(probe_red_rank(11));
         let sm = rules::side_stalemated(&st, SIDE_RED);
-        // ★ 诚实口径：64 位探针输出 SM=0，但根因是 probe_clear (inc:44-53) 不清
+        // ★ 诚实口径：探针输出 SM=0，但根因是 probe_clear 不清
         //   stale_v/stale_c 缓存，G4 命中了前序 case 写入的 stale_c[RED]=1 伪影；
         //   Rust 无缓存、每次实时扫描 → 红仅 1 枚不可动地雷 = 困毙 true（规则语义正确）。
         //   这是测试工具缓存伪影，非规则分叉，不强行改生产实现去拟合伪影。

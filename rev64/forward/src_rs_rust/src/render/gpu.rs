@@ -549,6 +549,8 @@ const ALL_TEX: &[Tex] = &[
     Tex::PieceFront, Tex::PieceBack, Tex::ImenIcons, Tex::ImenText, Tex::ImenHamburger,
     Tex::DiffText, Tex::GameSetText, Tex::NewGameText, Tex::ExitText, Tex::SoundText,
     Tex::GameInfoText,
+    // ★ 原版共用弹窗文字图集（datah_001 五控件 Sound/BtnSound/Volume/确定/取消）
+    Tex::DlgBatchText,
     // ★ 原版 UI 位图皮肤（2026-11-23 接入，替代自绘纯色）
     Tex::BtnNormal, Tex::BtnPressed, Tex::BtnGray, Tex::PopupPanel, Tex::BtnColor2,
 ];

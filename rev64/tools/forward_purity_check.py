@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""★ 正向开发纯净度门禁（用户 2026-11-24 指令：逆向资料不得影响正向开发决策）
+
+根因复盘：此前正向 crate 的规则/UI 决策依据里混入大量逆向产物（反汇编地址 0x30xxx、
+兄弟实现 game_logic.c 行号、32 位翻译体 R-xxx 分叉标记、"C 基准" 措辞），
+导致【正向开发】被【逆向口径】牵引——包括"用原版 inc:397-406 行号去否决按业务
+rulelay 原文做出的判断"这类反向依赖。
+
+本门禁扫描正向 crate + 正向文档，命中即 FAIL：
+  ① 正向代码/文档引用逆向路径（rev64/reverse/、REVERSE_LOG/REVERSE_NOTES、render.c: 等）
+  ② 正向代码注释把逆向产物当决策依据（"以原版 0x… 为唯一事实源"/"C 基准"/"对齐原版 inc:"）
+  ③ 正向 crate 出现空实现痕迹（`let _ = x;`——控件画了但内容丢弃）
+
+正向开发的合法依据只有三类：
+  · 原版解包业务资源（rev64/dist/spak_res/：datah XML、rulelay/ruleflip 规则文本、美术图集）
+  · 正向规格文档（rev64/forward/docs_rs/）
+  · 原版共用资源（共用文字图集 dlg_batch_text.png / 按钮皮肤等）
+
+用法: python3 rev64/tools/forward_purity_check.py
+退出码: 0=纯净 / 2=有逆向依赖或空实现
+"""
+import glob, os, re, sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+RUST = os.path.join(ROOT, "rev64/forward/src_rs_rust")
+DOCS = os.path.join(ROOT, "rev64/forward/docs_rs")
+
+# ① 逆向路径引用
+RE_PATH = re.compile(
+    r"rev64/reverse/|reverse/src_jni_translated|reverse/src/|REVERSE_LOG|REVERSE_NOTES|"
+    r"\bREVERSE_PLAN\b|reverse/phases/|frida-dump/|course_unidbg/")
+# ② 逆向产物作为决策依据的措辞
+RE_BASIS = re.compile(
+    r"以原版\s*0x[0-9a-f]{4,}|原版\s*0x[0-9a-f]{4,}\s*反汇编|反汇编原版\s*0x|"
+    r"game_logic\.c[:：]|jq_rs_rules\.[ch]|C\s*基准|32\s*位翻译体\s*R-\d|"
+    r"原版\s*inc:\d|render\.c:\d+|ui_menu\.c:\d+|C\s*版\s*B01-|"
+    r"REVERSE_LOG\s*§|REVERSE_LOG\s*第|C\s*基准移植|对齐\s*C\s*基准")
+# ③ 空实现
+EMPTY_IMPL = re.compile(r"^\s*let _ = \w+;\s*$")
+
+
+def scan():
+    hits = []
+    for base, pattern in ((RUST, "src_rs_rust"), (DOCS, "docs_rs")):
+        for f in sorted(glob.glob(os.path.join(base, "**", "*.rs"), recursive=True)) + \
+                   sorted(glob.glob(os.path.join(base, "**", "*.md"), recursive=True)):
+            try:
+                lines = open(f, encoding="utf-8").read().split("\n")
+            except OSError:
+                continue
+            for i, line in enumerate(lines, 1):
+                rel = os.path.relpath(f, ROOT)
+                if RE_PATH.search(line):
+                    hits.append((rel, i, "逆向路径引用", line.strip()[:100]))
+                elif RE_BASIS.search(line):
+                    hits.append((rel, i, "逆向产物当决策依据", line.strip()[:100]))
+                elif base == RUST and EMPTY_IMPL.match(line):
+                    hits.append((rel, i, "空实现（控件画了内容丢弃）", line.strip()[:100]))
+    return hits
+
+
+def main():
+    hits = scan()
+    if not hits:
+        print("✓ 正向纯净度 PASS：正向 crate/文档无逆向依赖、无逆向依据、无空实现")
+        return 0
+    print("═" * 78)
+    print("正向开发纯净度 FAIL（逆向资料不得影响正向开发）")
+    print("═" * 78)
+    for rel, ln, kind, txt in hits:
+        print(f"   ✗ {rel}:{ln}  [{kind}]")
+        print(f"       {txt}")
+    print("─" * 78)
+    print(f"命中 {len(hits)} 处。整改方向：")
+    print("  · 决策依据改为【原版解包业务资源】(spak_res: datah XML / rulelay / 美术图集)")
+    print("  · 或改为【正向规格文档】(rev64/forward/docs_rs/)")
+    print("  · 删除 '以原版 0x… 为唯一事实源' 类措辞——那不是正向开发依据")
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

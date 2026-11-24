@@ -109,7 +109,7 @@ mod android_impl {
 
     /// ★ 真实 surface 尺寸（OnGraphChange 写入，渲染线程读取）——替代旧的 450×800 / 900×1600 硬编码。
     ///   默认 900×1600 仅作 OnGraphChange 未回调时兜底（真机应回调；见 jq.graph_size 判据）。
-    ///   与 C 版 da36d6bc 同类问题：view 基准必须等于渲染几何，否则小竖条/黑边。
+    ///   view 基准必须等于渲染几何，否则小竖条/黑边。
     // ★ ROUND_15 D1-N3：w/h 打包为单个 AtomicU64，配对读写原子——
     //   旧版两个 AtomicI32 分开读写，OnTouch 可能拿到 (newW, oldH) 混合尺寸 → 触摸几何错。
     //   打包后一次 load/store 即一致快照（arm64 原生 64 位原子）。
@@ -398,6 +398,7 @@ mod android_impl {
 
     /// ★ 审计 A10：快照同时返回屏态（渲染按 ui.screen 分屏合成）
     pub fn board_snapshot() -> Option<(State, ui::Screen, evt::EventCounter, crate::asset::UiFx)> {
+        let (sound_on, btn_sound_on, volume) = with_lock(|_st, u, _c| (u.sound_on, u.btn_sound_on, u.volume));
         let fx = crate::asset::UiFx {
             sel: G_SEL.lock().ok().and_then(|g| *g),
             capture_cell: {
@@ -410,6 +411,9 @@ mod android_impl {
                 if v >= 0 { Some(v as usize) } else { None }
             },
             flip_ms: G_FX_FLIP_MS.load(std::sync::atomic::Ordering::Acquire),
+            sound_on,
+            btn_sound_on,
+            volume,
         };
         with_lock(|st, u, c| Some((st.clone(), u.screen, evt::EventCounter { by_code: c.by_code, total: c.total }, fx)))
     }
@@ -997,7 +1001,6 @@ mod android_impl {
                                                         _ => if ok { "jump_end" } else { "jump_fail" } };
                                 (ok, label)
                             });
-                            let _ = ok;
                             crate::log::setprop("jq.replay_act", label);
                         }
                         _ => { // 返回对局：恢复实时终局局面（ROUND_07 复用统一 helper）

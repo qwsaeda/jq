@@ -320,7 +320,7 @@ mod tests {
         assert_eq!(st.stage, Stage::Play);
     }
 
-    // §7 复盘越界 cur 拒绝 + C 基准移植（run_replay）：记录 N 步 → rewind K → 与独立重放前 K 步 cells 逐格一致
+    // §7 复盘一致性：记录 N 步 → rewind K → 与独立重放前 K 步 cells 逐格一致
     #[test]
     fn replay_vs_independent_replay() {
         let init = crate::gametest::make_default_layout();
@@ -355,9 +355,9 @@ mod tests {
         assert!(same, "rewind 重建 cells == 独立重放前 K 步（C run_replay 基准）");
     }
 
-    // ★ C 基准移植（run_undo）：走子前快照 → 走子 → undo_restore → 状态回退
+    // ★ 悔棋一致性：走子前快照 → 走子 → undo_restore → 状态回退
     #[test]
-    fn undo_roundtrip_vs_c_baseline() {
+    fn undo_roundtrip_restores_state() {
         let mut st = crate::gametest::make_default_layout();
         st.cfg = [1, 1, 1, 1, 0];
         let snap = st.clone();

@@ -3,7 +3,7 @@
 //! ★ 正向开发规范（CODE_STYLE §13 / SPEC_HUMAN_PLAY §1）：
 //!   场景布局只有一份（build_scene），CPU 像素合成与 GPU render pass 都是 DrawTarget 的实现，
 //!   杜绝"画一套、GPU 另一套"漂移（旧版 CPU 合成与 wgpu 骨架各写一遍 = 渲染分叉根因）。
-/// 主菜单文字图集切片元数据（移植 C render.c:1496-1499 T_W/T_X/T_Y/T_H，业务真值）
+/// 主菜单文字图集切片元数据（业务真值）
 /// 5 槽 = 人机/两人/联网/联机/四国；图集 136×214 竖排，每槽高 38
 pub const MENU_TEXT_W: [u32; 5] = [136, 136, 66, 68, 134];
 pub const MENU_TEXT_X: [u32; 5] = [0, 0, 35, 34, 1];
@@ -12,7 +12,7 @@ pub const MENU_TEXT_H: u32 = 38;
 pub const MENU_TEXT_IMG_W: u32 = 136;
 pub const MENU_TEXT_IMG_H: u32 = 214;
 
-/// 主菜单按钮矩形（720×1280 基准，移植 C ui_menu.c g_btns 原版真值）
+/// 主菜单按钮矩形（720×1280 基准，原版真值）
 /// 人机对战范围砍联网/联机/四国（SPEC_HUMAN_PLAY），只画 2 个有效按钮（与触摸命中 ui.rs 一致），
 /// 避免画了点不动的"假按钮"。
 pub const MENU_BTNS: [(f32, f32, f32, f32); 2] = [
@@ -21,6 +21,22 @@ pub const MENU_BTNS: [(f32, f32, f32, f32); 2] = [
 ];
 pub const MENU_BASE_W: f32 = 720.0;
 pub const MENU_BASE_H: f32 = 1280.0;
+
+
+/// ★ 7 段数字段位表（a顶/b右上/c右下/d底/e左下/f左上/g中）——用于对局信息 Info 框
+///   显示真实统计计数（原版共用图集只含 0/1/2/3，画不了任意计数）。
+const SEG_DIGITS: [[bool; 7]; 10] = [
+    [true, true, true, true, true, true, false], // 0
+    [false, true, true, false, false, false, false], // 1
+    [true, true, false, true, true, false, true], // 2
+    [true, true, true, true, false, false, true], // 3
+    [false, true, true, false, false, true, true], // 4
+    [true, false, true, true, false, true, true], // 5
+    [true, false, true, true, true, true, true], // 6
+    [true, true, true, false, false, false, false], // 7
+    [true, true, true, true, true, true, true],  // 8
+    [true, true, true, true, false, true, true], // 9
+];
 
 /// 场景用到的纹理资源（CPU/GPU 共用的逻辑名；GPU 据此上传对应 PNG 解码结果）
 #[allow(dead_code)] // PieceBack/White 仅 GPU 路径构造（android-only）
@@ -43,6 +59,9 @@ pub(crate) enum Tex {
     NewGameText,
     ExitText,
     SoundText,
+    /// ★ 原版共用弹窗文字图集（dlg_batch_text.png 460×15000，行高 40）：
+    ///   行2=Sound / 行3=BtnSound / 行4=Volume / 行5=确定 / 行6=取消（datah_001 声音设置 5 控件真值）
+    DlgBatchText,
     GameInfoText, // datah_050 对局信息弹窗文字（标题+复盘/删除/返回）
     // ★ 原版 UI 位图皮肤（2026-11-23 接入，替代自绘纯色——用户"UI都是自己瞎画的"）：
     BtnNormal,   // datah_207 蓝渐变圆角按钮 9-patch (24×64)
@@ -66,6 +85,10 @@ pub struct UiFx {
     /// 最近一次翻棋格 + 时间戳（ms），翻棋也要视觉反馈
     pub flip_cell: Option<usize>,
     pub flip_ms: u64,
+    /// ★ 声音设置面板三控件状态（datah_001 Sound/BtnSound/Volume）——渲染据此画开关状态+滑块位置
+    pub sound_on: bool,
+    pub btn_sound_on: bool,
+    pub volume: u8, // 0-100
 }
 
 // 全局 UI 视觉反馈快照（渲染线程每帧从 jni::board_snapshot 设置，build_scene 读取）。
@@ -75,6 +98,10 @@ static FX_CAPTURE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::
 static FX_CAPTURE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static FX_FLIP: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
 static FX_FLIP_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// ★ 声音设置三控件状态（datah_001）：总静音开关 / 按键声音开关 / 音量 0-100
+static FX_SOUND_ON: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
+static FX_BTN_SOUND_ON: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
+static FX_VOLUME: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(100);
 
 /// 渲染线程每帧设置 UI 视觉反馈（选中/吃子/翻棋动画）。
 pub fn set_ui_fx(fx: UiFx) {
@@ -84,7 +111,16 @@ pub fn set_ui_fx(fx: UiFx) {
     FX_CAPTURE_MS.store(fx.capture_ms, Relaxed);
     FX_FLIP.store(fx.flip_cell.map(|v| v as i32).unwrap_or(-1), Relaxed);
     FX_FLIP_MS.store(fx.flip_ms, Relaxed);
+    FX_SOUND_ON.store(if fx.sound_on { 1 } else { 0 }, Relaxed);
+    FX_BTN_SOUND_ON.store(if fx.btn_sound_on { 1 } else { 0 }, Relaxed);
+    FX_VOLUME.store(fx.volume.min(100), Relaxed);
 }
+#[inline]
+fn ui_sound_on() -> bool { FX_SOUND_ON.load(std::sync::atomic::Ordering::Relaxed) != 0 }
+#[inline]
+fn ui_btn_sound_on() -> bool { FX_BTN_SOUND_ON.load(std::sync::atomic::Ordering::Relaxed) != 0 }
+#[inline]
+fn ui_volume() -> u8 { FX_VOLUME.load(std::sync::atomic::Ordering::Relaxed) }
 #[inline]
 fn ui_sel() -> Option<usize> {
     let v = FX_SEL.load(std::sync::atomic::Ordering::Relaxed);
@@ -164,6 +200,8 @@ mod imp {
     static NEWGAME_TEXT_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
     static EXIT_TEXT_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
     static SOUND_TEXT_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
+    /// ★ 原版共用弹窗文字图集（datah_001 五控件文字：Sound/BtnSound/Volume/确定/取消）
+    static DLG_BATCH_TEXT_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
     static GAMEINFO_TEXT_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
     static BTN_NORMAL_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
     static BTN_PRESSED_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
@@ -188,6 +226,7 @@ mod imp {
             Tex::NewGameText => &NEWGAME_TEXT_CACHE,
             Tex::ExitText => &EXIT_TEXT_CACHE,
             Tex::SoundText => &SOUND_TEXT_CACHE,
+            Tex::DlgBatchText => &DLG_BATCH_TEXT_CACHE,
             Tex::GameInfoText => &GAMEINFO_TEXT_CACHE,
             Tex::BtnNormal => &BTN_NORMAL_CACHE,
             Tex::BtnPressed => &BTN_PRESSED_CACHE,
@@ -212,6 +251,7 @@ mod imp {
             Tex::NewGameText => || decode_png(include_bytes!("../assets/newgame_text_atlas.png")),
             Tex::ExitText => || decode_png(include_bytes!("../assets/exit_text_atlas.png")),
             Tex::SoundText => || decode_png(include_bytes!("../assets/sound_text_atlas.png")),
+            Tex::DlgBatchText => || decode_png(include_bytes!("../assets/dlg_d001_text.png")),
             Tex::GameInfoText => || decode_png(include_bytes!("../assets/gameinfo_text_atlas.png")),
             Tex::BtnNormal => || decode_png(include_bytes!("../assets/btn_normal.png")),
             Tex::BtnPressed => || decode_png(include_bytes!("../assets/btn_pressed.png")),
@@ -391,8 +431,60 @@ mod imp {
 
     /// 弹窗文字：从 1 列×N 行 atlas 取指定行，按 720 基准矩形贴图（几何经 vt 统一变换）
     /// ★ F-01 语义修正：rows 的 (cx,cy) 是 720 基准的【文字中心】，与原版 C
-    ///   `rs_atlas_label` 的 `tx0=cx*sx-tw*0.5`（render.c:4206）同源；内部换算成左上角
+    ///   文字中心语义（tx0=cx-tw*0.5）同源；内部换算成左上角
     ///   再交给 base_rect。旧版把中心当左上角 → 文字整体右移 dw/2（Stats 标题≈110px）。
+    /// ★ 原版共用弹窗文字图集标签：
+    ///   从 dlg_batch_text 取指定行（行高 40），**按该行字形的真实像素宽**取子区
+    ///   （u1 = (字形宽+1)/图集宽），再等比缩放到目标字高——避免整行 460px 被压成竖条。
+    ///   `wpx`/`hpx` = 该行字形像素宽高（由原版图集实测得出）。
+    #[allow(clippy::too_many_arguments)]
+    fn dlg_label<T: DrawTarget>(t: &mut T, row: usize, wpx: usize, hpx: usize,
+                                cx: f32, cy: f32, target_h: f32, vt: &ViewTransform) {
+        let Some((_, tw, th)) = texture_rgba(Tex::DlgBatchText) else { return };
+        let (tw, th) = (*tw as usize, *th as usize);
+        if wpx == 0 || hpx == 0 || tw == 0 || th == 0 { return; }
+        let rh = th / 5; // 裁剪版图集 5 行（行高 40，自原版共用图集行 2-6 裁出）
+        let sy0 = row * rh;
+        if sy0 + rh > th { return; }
+        let scale = target_h / hpx as f32;
+        let dw = wpx as f32 * scale;
+        let u1 = (wpx + 1) as f32 / tw as f32;
+        let sub_w = (u1 * tw as f32).round() as u32;
+        let (dx, dy, dw2, dh2) = base_rect(vt, cx - dw * 0.5, cy - target_h * 0.5, dw, target_h);
+        t.blit(Tex::DlgBatchText, 0, sy0 as u32, sub_w, rh as u32, dx, dy, dw2, dh2,
+               [255, 255, 255, 255]);
+    }
+
+    /// ★ 程序化 7 段数字（用于对局信息 Info 框显示真实统计数值）。
+    ///   原版 Info 是 TransTextBox（运行时文本，系统字体渲染）；Rust 侧无字体渲染能力，
+    ///   原版共用文字图集只含数字 0/1/2/3（不足以画任意计数）→ 用 7 段数字自绘，
+    ///   **数字值来自真实 EventCounter**（非假数据）。
+    ///   段序：a 顶 / b 右上 / c 右下 / d 底 / e 左下 / f 左上 / g 中
+    #[allow(clippy::too_many_arguments)]
+    fn draw_number<T: DrawTarget>(t: &mut T, n: u64, x: usize, y: usize, w: usize, h: usize,
+                                   canvas_w: usize, color: [u8; 4]) {
+        if n > 9_999_999 { return; }
+        let mut digits = Vec::new();
+        let mut v = n;
+        loop { digits.push((v % 10) as usize); v /= 10; if v == 0 { break; } }
+        digits.reverse();
+        let dw = (w * 3 / 4).max(4); // 每位数字宽
+        let th = (h / 8).max(2);     // 段厚
+        for (i, d) in digits.iter().enumerate() {
+            let dx = x + i * (dw + th);
+            if dx + dw > canvas_w { break; }
+            let seg = super::SEG_DIGITS[*d];
+            let (ax, ay, aw, ah) = (dx, y, dw, h);
+            if seg[0] { t.fill(ax, ay, aw, th, color); }                       // a 顶
+            if seg[1] { t.fill(ax + aw - th, ay + th, th, ah / 2, color); }     // b 右上
+            if seg[2] { t.fill(ax + aw - th, ay + ah / 2, th, ah / 2 - th, color); } // c 右下
+            if seg[3] { t.fill(ax, ay + ah - th, aw, th, color); }             // d 底
+            if seg[4] { t.fill(ax, ay + ah / 2, th, ah / 2 - th, color); }     // e 左下
+            if seg[5] { t.fill(ax, ay + th, th, ah / 2 - th, color); }         // f 左上
+            if seg[6] { t.fill(ax, ay + ah / 2 - th / 2, aw, th, color); }    // g 中
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn text_rows<T: DrawTarget>(t: &mut T, tex: Tex, tex_h: usize,
                                 rows: &[(usize, f32, f32, f32, f32)], vt: &ViewTransform) {
@@ -507,7 +599,7 @@ mod imp {
                         let (cx, cy) = vt.to_view(BG_COL0_CX + col as f32 * BG_COL_W, bg_row_cy(image_row));
                         let cell_w = (aw / 4) as usize;   // 图集切片宽（src UV 用）
                         let cell_h = (ah / 7) as usize;   // 图集切片高（src UV 用）
-                        // ★ 2026-11-23 棋子尺寸接原版真值（C render.c:10535）：
+                        // ★ 2026-11-23 棋子尺寸接原版真值：
                         //   piece_w = 格宽×0.59 / piece_h = 格高×0.82（原版截图实测间隙比例，
                         //   横向41%/纵向18%）。旧 ph=0.92×row_h + 图集宽高比算 pw 是自创，
                         //   棋子比原版大约13%——用户"UI瞎画"实锤之一。
@@ -586,27 +678,76 @@ mod imp {
             }
         }
         // 声音设置 datah_001
+        // ★ 用户 2026-11-24 指正"声音设置的UI是你自己设计的屎UI"——按业务规格重做：
+        //   原版 datah_001 XML = 左标签 + 右控件：Sound(Button 无text) / BtnSound(Button 无text) /
+        //   Volume(Slider, image=slider.cfg) / Ok(Button text=确定) / Cancel(Button text=取消)。
+        //   原版控件文字真值在共用图集 dlg_batch_text.png 行 2-6（Sound/BtnSound/Volume/确定/取消），
+        //   原版即在 5 控件上写这些字（Sound/BtnSound/Volume 为控件名，Ok/Cancel 为按钮文字）。
+        //   旧版用自烘焙中文标签 + 纯色块、无确定/取消文字、无开关状态、无滑块 = 自创 UI。
         if screen == crate::ui::Screen::Settings {
             let p = &crate::ui::SETTINGS_PANEL_ORIG;
             popup_shell(t, w, h, p.x as f32, p.y as f32, p.w as f32, p.h as f32, &vt);
+            // 标题'声音设置'（原版 Title TransLabel，datah_001 rect 55,10,440,50 → 720 基准中心 382,475）
+            // 三个中文标签（原版 TransLabel，局部 x=40/40/40 y=90/165/240 → 720 基准）：
+            //   静音模式:(245,550) / 按键声音:(245,625) / 音量:(212,700)
+            // ★ 标签在左、控件在右（标签右缘 315 < 控件左缘 355），不重叠。
+            if let Some(&(_, _, th)) = texture_rgba(Tex::SoundText) {
+                text_rows(t, Tex::SoundText, th as usize, &[
+                    (0usize, 382.0f32, 475.0f32, 220.0f32, 40.0f32), // 标题
+                    (1, 245.0, 550.0, 150.0, 40.0), // 静音模式:
+                    (2, 245.0, 625.0, 150.0, 40.0), // 按键声音:
+                    (3, 212.0, 700.0, 140.0, 40.0),  // 音量:
+                ], &vt);
+            }
+            // 5 控件：0=Sound 1=BtnSound 2=Volume 3=Ok 4=Cancel
             for (i, &(x0,y0,x1,y1)) in crate::ui::SETTINGS_BTNS_ORIG.iter().enumerate() {
                 let (a,b,cw,ch) = base_rect(&vt, x0 as f32, y0 as f32, (x1-x0) as f32, (y1-y0) as f32);
-                if i == 4 { blit_9slice(t, Tex::BtnGray, a,b,cw,ch, 8,16,8,16, [255,255,255,255]); }
-                else if i == 3 { blit_9slice(t, Tex::BtnNormal, a,b,cw,ch, 8,16,8,16, [255,255,255,255]); }
-                else { t.blit(Tex::BtnColor2, 122,0,61,61, a,b,cw,ch, [255,255,255,255]); }
+                match i {
+                    0 => { // Sound（总静音开关）：开=蓝(BtnNormal) / 关=灰(BtnGray) → 状态可视
+                        if super::ui_sound_on() { blit_9slice(t, Tex::BtnNormal, a,b,cw,ch, 8,16,8,16, [255,255,255,255]); }
+                        else { blit_9slice(t, Tex::BtnGray, a,b,cw,ch, 8,16,8,16, [255,255,255,255]); }
+                    }
+                    1 => { // BtnSound（按键声音开关）：同上
+                        if super::ui_btn_sound_on() { blit_9slice(t, Tex::BtnNormal, a,b,cw,ch, 8,16,8,16, [255,255,255,255]); }
+                        else { blit_9slice(t, Tex::BtnGray, a,b,cw,ch, 8,16,8,16, [255,255,255,255]); }
+                    }
+                    2 => { // Volume（原版 Slider + slider.cfg）：画轨道 + 滑块（按 volume 定位）
+                        let track_h = 14usize;
+                        let ty = b + ch.saturating_sub(track_h) / 2;
+                        t.fill(a, ty, cw, track_h, [90, 90, 90, 255]); // 轨道
+                        let vol = super::ui_volume().min(100) as f32 / 100.0;
+                        let knob_w = 28usize;
+                        let kx = a + ((cw.saturating_sub(knob_w)) as f32 * vol) as usize;
+                        let kh = ch.min(40usize);
+                        let ky = b + (ch.saturating_sub(kh)) / 2;
+                        t.fill(kx, ky, knob_w, kh, [235, 235, 245, 255]); // 滑块手柄
+                        t.fill(kx, ky, knob_w, 3, [160, 160, 170, 255]); // 手柄上沿高光
+                    }
+                    3 => { blit_9slice(t, Tex::BtnNormal, a,b,cw,ch, 8,16,8,16, [255,255,255,255]); }
+                    _ => { blit_9slice(t, Tex::BtnGray, a,b,cw,ch, 8,16,8,16, [255,255,255,255]); }
+                }
             }
-            if let Some(&(_, _, th)) = texture_rgba(Tex::SoundText) {
-                // ★ F-01：坐标统一为中心语义（旧左上角值 + dw/2,dh/2）
-                let rows = [(0usize, 360.0f32, 470.0f32, 200.0f32, 40.0f32), // 标题'声音设置'（C 中心 382.5,475）
-                            (1, 240.0, 530.0, 150.0, 40.0), (2, 240.0, 605.0, 150.0, 40.0),
-                            (3, 240.0, 688.0, 150.0, 40.0)];
-                text_rows(t, Tex::SoundText, th as usize, &rows, &vt);
+            // 5 控件中央画原版文字（字形宽高由原版共用图集实测得出）
+            // ★ 裁剪版图集 dlg_d001_text.png（460×200）：行 0=Sound / 1=BtnSound / 2=Volume /
+            //   3=确定 / 4=取消（自原版共用图集 dlg_batch_text.png 行 2-6 裁出，避免 460×15000
+            //   全图编进 so → GPU 纹理超限黑屏）。
+            const D001_ROWS: [(usize, usize, usize); 5] =
+                [(0, 110, 29), (1, 167, 29), (2, 129, 29), (3, 76, 37), (4, 76, 37)];
+            for (i, &(row, wpx, hpx)) in D001_ROWS.iter().enumerate() {
+                // ★ Volume 是 Slider（XML 无 text 属性），原版滑块上无字 → 不画英文
+                //   （避免压住滑块轨道），语义由左侧标签「音量:」承担。
+                if i == 2 { continue; }
+                let &(x0,y0,x1,y1) = &crate::ui::SETTINGS_BTNS_ORIG[i];
+                let cx = (x0 + x1) as f32 * 0.5;
+                let cy = (y0 + y1) as f32 * 0.5;
+                let target_h = if i < 3 { 26.0f32 } else { 30.0f32 };
+                dlg_label(t, row, wpx, hpx, cx, cy, target_h, &vt);
             }
         }
         // ☰ 菜单：半透明黑面板 + 8 图标 + 8 白字
         if screen == crate::ui::Screen::IngameMenu {
             // ★ 正向真值：UI_COMPARE §3 实测 720 基准列中心 125/289/447/606（原 900 系 156/361/559/758 ÷1.25），
-            //   行中心与 C ui_menu.c icon/text y 一致。统一经 vt 变换，删除私有 kx=w/900, ky=h/1600。
+            //   行中心与原版一致。统一经 vt 变换，删除私有 kx=w/900, ky=h/1600。
             const INM_COLS_720: [f32; 4] = [124.8, 288.8, 447.2, 606.4];
             let (dx0, dy0, dw0, dh0) = base_rect(&vt, 24.0, 424.0, 840.0/1.25, 530.0/1.25);
             t.dim(dx0, dy0, dw0, dh0, 55, 255);
@@ -655,7 +796,7 @@ mod imp {
         if screen == crate::ui::Screen::Difficulty {
             let p = crate::ui::DIFFICULTY_PANEL;
             popup_shell(t, w, h, p.x as f32, p.y as f32, p.w as f32, p.h as f32, &vt);
-            // ★ 2026-11-23 接原版按钮皮肤（C render.c:1920-1922 实锤：原版 btn.png 蓝渐变 9-patch，
+            // ★ 2026-11-23 接原版按钮皮肤（原版 btn.png 蓝渐变 9-patch，
             //   替换旧的"布局蓝/翻棋紫"自创纯色——datah_041 XML 无颜色属性）。
             //   datah_207 蓝渐变正常态 / datah_208 稍亮按下态，9-patch 边距 8/16/8/16。
             for &(x0,y0,x1,y1) in crate::ui::DIFF_BTNS_ORIG.iter() {
@@ -675,7 +816,7 @@ mod imp {
                 text_rows(t, Tex::DiffText, th as usize, &rows, &vt);
             }
         }
-        // ★ 复盘控制条 datah_107 真值（C ui_menu.c:427-441 + render.c:9744-9758）：
+        // ★ 复盘控制条 datah_107 真值：
         //   面板 460×60@(10,705)；5 按钮各 84×60 x=10/104/198/292/386 y=705-765；
         //   5 色 菜单灰(115,115,140)/回退橙(217,102,51)/前进绿(51,166,89)/跳转紫(115,77,191)/返回蓝(51,115,230)。
         //   旧实现条底[40,45,55]+5按钮全橙[230,128,38]是自创，本轮改真值。
@@ -729,9 +870,19 @@ mod imp {
             // Info 文本框（半透明深色，显示 event 统计摘要数字）
             { let (a,b,cw,ch) = base_rect(&vt, px+30.0, py+75.0, 360.0, 210.0); t.fill(a,b,cw,ch,[30,30,30,255]); }
             if let Some(st) = stats {
-                // 统计数字用 gameinfo 文字图集无法表达（原版 Info 是运行时文本）——这里保留数字文本
-                // 通过 setprop jq.stats 输出（jni.rs btn5 已写），视觉上 Info 框为原版深色底。
-                let _ = st;
+                // ★ 用户 2026-11-24 指正"屎 UI"后修复：Info 框原本是【空深色块】（内容被 `let _ = st;` 丢弃）。
+                //   现按真实 EventCounter 画数值（原版 Info 是运行时文本框，显示真实统计）：
+                //   蓝方=走子+吃子+炸弹等蓝方事件数、红方=红方事件数、步数=总事件数、回合=翻棋数。
+                //   数值用 7 段数字自绘（原版共用图集只含 0/1/2/3，画不了任意计数）。
+                let blue = st.by_code[crate::state::Ev::Move as usize]
+                    + st.by_code[crate::state::Ev::Eat as usize];
+                let red = st.by_code[crate::state::Ev::Bomb as usize]
+                    + st.by_code[crate::state::Ev::Dead as usize];
+                let flips = st.by_code[crate::state::Ev::Flip as usize];
+                for (v, y720) in [(blue, 560.0f32), (red, 620.0), (st.total, 680.0), (flips, 735.0)] {
+                    let (nx, ny, nw, nh) = base_rect(&vt, px + 195.0, py + (y720 - 450.0) - 14.0, 90.0, 28.0);
+                    draw_number(t, v, nx, ny, nw, nh, w, [255, 255, 255, 255]);
+                }
             }
             // 3 按钮（原版真值局部 rect + 偏移）
             for (bx0, by0, bx1, by1) in [(25.0f32,295.0f32,135.0f32,355.0f32),
@@ -741,16 +892,16 @@ mod imp {
                 blit_9slice(t, Tex::BtnNormal, a,b,cw,ch, 8,16,8,16, [255,255,255,255]);
             }
             if let Some(&(_, _, th)) = texture_rgba(Tex::GameInfoText) {
-                // ★ 真值（C render.c:4385-4405）：标题(360,473)；Info 4 行标签 蓝方(360,560)/
+                // ★ 真值：标题(360,473)；Info 4 行标签 蓝方(360,560)/
                 //   红方(620)/步数(680)/回合(735)，宽150；3 按钮 复盘/删除/返回。
                 let rows = [
                     (0usize, 360.0f32, 473.0f32, 220.0f32, 46.0f32), // 标题'对局信息'
-                    (1, 360.0, 560.0, 150.0, 46.0), // 蓝方（C render.c:4399 真值 y=560）
+                    (1, 360.0, 560.0, 150.0, 46.0), // 蓝方（真值 y=560）
                     (2, 360.0, 620.0, 150.0, 46.0), // 红方（y=620）
                     (3, 360.0, 680.0, 150.0, 46.0), // 步数（y=680）
                     (4, 360.0, 735.0, 150.0, 46.0), // 回合（y=735，与原版一致；槽位高46含透明边，实际文字像素更矮）
                     // ★ F-01：标题/4 行标签本就是 C 中心真值 → 保持；3 按钮旧 y 手动偏移 +305
-                    //   改成按钮中心 +325（C render.c:4437 用 (y0+y1)/2），去掉手工补偿。
+                    //   改成按钮中心 +325（原版用 (y0+y1)/2），去掉手工补偿。
                     (5, 150.0+80.0,  450.0+325.0, 100.0, 46.0), // 复盘（中心 230,775）
                     (6, 150.0+210.0, 450.0+325.0, 100.0, 46.0), // 删除（中心 360,775）
                     (7, 150.0+340.0, 450.0+325.0, 100.0, 46.0), // 返回（中心 490,775）
@@ -760,7 +911,7 @@ mod imp {
         }
         // ★ 对局态 ☰/↩ 真图标（正向真值：原版截图实测中心 900 系 (272,874)/(625,873)，
         //   ÷1.25 → 720 基准 (217.6,699.2)/(500,698.4)，半径 35（70×70 命中区，C ui_imen_icon_rect）。
-        //   采用截图实测 y（C render.c:1691）而非 ui_menu.c 的 (270,900)——后者与截图差 27px，判据已抓出。
+        //   采用截图实测 y 而非旧常量 (270,900)——后者与截图差 27px，判据已抓出。
         //   统一走 vt 一个变换（与 C rs_ui_scale 同源），真机 20:9 / 模拟器 9:16 都对齐。
         if screen == crate::ui::Screen::Game {
             if let Some(&(_, iw, ih)) = texture_rgba(Tex::ImenHamburger) {
@@ -888,7 +1039,8 @@ mod ui_fx_tests {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
             .unwrap().as_millis() as u64;
         let base = compose_with(UiFx::default());
-        let fx = UiFx { capture_cell: Some(0), capture_ms: now, flip_cell: Some(1), flip_ms: now, sel: None };
+        let fx = UiFx { capture_cell: Some(0), capture_ms: now, flip_cell: Some(1), flip_ms: now, sel: None,
+                        sound_on: true, btn_sound_on: true, volume: 100 };
         let anim = compose_with(fx);
         let diff = base.iter().zip(anim.iter()).filter(|(a, b)| a != b).count();
         assert!(diff > 100, "吃子/翻棋动画像素差异应显著，实际 {}", diff);

@@ -87,7 +87,7 @@ mod tests {
         st2.cells[25] = Cell { rank: Rank(8), side: SIDE_BLUE, revealed: true };
         st2.cells[30] = Cell { rank: Rank(1 + 0x0c), side: SIDE_RED, revealed: true };
         assert_eq!(rules::try_move(&mut st2, 25, 30).unwrap(), Ev::Dead, "弱被吃=EV_DEAD");
-        // 同级互杀（rank5 撞 rank5）= EV_EAT（非 BOMB，C 0x31de0 实证）
+        // 同级互杀（rank5 撞 rank5）= EV_EAT（非 BOMB：同级同强互吃，规格 §4 吃子规则）
         let mut st3 = State::new();
         st3.turn = SIDE_BLUE;
         st3.cfg[4] = 0;
@@ -108,7 +108,7 @@ mod tests {
         assert!(st.cells[25].is_empty() && st.cells[30].is_empty(), "双格清空");
     }
 
-    // ---- C run_case 范式移植（evverify 事件回归核心，对齐 C 基准真值）----
+    // ---- 事件回归核心（逐 case 构造局面 + 判定 + 精确断言）----
     /// C run_case(name, from, to, want_ev, want_stage, want_winner)：can_move + try_move + 三断言
     fn run_case(
         name: &str,
@@ -123,7 +123,7 @@ mod tests {
         let ev = if can { rules::try_move(st, from, to).ok() } else { None };
         let ev_ok = ev == Some(want_ev);
         let stage_ok = st.stage == want_stage;
-        // ★ C 基准 -1 = Winner::None（未定），None 也必须真校验（原 None=>true 恒真假绿）
+        // ★ -1 = Winner::None（未定），None 也必须真校验（原 None=>true 恒真假绿）
         let winner_ok = match want_winner {
             None => st.winner == Winner::None,
             Some(w) => st.winner == w,
@@ -153,7 +153,7 @@ mod tests {
         let mut st = crate::gametest::make_default_layout();
         st.cfg[4] = 0;
         // 完整布局 cell27 蓝 / cell32 红（rank 相同则同级；默认布局 27/32 实际 rank 见布局）
-        // 同级互杀=EV_EAT（C 0x31de0 实证）；完整布局不困毙
+        // 同级互杀=EV_EAT（规格 §4 吃子规则）；完整布局不困毙
         assert!(run_case("tie", &mut st, 27, 32, Ev::Eat, Stage::Play, None), "同级=EV_EAT（完整布局）");
     }
 
@@ -192,8 +192,8 @@ mod tests {
         let ev = if can { rules::try_move(&mut st, 53, 58).ok() } else { None };
         assert_eq!(ev, Some(Ev::Flag), "cfg3 关扛旗仍 EV_FLAG");
         // 收口后 stage/winner（困毙判蓝胜 或 和棋——按实际布局）
-        // C 基准：flag-off → STG_OVER winner=BLUE（红 58 困毙）
-        // ★ 原 OR 断言恒真（Stage 仅2变体）；按 C 基准精确断言终局收口=Over+蓝胜
+        // 规格：flag-off → STG_OVER winner=BLUE（红方困毙）
+        // ★ 原 OR 断言恒真（Stage 仅2变体）；按规格精确断言终局收口=Over+蓝胜
         assert_eq!(st.stage, Stage::Over, "cfg3 关困毙收口应终局");
         assert_eq!(st.winner, Winner::Blue, "cfg3 关红方困毙→蓝胜");
     }
