@@ -42,6 +42,20 @@ EMPTY_IMPL = re.compile(r"^\s*let _ = \w+;\s*$")
 
 def scan():
     hits = []
+    # ★ ROUND_17 P1-2：只有【历史记录类】文档豁免逆向溯源措辞；活跃规格文档
+    #   （SPEC_* / GAME_DEV_GUIDELINE / UI_AUTONOMOUS_DESIGN / INDEX_FORWARD / CODE_STYLE）
+    #   绝不能含"依据 0x… 反汇编"——否则是拿逆向当开发依据，必须阻断。
+    HISTORY_DOCS = {
+        "EXPERIENCE_LOG.md", "ASSET_PROVENANCE.md", "BUSINESS_COVERAGE_MATRIX.md",
+        "BUSINESS_RISK_LEDGER.md", "PIPELINE.md", "UI_COMPARE.md", "R-route_reversal.md",
+        "AUDIT_CHECKLIST.md", "RS_DELIVERY_CHECKLIST.md", "RUST_IDIOM_REFACTOR.md",
+        "FUZZ_PENETRATION.md", "RUST_ANYTHING_POC.md", "FRIDA_DEVICE_PROBE.md",
+        "REVERSE_ARTICLE_NOTES.md",
+    }
+    def is_history_doc(path):
+        bn = os.path.basename(path)
+        return bn in HISTORY_DOCS or re.match(r"^(ROUND_\d+|BRIEF_\d+|AUD_|GATE_REPORT)", bn) is not None
+
     for base, pattern in ((RUST, "src_rs_rust"), (DOCS, "docs_rs")):
         for f in sorted(glob.glob(os.path.join(base, "**", "*.rs"), recursive=True)) + \
                    sorted(glob.glob(os.path.join(base, "**", "*.md"), recursive=True)):
@@ -52,12 +66,10 @@ def scan():
             for i, line in enumerate(lines, 1):
                 rel = os.path.relpath(f, ROOT)
                 if RE_PATH.search(line):
-                    kind = "历史记录（文档，不阻断）" if f.endswith(".md") else "逆向路径引用"
+                    kind = "历史记录（文档，不阻断）" if is_history_doc(f) else "逆向路径引用"
                     hits.append((rel, i, kind, line.strip()[:100]))
                 elif RE_BASIS.search(line):
-                    # ★ 文档里的逆向溯源是【历史事实记录】（如 ASSET_PROVENANCE 讲资源来源），
-                    #   不是"拿逆向当开发依据"——标为历史记录，不计 FAIL；代码命中才 FAIL。
-                    kind = "历史记录（文档，不阻断）" if f.endswith(".md") else "逆向产物当决策依据"
+                    kind = "历史记录（文档，不阻断）" if is_history_doc(f) else "逆向产物当决策依据"
                     hits.append((rel, i, kind, line.strip()[:100]))
                 elif base == RUST and EMPTY_IMPL.match(line):
                     hits.append((rel, i, "空实现（控件画了内容丢弃）", line.strip()[:100]))

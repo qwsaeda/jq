@@ -508,11 +508,6 @@ java -cp /tmp/opencode/apksigner/apksig.jar:/tmp/opencode/apksigner SignV2 \
   **所有逆向工作都是为正向服务**：逆向（`rev64/reverse/*` / 32 位 so 反汇编 / datah XML / 原版真机截图）
   只作为正向开发的**事实源与验收手段**（确认行为/几何/规则与原版一致），不作为独立目标、不与正向抢活。
   旧条目"本会话=逆向驱动、不碰 forward/*、不抢活"已删除——该口径系 11-11 陈旧信息，与当前实际工作方向冲突，作废。
-  逆向验收入口（服务于正向对齐）：`bash rev64/tools/arm32_hook_check.sh --dev 10.0.182.146:5555 --rounds 3`
-  （§124y-180 全钩子一键验收：game_test/walk_bridge/native_event/framebuffer 四项机判
-  PASS/FAIL + 数值 + 0 崩溃；出屏 logcat 权威非黑比判读，`--rounds N` 连跑防抖动；
-  旧入口 `arm32_walkregress.sh` 仍可用（4 路径走子回归），全钩子优先用 hook_check）。
-  静态佐证批次化入口：`bash rev64/tools/arm32_static_evidence.sh`（§124y-190~283 扩批，
   **★ 2026-11-22 实测 74 项全 PASS**（旧记 40 项为过时基线）设备无关判据（含
   §124y-280~282 translation_coverage 覆盖度量化基线：原版 .text 0.99MB / 镜像覆盖 124.3% /
   翻译体 F_ 语义函数 5464 / 事件链 67 case 0 悬空
@@ -565,10 +560,6 @@ java -cp /tmp/opencode/apksigner/apksig.jar:/tmp/opencode/apksigner SignV2 \
   （A 正向 C F1-F5+P1/P2/P3/P5'/P6/P7/P8 + B 32 位翻译体 M1-M5+真地址空间解引用版 +
   C dispatch 5463 槽；`--quick` CI 短轮次 / `--device` 加跑 Frida 设备侧；三段全 PASS
   = 渗透轮达成；解决"判据散落多处漏挂 = CODE_STYLE §9 静默降级假绿"）
-  **设备 4 项判据脚本（§124y-241~246 根治）**：`arm32_hook_check.sh` 含 launch_hook 轮询
-  90s（转译冷启动 §124y-188）+ classify_crash backtrace 段归属判读（ART 层=转译环境容忍 /
-  libjunqi so 段=回归 §124y-243）+ 64 位干扰 app 清理前置（qwsaeda/zxj 并行 GL 竞争
-  走子桥 tick 通路 §124y-241）；判据基准 = 手动实锤命中 + crash 段归属（非脚本单跑 PASS/FAIL）。
   实锤（2026-11-11，10.0.182.146）：`com.cnvcs.junqi32`（phase_chain_arm32.apk）装机 Success +
   4 路径全 PASS（PASS=4 FAIL=0，全局崩溃=0）——逆向侧对齐基准成立。
 
@@ -618,7 +609,6 @@ java -cp /tmp/opencode/apksigner/apksig.jar:/tmp/opencode/apksigner SignV2 \
 
 | 脚本 | 作用 | 用法 |
 |---|---|---|
-| `rev64/tools/pipeline_run.sh` | 四段流水线 + 回路 C 口径，**段 3/4 真机部分只报 PENDING 不误判 PASS** | `bash rev64/tools/pipeline_run.sh --all`（本机段 PASS，真机 PENDING） |
 | `rev64/tools/rs_cycle.sh` | **src_rs 全周期一条龙**（make so + 桌面 12/12 回归 + rebuild_rs_apk 装机+启动 + `--device-regress` 设备事件回归含 btconn） | `bash rev64/tools/rs_cycle.sh --dev emulator-5554` / `--device-regress` / `--no-regress` |
 | `rev64/tools/build_phases.sh` | **四阶段交付物一键构建+校验**（apktool b→STORE→zipalign→双签→dist/phaseX.apk→verify，幂等，资产全复用） | `bash rev64/tools/build_phases.sh all` / `phase2` / `--verify-only` |
 | `rev64/tools/bt_smali.sh` | **蓝牙 BtSpp.java→dex→smali→合并构建树**（javac+android-32+stub App→d8→baksmali→dec_dual/dec_full，幂等，--verify；**含 App.smali/BtStart 双树同步**） | `bash rev64/tools/bt_smali.sh` / `--verify` |

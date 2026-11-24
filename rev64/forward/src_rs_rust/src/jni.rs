@@ -25,10 +25,6 @@ mod android_impl {
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| $f))
                 .unwrap_or_else(|_| { crate::log::setprop("jq.jni_panic", "jboolean"); 0 })
         };
-        (jboolean, $f:expr) => {
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| $f))
-                .unwrap_or_else(|_| { crate::log::setprop("jq.jni_panic", "jboolean"); 0 })
-        };
         // ★ ROUND_16 D1-N3：JNI_OnLoad 返回 jint（JNI_VERSION），panic 兜底 0
         (jint, $f:expr) => {
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| $f))

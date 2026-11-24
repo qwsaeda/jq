@@ -84,8 +84,10 @@ pub fn ai_pick(st: &State, level: u8) -> Option<Move> {
                 bs = eff;
                 bf = Some((i, t));
             }
-            if sc >= 2 && sc < ws {
-                ws = sc;
+            // ★ ROUND_17 审计修复：wf（新手难度 passive 档）也必须用 eff（含距离奖励），
+            //   否则默认 level=1 仍取 sc=2 的第一个空格 → 用户"电脑一步一走"没修到。
+            if eff >= 2 && eff < ws {
+                ws = eff;
                 wf = Some((i, t));
             }
         }

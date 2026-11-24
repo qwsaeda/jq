@@ -66,6 +66,8 @@ gate_G0(){
     rev64/forward/docs_rs/INDEX_FORWARD.md; do
     [ -s "$WS/$f" ] || { echo "缺文档: $f"; ok=1; }
   done
+  # ★ ROUND_17 P1-1：挂正向纯净度门禁（G0 是需求/设计冻结，正适合检查"文档/代码不依赖逆向"）
+  python3 $TOOLS/forward_purity_check.py || { echo "正向纯净度 FAIL（逆向资料不得影响正向开发）"; ok=1; }
   return $ok
 }
 # G1 编译门禁（rust_all 的 [1][2][3]）

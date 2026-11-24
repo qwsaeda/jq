@@ -20,7 +20,6 @@
 - D10真机与设备侧
 
 ## 资料索引
-- 逆向参考：rev64/forward/docs_rs/INDEX_REVERSE_REFERENCE.md
 - 正向资料：rev64/forward/docs_rs/INDEX_FORWARD.md
 - 审计纪律：rev64/forward/docs_rs/AUDIT_CHECKLIST.md
 
