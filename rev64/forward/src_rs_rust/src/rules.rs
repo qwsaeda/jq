@@ -453,10 +453,12 @@ pub fn can_flip(st: &State, idx: usize) -> bool {
     if c.is_empty() || c.revealed {
         return false;
     }
-    let r = rank_of(c);
-    if r == RANK_FLAG {
-        return false; // 军旗不可翻
-    }
+    // ★ ROUND_20 P2 修复（softlock 根治）：删除旧"军旗不可翻"限制。
+    //   按原版 ruleflip 原文「两个玩家轮流翻棋…翻出第一个棋子定色」——暗棋 MODE_FLIP 下
+    //   所有背面子（含军旗/地雷）都可翻，翻开才知是什么。旧版 can_flip 排军旗，但
+    //   困毙扫描把未翻军旗算"还能翻"（SPEC §5.2）→ 仅剩暗军旗时：不可翻+不判困毙+
+    //   AI 无着 = softlock（子代理 Probe C 实证）。删此限制与困毙扫描自洽。
+    //   明棋 MODE_LAY 走不到这（line 449 已挡），故不影响明棋"军旗不可翻"（明棋军旗本就翻开）。
     // 0xFF 未定色：当前回合方可翻（定色归翻子方）
     if c.side == SIDE_UNKNOWN {
         return side_valid(st.turn);
@@ -773,12 +775,16 @@ mod tests {
 
     // §5 军旗不可翻
     #[test]
-    fn flip_flag_rejected() {
+    fn flip_flag_allowed_in_dark() {
+        // ★ ROUND_20 P2：暗棋 MODE_FLIP 下军旗是背面，必须可翻（ruleflip「轮流翻棋定色」）。
+        //   旧口径"军旗不可翻"从明棋误继承，导致仅剩暗军旗时 softlock（Probe C 实证）。
         let mut s = State::new();
         s.mode = MODE_FLIP;
-        s.cells[25] = Cell { rank: RANK_FLAG, side: SIDE_BLUE, revealed: false };
+        s.cells[25] = Cell { rank: RANK_FLAG, side: SIDE_UNKNOWN, revealed: false };
         s.turn = SIDE_BLUE;
-        assert!(!can_flip(&s, 25), "军旗不可翻");
+        assert!(can_flip(&s, 25), "暗棋下军旗背面必须可翻（防 softlock）");
+        assert!(flip(&mut s, 25), "翻军旗应成功");
+        assert!(s.cells[25].revealed, "翻后 revealed");
     }
 
     // §4.1 困毙（单方无子可动可翻）

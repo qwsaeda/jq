@@ -111,15 +111,13 @@ pub fn ai_pick(st: &State, level: u8) -> Option<Move> {
         }
     }
 
-    // 无走子 → 翻棋候选（接受 0xFF 定色归 me + 己方暗子，只排军旗）
+    // 无走子 → 翻棋候选（接受 0xFF 定色归 me + 己方暗子）
+    // ★ ROUND_20 P2：删旧"军旗不可翻"排除（暗棋下军旗是背面可翻，与 can_flip 一致，
+    //   防仅剩暗军旗时 AI 无着 softlock）
     for i in 0..N_CELLS {
         let c = &st.cells[i];
         if c.rank == RANK_EMPTY || c.revealed {
             continue;
-        }
-        let r = rank_of(c);
-        if r == RANK_FLAG {
-            continue; // 军旗不可翻（地雷可翻，与 can_flip/stalemate 白名单一致）
         }
         if c.side != me && c.side != SIDE_UNKNOWN {
             continue;

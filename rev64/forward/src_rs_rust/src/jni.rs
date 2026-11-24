@@ -687,8 +687,14 @@ mod android_impl {
             return 1;
         }
         // BACK DOWN：按屏态决定行为——弹窗关闭（回上层）/ 对局弹退出确认 / 主菜单不处理
-        // ★ F-09：进覆盖性屏态（退出确认）前统一存实时局面，供复盘返回恢复。
-        save_live_state();
+        // ★ ROUND_20 P1 回归修复：旧版无条件 save_live_state() 在 Replay 态会把
+        //   g.state（已是复盘回退的历史步）覆盖进 live_state → 下面 restore 再 take 这个被污染值
+        //   = 等于没恢复（子代理 Probe A 逐行实证）。触控出口无前置 save 故对称正确。
+        //   修：Replay 态跳过 save，保留进复盘时存的真实实时局面。
+        let back_screen = with_lock(|_st, u, _c| u.screen);
+        if back_screen != ui::Screen::Replay {
+            save_live_state(); // ★ F-09：非复盘态进覆盖屏前存实时局面
+        }
         with_lock(|st, u, _c| {
             match u.screen {
                 // ★ F-11 / D9-01：Game 进 ExitConfirm 前必须 begin_popup 快照 screen_snap=Game，
