@@ -570,6 +570,7 @@ java -cp /tmp/opencode/apksigner/apksig.jar:/tmp/opencode/apksigner SignV2 \
 
 ### 游戏开发流程驱动（2026-11-23）
 - `bash rev64/tools/game_dev_pipeline.sh [--device <addr>]` — **正向开发唯一总入口**：G0 需求设计冻结→G1 编译→G2 行为对齐→G3 UI几何→G4 打包→G5 设备验收→G6 对抗审计→G7 渗透，每阶段一条命令+判据+失败即停，产出 `rev64/forward/audit/GATE_REPORT.md`。支持 `--stage Gx` / `--to Gx` / `--no-device`。流程驱动而非零散改代码。
+- `bash rev64/tools/install_hooks.sh`（★ ROUND_15 D2-N1）— clone 后跑一次，安装 pre-commit 哈希基准门禁（入库版 `pre_commit_hash_guard.sh` → `.git/hooks/pre-commit`）；校验脚本 `rev64/tools/hash_baseline_consistency_check.py` 校验三处（实算=MANIFEST=INDEX + phase3 两处）一致，防 git add 早于 G4 同步的时序竞态。G4 出口已挂同款门禁。
 
 ### UI 自主设计基准（2026-11-23 用户定案）
 - `rev64/forward/docs_rs/UI_AUTONOMOUS_DESIGN.md` — **完全正向开发、自主设计**（不追来源存疑的 orig_*.png）：验证过的原版资源 + 业务文档 + 单一几何真值源（720基准+ViewTransform）+ 自洽判据。图标/棋子不再按存疑截图调色。
