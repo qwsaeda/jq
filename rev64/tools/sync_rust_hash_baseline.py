@@ -42,26 +42,36 @@ def main():
     print("实测 APK md5 = %s" % apk_md5)
     print("实测 APK 内 so md5 = %s" % so_md5)
 
+    def sub_required(pattern, repl, text, label):
+        """★ ROUND_11 D2-N1 根治：每处 re.sub 必须命中 ≥1，否则 FAIL——
+        旧版 4 处全不命中仍打印"已最新" return 0 = 静默假绿，架空 D6-N1 哈希根治。
+        文档格式一变（如 INDEX 的"27MB"字面量变动）正则失配必须报错，不能蒙混过关。"""
+        out, n = re.subn(pattern, repl, text)
+        if n == 0:
+            raise RuntimeError("正则失配（0 命中）: %s —— 文档格式已变，需更新同步脚本" % label)
+        return out, n
+
     changed = []
     # MANIFEST.md：| APK | ... md5 = **<32hex>** ... ；| arm64 so（APK 内） | ... md5 = **<32hex>**
     if os.path.exists(MANIFEST):
         s = open(MANIFEST, encoding="utf-8").read()
         orig = s
-        s = re.sub(r'(\| APK \| `dist/phase_rs_rust\.apk` md5 = \*\*)[0-9a-f]{32}(\*\*)',
-                   lambda m: m.group(1) + apk_md5 + m.group(2), s)
-        s = re.sub(r'(\| arm64 so（APK 内） \| `lib/arm64-v8a/libjunqi\.so` md5 = \*\*)[0-9a-f]{32}(\*\*)',
-                   lambda m: m.group(1) + so_md5 + m.group(2), s)
+        s, _ = sub_required(r'(\| APK \| `dist/phase_rs_rust\.apk` md5 = \*\*)[0-9a-f]{32}(\*\*)',
+                            lambda m: m.group(1) + apk_md5 + m.group(2), s, "MANIFEST APK")
+        s, _ = sub_required(r'(\| arm64 so（APK 内） \| `lib/arm64-v8a/libjunqi\.so` md5 = \*\*)[0-9a-f]{32}(\*\*)',
+                            lambda m: m.group(1) + so_md5 + m.group(2), s, "MANIFEST so")
         if s != orig:
             open(MANIFEST, "w", encoding="utf-8").write(s); changed.append("MANIFEST.md")
 
-    # INDEX_FORWARD.md：`phase_rs_rust.apk`（27MB，md5 `<8hex>…`，... arm64 so `<8hex>…`）
+    # INDEX_FORWARD.md：`phase_rs_rust.apk`（<size>，md5 `<8hex>…`，... arm64 so `<8hex>…`）
+    # ★ 去掉 "27MB" 硬编码：用 [^）]* 容忍任意大小描述，文档体积变动不再致失配。
     if os.path.exists(INDEX):
         s = open(INDEX, encoding="utf-8").read()
         orig = s
-        s = re.sub(r'(`phase_rs_rust\.apk`（27MB，md5 `)[0-9a-f]{8}(…`)',
-                   lambda m: m.group(1) + apk_md5[:8] + m.group(2), s)
-        s = re.sub(r'(arm64 so `)[0-9a-f]{8}(…`)',
-                   lambda m: m.group(1) + so_md5[:8] + m.group(2), s)
+        s, _ = sub_required(r'(`phase_rs_rust\.apk`（[^）]*，md5 `)[0-9a-f]{8}(…`)',
+                            lambda m: m.group(1) + apk_md5[:8] + m.group(2), s, "INDEX APK")
+        s, _ = sub_required(r'(arm64 so `)[0-9a-f]{8}(…`)',
+                            lambda m: m.group(1) + so_md5[:8] + m.group(2), s, "INDEX so")
         if s != orig:
             open(INDEX, "w", encoding="utf-8").write(s); changed.append("INDEX_FORWARD.md")
 
@@ -70,4 +80,9 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except RuntimeError as e:
+        # ★ ROUND_11 D2-N1：正则失配 → 明确报错 + 非零 rc（阻断 G4，不容静默假绿）
+        print("✗ 哈希基准同步失败: %s" % e)
+        sys.exit(2)

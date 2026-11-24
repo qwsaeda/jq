@@ -298,7 +298,10 @@ pub fn try_move(st: &mut State, from: usize, to: usize) -> Result<Ev, MoveError>
     let dr = rank_of(dst);
     let me = src.side;
     if !side_valid(me) {
-        return Err(MoveError::IllegalTurn); // 外部脏 turn 降级为明确失败
+        // ★ ROUND_11 D1-N2：此分支在当前调用链不可达——上方 move_legal(Some(st.turn))
+        //   已校验 turn 合法且 src.side==turn，故 me 必合法。保留作防御（外部若绕过
+        //   move_legal 直调 try_move 传脏子，仍有明确失败而非越界），不当活代码计。
+        return Err(MoveError::IllegalTurn);
     }
     // 快照两侧 cell（避免后续改 st 字段时持 &st.cells 冲突）
     let src_cell = *src;

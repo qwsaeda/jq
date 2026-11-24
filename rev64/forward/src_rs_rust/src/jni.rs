@@ -65,6 +65,10 @@ mod android_impl {
         let rel = fns.ReleaseStringUTFChars?;
         let c = unsafe { get(env, obj, std::ptr::null_mut()) };
         if c.is_null() { return None; }
+        // ★ ROUND_11 D1-N1 已知边界：GetStringUTFChars 返回 MUTF-8，to_string_lossy 按标准 UTF-8
+        //   解码，非 ASCII/代理对会失真。但本函数唯一调用点 = OnEvent 事件名（73 名表全 ASCII，
+        //   如 Junqi.Move），登录输入走 Java 侧 EditText 不经 native → 失真不可达。
+        //   若将来支持非 ASCII 事件名，须改 GetStringChars(UTF-16) + String::from_utf16。
         let s = unsafe { std::ffi::CStr::from_ptr(c) }.to_string_lossy().into_owned();
         unsafe { rel(env, obj, c); }
         Some(s)

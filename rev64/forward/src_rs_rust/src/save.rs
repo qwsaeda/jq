@@ -94,7 +94,8 @@ impl Replay {
     /// ① 基底 = cells 快照（非 30 字节布局），精确还原 rank/side/revealed；
     /// ② 重放前全翻开（revealed=1，引擎 jq_can_move 要求）；
     /// ③ turn/mode 还原开局快照（旧硬编码 BLUE 缺陷已修）；
-    /// ④ pieces_left/mines_cleared/stale 归零（重放链自计数，防旧值残带入）；
+    /// ④ pieces_left/mines_cleared 归零（重放链自计数，防旧值残带入）；
+    ///    ★ ROUND_11 D3-N1：旧注释含幻影字段 stale（Rust State 无此字段，系 C 口径残留），已删；
     /// ⑤ 中途失败（记录与引擎不一致）→ 快照恢复 + 返回 false（防御，不崩）。
     ///
     /// 返回：false=重建失败（已恢复调用方状态）/ true=重建成功。
@@ -213,6 +214,14 @@ pub fn validate_state(st: &mut State) -> bool {
             st.mines_cleared[i] = 0;
         }
     }
+    // ★ ROUND_11 D5-N1 修复：mse/total_moves 上下界钳（脏档 i32::MAX 经 rules.rs 的
+    //   `+=1` 回绕成负数 → 假和棋/计数错乱；与已修下界 D5-03 是不同面）。
+    //   moves_since_eat 上限 1000（≥70 即触发和棋，钳 1000 不影响行为）；
+    //   total_moves 上限 10000（远超 1000 步和棋线，超此值必为脏档）。
+    const MSE_MAX: i32 = 1000;
+    const TOTAL_MAX: i32 = 10_000;
+    st.moves_since_eat = st.moves_since_eat.clamp(0, MSE_MAX);
+    st.total_moves = st.total_moves.clamp(0, TOTAL_MAX);
     true
 }
 
