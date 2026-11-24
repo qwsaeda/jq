@@ -879,29 +879,24 @@ mod android_impl {
                             with_lock(|_s, u, _c| { u.screen = ui::Screen::IngameMenu; });
                             crate::log::setprop("jq.replay_act", "menu");
                         }
-                        1 => { // 回退一步
-                            let ok = with_game(|g| {
-                                let cur = g.rp.cur().saturating_sub(1);
-                                g.rp.cur_set(cur);
-                                g.rp.rewind_to(&mut g.state, cur)
+                        1 | 2 | 3 => { // 回退/前进/跳转（ROUND_08 D9-N1：rewind 失败回滚游标）
+                            let (ok, label) = with_game(|g| {
+                                let old = g.rp.cur();
+                                let target = match btn {
+                                    1 => old.saturating_sub(1),
+                                    2 => (old + 1).min(g.rp.count()),
+                                    _ => g.rp.count(),
+                                };
+                                g.rp.cur_set(target);
+                                let ok = g.rp.rewind_to(&mut g.state, target);
+                                if !ok { g.rp.cur_set(old); } // 失败回滚游标，保持棋盘/游标一致
+                                let label = match btn { 1 => if ok { "prev" } else { "prev_fail" },
+                                                        2 => if ok { "next" } else { "next_fail" },
+                                                        _ => if ok { "jump_end" } else { "jump_fail" } };
+                                (ok, label)
                             });
-                            crate::log::setprop("jq.replay_act", if ok { "prev" } else { "prev_fail" });
-                        }
-                        2 => { // 前进一步
-                            let ok = with_game(|g| {
-                                let cur = (g.rp.cur() + 1).min(g.rp.count());
-                                g.rp.cur_set(cur);
-                                g.rp.rewind_to(&mut g.state, cur)
-                            });
-                            crate::log::setprop("jq.replay_act", if ok { "next" } else { "next_fail" });
-                        }
-                        3 => { // 跳转：到当前记录末尾（最新步）
-                            let ok = with_game(|g| {
-                                let cur = g.rp.count();
-                                g.rp.cur_set(cur);
-                                g.rp.rewind_to(&mut g.state, cur)
-                            });
-                            crate::log::setprop("jq.replay_act", if ok { "jump_end" } else { "jump_fail" });
+                            let _ = ok;
+                            crate::log::setprop("jq.replay_act", label);
                         }
                         _ => { // 返回对局：恢复实时终局局面（ROUND_07 复用统一 helper）
                             let restored = restore_live_and_reset_rp();

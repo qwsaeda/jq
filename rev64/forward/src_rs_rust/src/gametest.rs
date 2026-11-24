@@ -102,7 +102,12 @@ pub fn run_game_selftest_mode(games: usize, dark: bool) -> (u32, u32, u32, u32) 
             crate::state::Winner::Draw => {
                 if is_stalemate_terminal(&st) { stalemates += 1 } else { draws += 1 }
             }
-            crate::state::Winner::None => stalemates += 1, // 无着可走 / guard 截断兜底
+            crate::state::Winner::None => {
+                // ★ ROUND_08 D5-N2 修复：旧版无条件 stalemates+=1 把 guard=5000 截断的未收敛局
+                //   也算合法终局 → total 恒==60 判据恒真。现只有 stage==Over 才算真困毙终局；
+                //   仍 Play（guard 截断/无解未处理）不计入→ total<60 → 60局判据 FAIL 暴露问题。
+                if st.stage == crate::state::Stage::Over { stalemates += 1; }
+            }
         }
     }
     (win_red, win_blue, draws, stalemates)

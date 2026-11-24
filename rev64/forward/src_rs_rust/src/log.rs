@@ -80,13 +80,27 @@ mod imp {
 
     /// 文件钩子（adb echo 1 > /data/local/tmp/jq_hook_<name> 触发，native 读后删除）
     /// houdini 下 __system_property_get 读不到 adb 设的属性，文件更可靠
+    /// ★ ROUND_08 D2-N1 根治：进程内去重集合——钩子触发过一次后置位，
+    ///   即使文件删除失败（权限）残留，也绝不重复触发。否则 gametest 每帧重跑 120 局卡死渲染线程。
+    static FIRED: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::OnceLock::new();
+    fn fired_set() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
+        FIRED.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
+    }
     pub fn hook_triggered(name: &str) -> bool {
+        // ① 进程内去重：已触发过直接 false（不依赖文件删除成功）
+        if let Ok(set) = fired_set().lock() {
+            if set.contains(name) { return false; }
+        }
         let path = format!("/data/local/tmp/jq_hook_{}", name);
         // 用 open 读判断（不依赖 Path::exists，houdini 下更可靠）
-        match std::fs::read(&path) {
+        let got = match std::fs::read(&path) {
             Ok(_) => { let _ = std::fs::remove_file(&path); true }
             Err(_) => false,
+        };
+        if got {
+            if let Ok(mut set) = fired_set().lock() { set.insert(name.to_string()); }
         }
+        got
     }
 
     /// 读系统属性（真机钩子触发，对齐 C setprop jq.movetest 范式）

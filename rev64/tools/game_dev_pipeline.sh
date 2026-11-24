@@ -77,6 +77,8 @@ gate_G3(){
   cd "$WS/rev64/forward/src_rs_rust" || return 1
   export PATH="$HOME/.cargo/bin:$PATH"
   cargo run --release --example render_ui >/dev/null 2>&1 || return 1
+  # ★ 端到端流程门（ROUND_08 新增）：菜单→难度→开局→走子→终局→重开 + 退出确认
+  cargo run --release --example flow_test >/tmp/gdp_G3_flow.log 2>&1 || { tail -8 /tmp/gdp_G3_flow.log; return 1; }
   python3 $TOOLS/ui_offline_check.py >/tmp/gdp_G3_ui.log 2>&1 || return 1
   python3 $TOOLS/ui_color_check.py >>/tmp/gdp_G3_ui.log 2>&1 || return 1
   python3 $TOOLS/geometry_const_check.py >>/tmp/gdp_G3_ui.log 2>&1 || return 1
@@ -94,7 +96,8 @@ gate_G6(){
   #   校验 BRIEF 文件确实生成，否则 FAIL。
   # ★ ROUND_07 D2-N2：取最大轮号（非 ls -t 修改时间，防并发改文件导致取错末轮）
   local last=$(ls $WS/rev64/forward/audit/pipeline/ROUND_*.md 2>/dev/null | grep -oE 'ROUND_[0-9]+' | grep -oE '[0-9]+' | sort -n | tail -1)
-  local next=$(( ${last:-0} + 1 ))
+  # ★ 前导0八进制陷阱：ROUND_08 的 "08" 在 $(()) 里是非法八进制 → 用 10# 强制十进制
+  local next=$(( 10#${last:-0} + 1 ))
   bash $TOOLS/adversarial_audit_pipeline.sh --round $next --per-round 100 >/tmp/gdp_G6_full.log 2>&1
   local rc=$?
   [ $rc -eq 0 ] || { echo "审计任务书生成失败 rc=$rc"; tail -5 /tmp/gdp_G6_full.log; return 1; }
@@ -122,7 +125,7 @@ write_report(){
     echo "- G0 需求/设计冻结：业务文档+自主设计规范+资料索引存在且非空"
     echo "- G1 编译门禁：cargo test + clippy 0警 + android so 0警 + 14 JNI 符号"
     echo "- G2 行为对齐：rust_anything 154case + ai_score + rule_probe + ai_pick + rust_geom"
-    echo "- G3 UI/几何门禁：ui_offline + ui_color + ui_icon_pos(自洽) + geometry_const + layout_align"
+    echo "- G3 UI/几何门禁：render_ui + flow_test(端到端流程) + ui_offline + ui_color + ui_icon_pos(自洽) + geometry_const + layout_align"
     echo "- G4 打包交付：rebuild_rust_apk（编译→注入→STORE→zipalign→双签→装机→对账）"
     echo "- G5 设备验收：MuMu 五判据（装/出屏/走子/退出/重进）"
     echo "- G6 对抗审计：生成下一轮任务书（子代理执行→台账→父会话核验→回路修复）"
