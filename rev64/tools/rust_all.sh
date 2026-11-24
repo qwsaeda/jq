@@ -127,7 +127,11 @@ if [ "$QUICK" = 0 ]; then
   # ★ 用户 2026-11-24 指令：逆向资料已全删，[4b] rust_geom_check（读逆向 jq_rs_board.c）
   #   与 rp_desktop_compare（32/64 双端）已移除。正向几何判据由 G3 的 geometry_const_check /
   #   layout_align_check / ui_control_audit（原版 datah XML 真值）覆盖，详见 G3。
-  log "=== [4b] 逆向几何对照已移除（正向几何判据见 G3：geometry_const/layout_align/ui_control_audit）==="
+  log "=== [4b] 逆向几何对照已移除（正向几何判据见 G3）==="
+  # ★ 用户问"是不是写了很多硬代码"→ 魔数收敛门禁：8 项几何真值必须在 coord.rs 唯一源
+  H=$(python3 "$WS/rev64/tools/magic_number_audit.py" 2>&1); HR=$?
+  if [ $HR -eq 0 ]; then log "PASS $(echo "$H" | tail -1)"
+  else echo "$H" | tail -8; log "FAIL 硬编码魔数散落 rc=$HR"; fail=1; fi
 fi
 
 if [ "$DEVICE" = 1 ]; then

@@ -185,7 +185,7 @@ pub struct State {
     pub stage: Stage,
     pub winner: Winner,
     pub moves_since_eat: i32, // 连续无吃子步数（和棋 70 步）
-    pub total_moves: i32,     // 总步数（和棋 1000 步）
+    pub total_moves: i32,     // 总步数（和棋 DRAW_TOTAL_MOVES 步）
     pub mines_cleared: [i32; 2], // 暗棋工兵挖雷计数 [蓝,红]
     pub pieces_left: [i32; 2],   // 存活子数快照（仅开局置25/存档归零/域校验；无增量递减——对齐 C 已删 refresh 口径）
     pub mode: u8,          // MODE_LAY / MODE_FLIP
@@ -198,6 +198,12 @@ pub struct State {
     /// wgpu device 诊断日志只打一次
     pub wgpu_log_done: bool,
 }
+
+
+/// ★ 和棋阈值【单一真值源】（rulelay/ruleflip 原文「连续70步没吃子判和 /
+///   双方总步数达1000判和」）——rules.rs 判定、gametest.rs 统计共用，杜绝两处硬编码漂移。
+pub const DRAW_MOVES_SINCE_EAT: i32 = 70;
+pub const DRAW_TOTAL_MOVES: i32 = 1000;
 
 impl Default for State {
     fn default() -> Self { Self::new() }

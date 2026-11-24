@@ -45,20 +45,35 @@ pub fn touch_base_coord(vx: i32, vy: i32, view_w: i32, view_h: i32) -> (f32, f32
     ViewTransform::new(view_w, view_h).to_base(vx as f32, vy as f32)
 }
 
+/// ★ 棋盘格几何【唯一真值源】（720×1280 基准；原版 datah 棋盘图实测）：
+///   cell 中心 x = BG_COL0_CX + col*BG_COL_W（col 0..4）；
+///   image_row 0..5 → BG_ROW0_CY + row*BG_ROW_H；6..11 → BG_ROW6_CY + (row-6)*BG_ROW_H。
+///   渲染（asset.rs::build_scene）与触摸（本文件 cell_from_base）必须共用这一套，
+///   否则"画点 ≠ 触点"——历史坐标错位 bug 的根因就是两处各写一份魔数。
+/// ★ 720 基准 ↔ 900 系虚拟坐标 换算（历史命中常量口径：命中区用 900 系书写，
+///   view_to_cell/base_rect 用 720 基准，故 OnTouch 先 base*VIRTUAL_900 再各命中区 *VIRTUAL_720）。
+///   定义成常量消除 jni.rs 里散落 8 处的裸 `0.8` 魔数（0.8 = 1/1.25）。
+pub const VIRTUAL_900: f32 = 1.25;
+pub const VIRTUAL_720: f32 = 0.8;
+
+pub const BG_COL0_CX: f32 = 78.5;
+pub const BG_COL_W: f32 = 140.5;
+pub const BG_ROW0_CY: f32 = 222.0;
+pub const BG_ROW_H: f32 = 71.0;
+pub const BG_ROW6_CY: f32 = 822.0;
+
 /// ★ ROUND_14 D4-N1：base 坐标 → 棋盘 cell 索引（平台无关，生产 view_to_cell 与桌面单测共用）。
-///   720×1280 基准 cell 中心：x=78.5+col*140.5（col 0..4），
-///   y: image_row 0..5 → 222+row*71；image_row 6..11 → 822+(row-6)*71；device_row=11-image_row。
 ///   越界判定用【未 clamp】的浮点列/行（容差 ±0.5 格 = 半格命中区）——旧版先 clamp 后判
 ///   使越界判定成死码，棋盘外触摸被 clamp 到边缘格误命中。
 pub fn cell_from_base(bx: f32, by: f32) -> Option<usize> {
-    let col_f = (bx - 78.5) / 140.5;
+    let col_f = (bx - BG_COL0_CX) / BG_COL_W;
     if !(-0.5..=4.5).contains(&col_f) {
         return None;
     }
-    let row_f = if by < 822.0 {
-        (by - 222.0) / 71.0
+    let row_f = if by < BG_ROW6_CY {
+        (by - BG_ROW0_CY) / BG_ROW_H
     } else {
-        6.0 + (by - 822.0) / 71.0
+        6.0 + (by - BG_ROW6_CY) / BG_ROW_H
     };
     if !(-0.5..=11.5).contains(&row_f) {
         return None;

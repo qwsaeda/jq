@@ -717,8 +717,8 @@ mod android_impl {
         let (vw, vh) = render_size();
         let vt = crate::render::coord::ViewTransform::new(vw as i32, vh as i32);
         let (bx720, by720) = vt.to_base(raw_x, raw_y);
-        let x = bx720 * 1.25; // 900 系虚拟 x（命中常量口径）
-        let y = by720 * 1.25; // 900 系虚拟 y
+        let x = bx720 * crate::render::coord::VIRTUAL_900; // 900 系虚拟 x（命中常量口径）
+        let y = by720 * crate::render::coord::VIRTUAL_900; // 900 系虚拟 y
 
         // ★ 审计 A8：按 ui.screen 屏态分发（菜单空白不消费 / 对局态选中→走子·翻棋 / AI 衔接）
         let screen = with_lock(|_st, u, _c| u.screen);
@@ -727,7 +727,7 @@ mod android_impl {
             ui::Screen::Menu => {
                 // ★ 业务对齐：主菜单按钮命中（几何用原版 orig_menu.png 真值 720×1280 基准）
                 //   MotionEvent 坐标是 view 实际尺寸（900×1600）→ 归一化到 720×1280
-                let (bx, by) = (x * 0.8, y * 0.8);
+                let (bx, by) = (x * crate::render::coord::VIRTUAL_720, y * crate::render::coord::VIRTUAL_720);
                 let hit = with_lock(|st, u, _c| {
                     if ui::MENU_BTN_HUMAN.contains(bx as i32, by as i32) {
                         u.begin_popup(st); u.menu_human(); // ★ UI-03: 进弹窗前快照 mode/cfg
@@ -778,7 +778,7 @@ mod android_impl {
             ui::Screen::Difficulty => {
                 // 难度弹窗：8 按钮（level 1-4 × mode 布局/翻棋）→ 开局
                 crate::log::setprop("jq.diff_enter", &format!("{}_{}", x as i32, y as i32));
-                let (bx, by) = (x * 0.8, y * 0.8);
+                let (bx, by) = (x * crate::render::coord::VIRTUAL_720, y * crate::render::coord::VIRTUAL_720);
                 let hit = with_lock(|st, u, _c| {
                     if let Some((lv, md)) = ui::difficulty_hit(bx as i32, by as i32, &ui::DIFFICULTY_PANEL) {
                         u.difficulty_select(lv, md, st);
@@ -801,7 +801,7 @@ mod android_impl {
             ui::Screen::NewGame => {
                 // ★ 原版 datah_062 真值按钮：0=确定 1=取消 2=明棋 3=暗棋（画=点同源）
                 //   MotionEvent view 900×1600 → 720×1280 基准（与绘制 sx/sy 同源）
-                let (bx, by) = (x * 0.8, y * 0.8);
+                let (bx, by) = (x * crate::render::coord::VIRTUAL_720, y * crate::render::coord::VIRTUAL_720);
                 match ui::newgame_btn_hit(bx, by) {
                     Some(2) => { // 明棋
                         with_lock(|st, _u, _c| { st.mode = 0; });
@@ -834,7 +834,7 @@ mod android_impl {
             ui::Screen::ExitConfirm => {
                 // ★ 原版 datah_025 真值（720 基准）；MotionEvent view 900×1600 → ×0.8
                 //   退出确认按按钮分派（确定=退出→Menu / 取消=继续→Game），面板外=继续（保守不退出）
-                let (bx, by) = (x * 0.8, y * 0.8);
+                let (bx, by) = (x * crate::render::coord::VIRTUAL_720, y * crate::render::coord::VIRTUAL_720);
                 match ui::exit_btn_hit(bx, by) {
                     Some(true) => { // 退出 → 回主菜单
                         with_lock(|_st, u, _c| u.exit_confirm(true));
@@ -849,7 +849,7 @@ mod android_impl {
             }
             ui::Screen::IngameMenu => {
                 // ★ 游戏内菜单 8 按钮（原版几何）；点按钮→动作，点外→关菜单回对局
-                let (bx, by) = (x * 0.8, y * 0.8); // view 900×1600 → 720×1280 基准
+                let (bx, by) = (x * crate::render::coord::VIRTUAL_720, y * crate::render::coord::VIRTUAL_720); // view 900×1600 → 720×1280 基准
                 let hit = ui::ingame_hit(bx as i32, by as i32);
                 match hit {
                     Some(0) => { // 重新开始
@@ -923,7 +923,7 @@ mod android_impl {
             ui::Screen::GameSet | ui::Screen::Settings => {
                 // ★ 原版真值：GameSet=datah_012 / Settings=datah_001；MotionEvent 900×1600 → ×0.8 转 720 基准
                 let is_gameset = screen == ui::Screen::GameSet;
-                let (bx, by) = (x * 0.8, y * 0.8);
+                let (bx, by) = (x * crate::render::coord::VIRTUAL_720, y * crate::render::coord::VIRTUAL_720);
                 match ui::settings_btn_hit(bx, by, is_gameset) {
                     None => {
                         with_lock(|st, u, _c| u.cancel_popup(st));
@@ -973,7 +973,7 @@ mod android_impl {
             ui::Screen::Replay => {
                 // ★ 轮10 datah_107 真值：控制条 460×60@(10,705) 720基准，5按钮各84×60
                 //   x=10/104/198/292/386 y=705-765 → view(900系)×1.25。命中→对应动作。
-                let (bx, by) = (x * 0.8, y * 0.8);
+                let (bx, by) = (x * crate::render::coord::VIRTUAL_720, y * crate::render::coord::VIRTUAL_720);
                 let btn = if by >= 705.0 && by <= 765.0 {
                     [10.0f32, 104.0, 198.0, 292.0, 386.0].iter().position(|&x0| bx >= x0 && bx <= x0 + 84.0)
                 } else { None };
@@ -1018,7 +1018,7 @@ mod android_impl {
             ui::Screen::Stats => {
                 // ★ 轮9 datah_050 真值：3 按钮 复盘/删除/返回（720基准 x175-285/305-415/435-545 y745-805
                 //   → view 900系 ×1.25）。点按钮→对应动作，面板外→返回。
-                let bx = x * 0.8; let by = y * 0.8;
+                let bx = x * crate::render::coord::VIRTUAL_720; let by = y * crate::render::coord::VIRTUAL_720;
                 let in_btn = |x0: f32, x1: f32| bx >= x0 && bx <= x1 && by >= 745.0 && by <= 805.0;
                 if in_btn(175.0, 285.0) { // 复盘 → Replay 屏
                     save_live_state(); // ★ F-09：进复盘统一存实时局面（原仅此入口内联保存）

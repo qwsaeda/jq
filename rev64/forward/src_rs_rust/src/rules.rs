@@ -561,7 +561,7 @@ fn stalemate_after(st: &mut State) {
         return;
     }
     // 和棋（cfg0 开）：70 步无吃子 或 总 1000 步
-    if st.cfg[0] == 1 && (st.moves_since_eat >= 70 || st.total_moves >= 1000) {
+    if st.cfg[0] == 1 && (st.moves_since_eat >= crate::state::DRAW_MOVES_SINCE_EAT || st.total_moves >= crate::state::DRAW_TOTAL_MOVES) {
         on_draw(st);
     }
     // 双方无普通子 → Draw（存在性）

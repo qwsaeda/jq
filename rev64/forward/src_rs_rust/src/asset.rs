@@ -574,12 +574,8 @@ mod imp {
         if let Some(&(_, bw, bh)) = texture_rgba(Tex::BoardBg) {
             t.blit(Tex::BoardBg, 0, 0, bw, bh, 0, 0, w, h, [255,255,255,255]);
         }
-        // 棋盘格 + 棋子（BG_* 几何真值，与 view_to_cell 同一套）
-        const BG_COL0_CX: f32 = 78.5;
-        const BG_COL_W: f32 = 140.5;
-        const BG_ROW0_CY: f32 = 222.0;
-        const BG_ROW_H: f32 = 71.0;
-        const BG_ROW6_CY: f32 = 822.0;
+        // 棋盘格 + 棋子（BG_* 几何真值 = coord.rs 唯一真值源，渲染/触摸共用，杜绝画点≠触点）
+        use crate::render::coord::{BG_COL0_CX, BG_COL_W, BG_ROW0_CY, BG_ROW_H, BG_ROW6_CY};
         let bg_row_cy = |image_row: usize| -> f32 {
             if image_row <= 5 { BG_ROW0_CY + image_row as f32 * BG_ROW_H }
             else { BG_ROW6_CY + (image_row - 6) as f32 * BG_ROW_H }
