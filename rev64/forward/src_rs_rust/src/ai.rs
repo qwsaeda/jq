@@ -45,8 +45,8 @@ pub fn ai_pick(st: &State, level: u8) -> Option<Move> {
     let me = st.turn; // 调用方须传 AI 方（RED）
     let mut bf = None; // 贪心最优走子 (from, to)
     let mut bs: i32 = -1;
-    let mut wf = None; // 新手区被动（sc>=2 取最小）
-    let mut ws: i32 = 999;
+    let mut wf = None; // 新手档走子（★ ROUND_18：改为取 eff 最大=走远，不再取最小）
+    let mut ws: i32 = -1;
 
     for i in 0..N_CELLS {
         let c = &st.cells[i];
@@ -84,9 +84,11 @@ pub fn ai_pick(st: &State, level: u8) -> Option<Move> {
                 bs = eff;
                 bf = Some((i, t));
             }
-            // ★ ROUND_17 审计修复：wf（新手难度 passive 档）也必须用 eff（含距离奖励），
-            //   否则默认 level=1 仍取 sc=2 的第一个空格 → 用户"电脑一步一走"没修到。
-            if eff >= 2 && eff < ws {
+            // ★ ROUND_18 审计修复（wf 方向纠正）：旧版 wf"取最小分"与距离奖励结合后
+            //   反而选【最近空格】→ level=1（默认）仍一步一走。
+            //   修：wf 只在【空移候选】中取 eff 最大（走远），保持"新手不主动吃子"语义
+            //   —— 吃子由 bf 主导（level1 的 wf 优先即不吃子），空格里则选最远合法格。
+            if eff >= 2 && d.rank == RANK_EMPTY && eff > ws {
                 ws = eff;
                 wf = Some((i, t));
             }

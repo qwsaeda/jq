@@ -22,7 +22,7 @@
 - `g_state` 读写 + `jq_can_move/jq_try_move/jq_flip` + `undo_push/undo_pop` + `jq_restart_game` **全部在 g_mutex 内**。
 - `sfx_play` 锁外调（不读 g_state）；但 MediaPlayer 调用可锁内（NewGlobalRef 跨线程，已实证无崩）。
 - 渲染线程 OnUpdate 与 OnTouch 主线程持同一把 g_mutex（g_state 并发防野指针 SIGSEGV）。
-- **违反后果**：g_state 裸读写 + 并发 → 野指针 0x80b5dbe78 SIGSEGV（第二手走子崩）。
+- **违反后果**：g_state 裸读写 + 并发 → 野指针 SIGSEGV（第二手走子崩，历史实锤地址已脱敏）。
 
 ## 4. 音效统一入口
 

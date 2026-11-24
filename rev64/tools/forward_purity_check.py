@@ -32,10 +32,15 @@ RE_PATH = re.compile(
     r"\bREVERSE_PLAN\b|reverse/phases/|frida-dump/|course_unidbg/")
 # ② 逆向产物作为决策依据的措辞
 RE_BASIS = re.compile(
-    r"以原版\s*0x[0-9a-f]{4,}|原版\s*0x[0-9a-f]{4,}\s*反汇编|反汇编原版\s*0x|"
-    r"game_logic\.c[:：]|jq_rs_rules\.[ch]|C\s*基准|32\s*位翻译体\s*R-\d|"
-    r"原版\s*inc:\d|render\.c:\d+|ui_menu\.c:\d+|C\s*版\s*B01-|"
-    r"REVERSE_LOG\s*§|REVERSE_LOG\s*第|C\s*基准移植|对齐\s*C\s*基准")
+    # ★ ROUND_18 P1：旧正则只认固定措辞，裸 0x 地址/反汇编实证/逆向证据全漏。
+    #   活跃规格文档中任何反汇编地址或逆向实证措辞都属"拿逆向当依据"，一律检出。
+    # 裸反汇编地址：排除掩码/EGL错误码/版本号等合法 0x 常量
+    r"(?<![0-9a-fA-F_])0x[0-9a-f]{5,}(?![0-9a-fA-F_])"  # 5位+才是反汇编地址；4位多为EGL码/掩码
+    r"|反汇编|逆向驱动|逆向实证|逆向证据|实证行为"
+    r"|以原版\s*0x|原版\s*0x[0-9a-f]{4,}\s*反汇编"
+    r"|game_logic\.c[:：]|jq_rs_rules\.[ch]|jq_rodata_plain|C\s*基准"
+    r"|32\s*位翻译体\s*R-\d|原版\s*inc:\d|render\.c:\d+|ui_menu\.c:\d+"
+    r"|rules\.c:\d+|main\.c\s*50\s*子|REVERSE_LOG|C\s*版\s*B01-")
 # ③ 空实现
 EMPTY_IMPL = re.compile(r"^\s*let _ = \w+;\s*$")
 
@@ -50,7 +55,7 @@ def scan():
         "BUSINESS_RISK_LEDGER.md", "PIPELINE.md", "UI_COMPARE.md", "R-route_reversal.md",
         "AUDIT_CHECKLIST.md", "RS_DELIVERY_CHECKLIST.md", "RUST_IDIOM_REFACTOR.md",
         "FUZZ_PENETRATION.md", "RUST_ANYTHING_POC.md", "FRIDA_DEVICE_PROBE.md",
-        "REVERSE_ARTICLE_NOTES.md",
+        "REVERSE_ARTICLE_NOTES.md", "AUDIT_BUTTONS.md", "UI_SELF_DRAWN_AUDIT.md",
     }
     def is_history_doc(path):
         bn = os.path.basename(path)
@@ -69,6 +74,9 @@ def scan():
                     kind = "历史记录（文档，不阻断）" if is_history_doc(f) else "逆向路径引用"
                     hits.append((rel, i, kind, line.strip()[:100]))
                 elif RE_BASIS.search(line):
+                    # 否定声明（"不认逆向/不依赖逆向/禁止逆向"）是正向纪律宣示，非"拿逆向当依据"
+                    if re.search(r"不认逆向|不依赖逆向|禁止逆向|非逆向|不用逆向|不把逆向|杜绝逆向|删除逆向|已删逆向|逆向资料不得|逆向产物（反汇编", line):
+                        continue
                     kind = "历史记录（文档，不阻断）" if is_history_doc(f) else "逆向产物当决策依据"
                     hits.append((rel, i, kind, line.strip()[:100]))
                 elif base == RUST and EMPTY_IMPL.match(line):

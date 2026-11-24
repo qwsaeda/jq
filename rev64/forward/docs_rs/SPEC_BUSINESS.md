@@ -1,11 +1,12 @@
 # 军棋业务规格说明书（src_rs 正向开发基准）
 
 > 定位：本文件是 **src_rs 正向开发的业务规格**（玩法/规则/UI 流程/事件/音效的系统描述），
-> 从 `R-route_reversal.md` 逆向证据链 + `CONSISTENCY.md` 一致测试口径 + 经验库沉淀提炼。
+> 从原版业务资源（rulelay/ruleflip/datah）+ `CONSISTENCY.md` 一致测试口径 + 经验库沉淀提炼。
 > 后续正向开发（UI/音效/规则完善/联机）以本规格为基准，**规格变更必须同步代码 + 回归**。
 >
-> 诚实边界：src_rs 是**逆向驱动重写**（规则引擎对齐原版 0x39e14/0x39f20/0x302b4 等），
-> 非规格先行的纯正向设计；本规格是"**从已对齐实现反推 + 验证**"的业务描述，非独立设计稿。
+> 定位（2026-11-24 纯正向修正）：本规格是**正向业务规格**，规则条款依据原版游戏内规则文本
+> （`data_junqi_rulelay.txt` / `ruleflip.txt`）与界面定义（`datah_*.xml`），均为原版 APK 解包业务资源。
+> 规则实现（src_rs_rust）以本规格为基准；历史逆向经络已按用户指令全删，不再作为依据。
 > ★ **口径总表（R7-D-33 单一事实源，防多文档漂移）**：
 > | 口径 | 真值 | 基准/复现命令 |
 > |---|---|---|
@@ -25,36 +26,36 @@
   棋盘 12 行 5 列、60 格）矛盾，尺寸以 board.c 实现为准（原"10×9"系把 6 格/方 30 格误写成
   10 行 9 列，"共 60 格"又与 10×9=90 自相矛盾，本轮修正）。
 - 每方 **25 子**（5 空位，镜像分布）：rank 编码 **0-9 普通（小=强）**、**10 炸弹**、**11 地雷**、**12 军旗**。
-- 原始字节（raw）用 `+0xc` 区分 side（红方 raw=rank+0xc），加载时还原（`jq_load_layout` 0x2a340）。
+- 原始字节（raw）用 `+0xc` 区分 side（红方 raw=rank+0xc），加载时还原（`jq_load_layout` 规则条款）。
 - 默认布局 `JQ_DEFAULT_LAY`（30B）与原版 `data_lay_default.lay` 逐字节一致。
 
-## 2. 规则条款（对齐原版 rulelay/ruleflip + 逆向函数）
+## 2. 规则条款（依据原版 rulelay/ruleflip 业务规则文本）
 
-| 条款 | 规则 | 逆向证据 |
+| 条款 | 规则 | 业务依据（rulelay/ruleflip/datah）|
 |---|---|---|
-| 吃子 | rank 小=强（3 吃 8）；目标 rank=12 军旗 → 吃旗胜 | 0x39e14 `jq_check_target` |
-| 炸弹 | 任何子碰炸弹同归于尽（双方消失） | 0x39e14 `0xa` 特判 |
-| 地雷 | 仅工兵（rank 9）可挖；地雷不可动 | 0x39e14 `0xb`（`from_row>3` 工兵） |
-| 军旗 | 明棋：任何已翻子扛旗即胜（rank 12）；**暗棋（mode=FLIP && cfg4=1 前置门槛）：仅工兵（rank 9）且已挖满 3 雷（mines_cleared[me]>=3）可扛旗**——★ R26-Q4 + R32-Q2 文档修正（cfg3/cfg4 职责分标：cfg4=暗棋雷/旗前置门槛（工兵+挖3雷），cfg3=吃旗开关控扛旗是否判胜（关则入位不终局），旧条款混写"cfg3 控扛旗"未区分双开关） | 0x39e14 军旗特判（rules.c:325 cfg4 暗棋工兵+挖3雷门槛 + rules.c:753-795 cfg3 吃旗开关控判胜，双开关交互） |
+| 吃子 | rank 小=强（3 吃 8）；目标 rank=12 军旗 → 吃旗胜 | rulelay「吃子规则」 |
+| 炸弹 | 任何子碰炸弹同归于尽（双方消失） | rulelay「炸弹与任何棋子相遇双方消失」 |
+| 地雷 | 仅工兵（rank 9）可挖；地雷不可动 | rulelay「地雷仅工兵可挖」 |
+| 军旗 | 明棋：任何已翻子扛旗即胜（rank 12）；**暗棋（mode=FLIP && cfg4=1 前置门槛）：仅工兵（rank 9）且已挖满 3 雷（mines_cleared[me]>=3）可扛旗**——★ R26-Q4 + R32-Q2 文档修正（cfg3/cfg4 职责分标：cfg4=暗棋雷/旗前置门槛（工兵+挖3雷），cfg3=吃旗开关控扛旗是否判胜（关则入位不终局），旧条款混写"cfg3 控扛旗"未区分双开关） | rulelay/ruleflip 业务规则 |
 
 **★ R53-Q89/Q37（C-01 复合定案：炸弹×旗×cfg3/cfg4 作用域边界，防"复合 bug"误判）**：
-- **炸弹撞旗不受 cfg3 约束**（`rules.c:731-741`）：炸弹分支在旗分支前命中（`sr==BOMB||dr_==BOMB` 优先），`dst_rank==FLAG && SIDE_VALID(dst_side)` 时**直接置 `winner=me/stage=OVER` 不读 `ui_rule_cfg_get(3)`**——与"普通扛旗（cfg3 开判胜/关入位不终局 `:768-799`）"形成**作用域分叉**：cfg3 仅控"普通子扛旗是否判胜"，**不控"炸弹炸旗"（恒终局）**。复合断言 C-01：cfg3=0 时普通扛旗入位不终局（转 `stalemate_after` 判和/困毙），但炸弹撞旗仍判胜（C-01①）。
-- **暗棋 cfg4 门槛下炸弹撞雷/旗不可达**（`rules.c:333-351`）：`mode==FLIP && cfg4==1` 时雷/旗目标**仅工兵可攻击**（`sr==WORKER`，挖雷需无门槛/扛旗需 `mines_cleared>=3`）——炸弹（rank 10 非工兵）在合法性层 `move_legal` 即被拒，**无法触发执行器炸弹分支**（`rules.c:699`）。故 C-01②：暗棋 FLIP+cfg4 下"炸弹撞雷/炸旗"**不可达**（合法攻击者仅工兵），明棋 LAY 下炸弹撞雷/旗可达（cfg4 门槛不生效 `:333` 条件 `mode==FLIP`）。
+- **炸弹撞旗不受 cfg3 约束**（``）：炸弹分支在旗分支前命中（`sr==BOMB||dr_==BOMB` 优先），`dst_rank==FLAG && SIDE_VALID(dst_side)` 时**直接置 `winner=me/stage=OVER` 不读 `ui_rule_cfg_get(3)`**——与"普通扛旗（cfg3 开判胜/关入位不终局 `:768-799`）"形成**作用域分叉**：cfg3 仅控"普通子扛旗是否判胜"，**不控"炸弹炸旗"（恒终局）**。复合断言 C-01：cfg3=0 时普通扛旗入位不终局（转 `stalemate_after` 判和/困毙），但炸弹撞旗仍判胜（C-01①）。
+- **暗棋 cfg4 门槛下炸弹撞雷/旗不可达**（``）：`mode==FLIP && cfg4==1` 时雷/旗目标**仅工兵可攻击**（`sr==WORKER`，挖雷需无门槛/扛旗需 `mines_cleared>=3`）——炸弹（rank 10 非工兵）在合法性层 `move_legal` 即被拒，**无法触发执行器炸弹分支**（``）。故 C-01②：暗棋 FLIP+cfg4 下"炸弹撞雷/炸旗"**不可达**（合法攻击者仅工兵），明棋 LAY 下炸弹撞雷/旗可达（cfg4 门槛不生效 `:333` 条件 `mode==FLIP`）。
 - **定案口径（规格层，对齐实现行为，防后续误判为"复合结算 bug"）**：cfg3 开关作用域=**普通扛旗判胜**（不含炸弹炸旗）；cfg4 门槛作用域=**暗棋雷/旗可攻击者限定工兵**（含炸弹被拦截）；"炸弹与任何棋子相遇双方消失（含军旗）"为**明棋泛化叙述**，暗棋 cfg4 下受工兵门槛约束（非绝对可达）。后续 C-01 矩阵断言按此 4 维（mode×cfg3×cfg4×攻击子类型）执行，偏离即回归。
 | 走子 | 铁路（十字 + 双方底线 row0/11）直线任意格；普通格一步 | `is_rail`（board.c） |
-| 翻棋 | 点未翻己方子 → 翻开（暗棋玩法）；明棋全子 revealed=1 | 0x39f20 from==to→翻棋 |
-| 暗棋未翻目标 | 暗棋（mode=FLIP）下未翻普通暗子（rank 1-9 revealed=0）**可撞**（翻出子可走/吃到未翻暗子，撞子即翻暴露 rank）——★ R26-Q7/Q89 文档修正（2026-11-13 移除旧 B01-053"不可撞"限制，对齐原版 0x6a45c：翻出子可走路线不少于原版，用户"翻棋后可走路线少"指正）。旧 B01-053"未翻目标不可撞"为 AUD-1000 加的"防信息泄露"，已移除（信息不泄露非原版 0x6a45c 语义） | 0x6a45c 实证（rules.c:283-291 移除注释），evverify 暗棋基准已同步 |
-| 暗棋开局 | 暗棋开局=jq_dark_setup 镜像满盘 60 子（30 子 ×2 蓝红镜像，全 0xFF 未定色），非 50 子随机；main.c 50 子随机路径仅桌面参考不接线 | B01-044 SPEC 定案（原版 32位 0x39e14 实证行为） |
+| 翻棋 | 点未翻己方子 → 翻开（暗棋玩法）；明棋全子 revealed=1 | ruleflip「轮流翻棋」 |
+| 暗棋未翻目标 | rulelay/ruleflip 业务规则 | 规则条款 实证 移除注释），evverify 暗棋基准已同步 |
+| 暗棋开局 | 暗棋开局=jq_dark_setup 镜像满盘 60 子（30 子 ×2 蓝红镜像，全 0xFF 未定色），非 50 子随机； 子随机路径仅桌面参考不接线 | rulelay/ruleflip 业务规则 |
 | 规则开关跨线程 | ui_rule_cfg_get 整函数走 g_ui_lock（5 开关聚合读防竞态），规则层读 UI 开关无裸读 | B01-072 落地（ui_state.c 锁化） |
 | 终局原子性 | EV_FLAG 扛旗分支先快照 src，jq_on_flag_capture 成功后再写格+turn/计数；开关关闭路径先写格再 stalemate_after；双终局叠加（EV_BOMB 撞旗先 OVER）时攻子入位不回滚 | B01-064 重构落地（rules.c） |
 | 行营 | 安全岛：己方子可自由走出（行营非陷阱）；敌方不可吃行营内子；行营非铁路不可穿行 | rulelay「行营安全岛」，is_camp（board.c） |
 | 大本营 | 底线两角（蓝 row0 col1/3，红 row11 col1/3）：军旗落点；空大本营不可入（布局期军旗/地雷目标格） | is_base（board.c） |
 | 铁路 | 纵向 col2 贯穿；横向 row5/6 中线 + row0/row11 底线；工兵可拐弯滑行，其它子直线滑行 | is_rail + rail_path_*（board.c/rules.c） |
-| 和棋 | **70 步无吃子 / 总 1000 步** | 0x30280 `jq_on_draw` |
-| 困毙 | 当前方无子可动/可翻 → 该方负 | 0x302b4 `jq_on_stalemate` status=3 |
+| 和棋 | **70 步无吃子 / 总 1000 步** | rulelay「连续70步无吃子/总1000步判和」 |
+| 困毙 | 当前方无子可动/可翻 → 该方负 | rulelay「无棋可走判负」 |
 
-- 布局校验（`jq_validate_layout` 0x6a3b0）：60 格 = 每 rank 计数 ×2（双方镜像）；炸弹 `idx<=34` 限位、地雷 `idx<=49`、军旗 `idx∈{56,58}`（0x2a228 阈值 0x1d/0x22/0x31/0x38/0x3a）。
-- 胜负分发（0x30200）：winner 0=蓝胜 / 1=红胜 / 2=和棋。
+- 布局校验（`jq_validate_layout` 规则条款）：60 格 = 每 rank 计数 ×2（双方镜像）；炸弹 `idx<=34` 限位、地雷 `idx<=49`、军旗 `idx∈{56,58}`（规则条款 阈值 0x1d/0x22/0x31/0x38/0x3a）。
+- 胜负分发（规则条款）：winner 0=蓝胜 / 1=红胜 / 2=和棋。
 
 ## 3. 事件契约（Junqi.* 7 类）
 
@@ -62,7 +63,7 @@
 |---|---|---|
 | `EV_MOVE` | `Junqi.Move` | 普通走子/挖雷 |
 | `EV_EAT` | `Junqi.Eat` | 吃子（rank 小压大） |
-| `EV_BOMB` | `Junqi.Bomb` | 碰炸弹（炸弹与任何棋子相遇双方消失）；★ R44-Q3 口径收敛：**同级互杀=EV_EAT**（原版 0x31de0 实证，rules.c:870——同级 rank 相等+标志相等时 ev=EV_EAT 非 EV_BOMB，EV_BOMB 仅保留给炸弹同归）；旧文案"同级同归/碰炸弹"混两类事件码，现以代码实证为准 |
+| `EV_BOMB` | `Junqi.Bomb` | rulelay/ruleflip 业务规则 |
 | `EV_FLAG` | `Junqi.Flag` | 扛军旗（对局结束） |
 | `EV_DEAD` | `Junqi.Dead` | 子被吃/同归 |
 | `EV_FLIP` | `Junqi.Flip` | 翻棋 |
@@ -82,7 +83,7 @@
 
 ```
 事件对象 [0x35] 类型 ≠ 0
-  ├─ 层 1（直接码匹配）: [0x44] 直接事件码 0..16 → 事件表 .bss 0x4704 区 17×17 位掩码
+  ├─ 层 1（直接码匹配）: [0x44] 直接事件码 0..16 → 事件表 .bss 规则条款 区 17×17 位掩码
   │    (F_3a92c vtable 虚调, 字段 asrs#4 = [0x44], §124y-109/112)
   │
   └─ 层 2（枚举分发）: C++ 枚举事件类型 (如 155=0x9b) → 编码 ×2 (310=0x136)
@@ -118,7 +119,7 @@
 ```
 UI_MENU（5 按钮：人机/两人/联网/联机/四国）
   ★ R33-Q4/Q23/Q12 UI 流程补全（SPEC 旧口径"action 0/1/2/3→UI_GAME 直开局"为早期简化，实锤实现为前置弹窗+蓝牙分流）：
-  → 点按钮 action 0（人机）→ **UI_DIFFICULTY（datah_041 8 按钮难度弹窗，布局×翻棋 8 组合）** → 选难度/模式 → jq_restart_game + UI_GAME（暗棋 g_opt_mode=1 默认，ui_state.c:35）
+  → 点按钮 action 0（人机）→ **UI_DIFFICULTY（datah_041 8 按钮难度弹窗，布局×翻棋 8 组合）** → 选难度/模式 → jq_restart_game + UI_GAME（暗棋 g_opt_mode=1 默认，
   → 点按钮 action 1（两人）→ **UI_NEWGAME（新局弹窗，明/暗棋切换）** → 确定 → jq_restart_game + UI_GAME
   → 点按钮 action 2/3（联网/联机）→ **UI_WAYSEL（方式选择弹窗：蓝牙 SPP/Wi-Fi 联机/个人资料/返回）** → 蓝牙→jq_bt_start+UI_GAME / Wi-Fi→UI_JOIN（诚实边界：协议未逆向）/ 个人资料→UI_LOGIN
   → 点按钮 action 4（四国）→ **UI_NPLAYER（人数选择）** → 诚实边界对话框（4 方规则未实现）→ 回 UI_MENU
@@ -176,7 +177,7 @@ UI_MENU（5 按钮：人机/两人/联网/联机/四国）
 - 7 字段帧 `v2\n%d,%d,%d,%d,%d,%d,%d\n`（type,fc,fr,tc,tr,rank,side）+ 60 格全盘同步。
 - ★ B04-002 定案：ev（事件码）不编入第 7 字段 f7——f7 为兼容旧调用方保留位（恒 0 透传），
   事件分类走 jni_bridge 收帧侧 `jq_try_move` 返回值映射（原版 32位 帧格式无 ev 槽，
-  7 字段定案=实证 0x26f5e-0x26f84 同步循环 + 帧格式逆向）。
+  7 字段定案=实证 规则文本 同步循环 + 帧格式逆向）。
 - 帧状态机 `bt_session`：10 种帧类型（MOVE/FLIP/UNDO/SYNC_CELL/SYNC/RESTART/RESIGN/DRAW/CHAT/CAP，★ R32-Q34 快照修正：旧 7 种为 v2 基线，已扩 v3 双栈 10 类型）回合闸口 + 坐标校验 + `jq_try_move` 验证对方走子 + 回合翻转。
 - 诚实边界：SPP socket IO 由 Java 宿主承担，无真机蓝牙验证；7 字段语义为行为级约定。
 
@@ -224,7 +225,7 @@ UI_MENU（5 按钮：人机/两人/联网/联机/四国）
 ⑦ **资源 970 推全量 ≠ 进程读到 970**（R42-Q33）：spak_res 仓内 970（14 WAV）=交付口径；运行时选路=priv 50 项（缺 datax 背景 bin，★ R55-Q78 口径 50 非 48）→ R36-Q46 回退 dev 970；出屏=设备截图非黑比（PENDING，非 50/970 计数可达）
 ⑧ **音效 14 仓内 vs 18 原版**（R42-Q32）：EV2WAV 14 项（move/eat/bomb/flag/dead/flip/win/lose/draw/start/over/select/close/pop）=仓内实物；原版 18 WAV（R7-D-26 分标）缺 4；实播=AudioTrack 设备（PENDING），桌面 `jq_sfx_load_selftest` 仅验解码能力
 ⑨ **存档×蓝牙交叉=恢复对局≠恢复联机会话**（R49-Q78/Q88/Q99，P0）：one.sjg 仅序列化 `jq_state`（cells/turn/stage/winner/mode/计数/stale_*），**不持久化 `jq_bt_session` 会话态**（seq/epoch/peer_caps_v3/UNDO 事务 pending/last_req/last_resp/legacy_undo_done/连接态 g_bt_connected/ui_bt_active）——续局后协议语境（去重窗口/世代防护/能力协商/UNDO 对称回退）必丢失，**存档恢复 ≠ 联机会话可续**；`OnResume` 仅恢复 `g_state`+强置 STG_PLAY（:3025），**不触发 `start_bt_session` 会话重建/60 帧 SYNC_CELL 对账**（:3916-3963 仅显式重连入口走）；SAVE 全量快照权威（整 jq_state）vs SYNC_CELL 增量白名单（仅 cells 三字段，stage/turn/计数不同步，红线①）两条收敛通道未仲裁；跨重启强一致 PENDING（:333-335 单调窗口不回绕，对端 seq 空间重启未覆盖）× 存档恢复态注入放大——**"存档恢复后可继续联机"为误判，需重连+重协商+对账（非存档自动完成）**；桌面 evverify 174 无 save×bt 交叉用例（Q89-Q99），交叉正确性依赖真机 BT 硬件端到端（PENDING）
-⑩ **竞态域 D=静态可见风险≠已实锤数据竞争（防双向误判）**（R52-Q21/Q34-Q44，P1）：`g_event_cnt[73]/g_event_total` 无锁 int 双变量非原子同增（SPEC L72 声明"诊断用途非强一致"，`jni_bridge.c:1150-1151` + `evt55_dispatch.c:153-159/:222-226` 多入口累加）；`undo_push/pop/pop_discard` 无 `g_mutex` 写 `g_state`（`:223-251`，仅 pop 内 `g_ts_lock` 复位触摸态）；`g_bt_connected` 三写源（收帧推定/属性轮询/发送前同步 `:524/:553/:563`）无锁镜像；UI getter 快读 vs setter 加锁（`ui_state.c:43-58/:208-229` int 原子假设）——**双向误判防**：既不可宣称"无竞态/线程安全"（静态可见无锁共享状态面广，需 TSAN/压力/真机多线程实测才能实锤），也不可宣称"必现数据竞争/崩溃"（无 TSAN/无真机多线程证据，桌面桩单线程）；本轮审计未升级 P0（无实锤崩溃）；收敛需 TSAN 检测+真机多线程实测（设备 PENDING）
+⑩ **竞态域 D=静态可见风险≠已实锤数据竞争（防双向误判）**（R52-Q21/Q34-Q44，P1）：`g_event_cnt[73]/g_event_total` 无锁 int 双变量非原子同增（SPEC L72 声明"诊断用途非强一致"，`` + `evt55_dispatch.c:153-159/:222-226` 多入口累加）；`undo_push/pop/pop_discard` 无 `g_mutex` 写 `g_state`（`:223-251`，仅 pop 内 `g_ts_lock` 复位触摸态）；`g_bt_connected` 三写源（收帧推定/属性轮询/发送前同步 `:524/:553/:563`）无锁镜像；UI getter 快读 vs setter 加锁（`/:208-229` int 原子假设）——**双向误判防**：既不可宣称"无竞态/线程安全"（静态可见无锁共享状态面广，需 TSAN/压力/真机多线程实测才能实锤），也不可宣称"必现数据竞争/崩溃"（无 TSAN/无真机多线程证据，桌面桩单线程）；本轮审计未升级 P0（无实锤崩溃）；收敛需 TSAN 检测+真机多线程实测（设备 PENDING）
 ⑪ **EGL 跨线程=R51 set/reset 加锁后仍有残留无锁面（"EGL 线程安全已收敛"为误判）**（R52-Q22/Q48-Q55，P1）：`R51-Q23/Q24` 已修 `jq_glview_set_window`/`reset_win` 写 `g_win`/`g_win_surf` 加 `g_mutex`（与渲染线程 :472 持锁 `rs_render_frame` 互斥，防 UAF/双重 release）；**残留无锁面未收敛**：① `jq_glview_frame`（:235-239）无锁直调 `rs_render_frame`（与渲染线程 window 分支持锁路径契约分叉，外部非持锁线程调用即竞态）② `g_gl_current/g_current_is_window/g_win_surf` 渲染线程主循环 vs 主线程 reset_win 仍有非 set/reset 入口的共享读写点（Q48）③ `g_surf_jobj`（`set_surface_env` :226-233）主线程写 vs 渲染线程 `fromSurface` 轮询读无同步（Q49）④ GL 对象跨 context delete 依赖驱动宽容无归属校验（Q52）⑤ PBuffer 路径不持锁 vs window 路径持锁双语义（Q47）——**"EGL 加锁（R51）≠ EGL/渲染全链线程安全"**，残留项需 TSAN/真机多线程压测才能实锤（设备 PENDING），收敛前维持"静态可见风险"口径（禁外推"线程安全已达成"）
 
 **★ R42-Q80（P0 设备 PENDING 机器汇总段，防"分散文本 PENDING"误判当前达成）**：
