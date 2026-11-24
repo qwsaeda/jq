@@ -135,6 +135,28 @@ mod android_impl {
     static G_MOVES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     /// 选中格（审计 A8：替代 static mut SEL，避免竞态）
     static G_SEL: Mutex<Option<usize>> = Mutex::new(None);
+    /// ★ 吃子/翻棋动画：最近一次事件的落点格 + 时间戳（ms），供渲染帧画过渡反馈。
+    ///   cell=-1 表示无；时间戳用 SystemTime 毫秒（动画窗口 260ms）。
+    static G_FX_CAPTURE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+    static G_FX_CAPTURE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    static G_FX_FLIP: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+    static G_FX_FLIP_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    #[inline]
+    fn fx_now_ms() -> u64 {
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64).unwrap_or(0)
+    }
+    /// 吃子/走子动画打点（落点 cell）；翻棋动画打点（翻的格）
+    #[inline]
+    fn fx_capture(cell: usize) {
+        G_FX_CAPTURE.store(cell as i32, std::sync::atomic::Ordering::Release);
+        G_FX_CAPTURE_MS.store(fx_now_ms(), std::sync::atomic::Ordering::Release);
+    }
+    #[inline]
+    fn fx_flip(cell: usize) {
+        G_FX_FLIP.store(cell as i32, std::sync::atomic::Ordering::Release);
+        G_FX_FLIP_MS.store(fx_now_ms(), std::sync::atomic::Ordering::Release);
+    }
 
     /// 对局三态合一（Rust 规范化：Mutex 把"锁 + 数据"合一，替代 G_LOCK + 3 个 static mut）。
     /// 与旧实现等价：同一把锁串行化、首次访问懒初始化三态。
@@ -375,8 +397,21 @@ mod android_impl {
     }
 
     /// ★ 审计 A10：快照同时返回屏态（渲染按 ui.screen 分屏合成）
-    pub fn board_snapshot() -> Option<(State, ui::Screen, evt::EventCounter)> {
-        with_lock(|st, u, c| Some((st.clone(), u.screen, evt::EventCounter { by_code: c.by_code, total: c.total })))
+    pub fn board_snapshot() -> Option<(State, ui::Screen, evt::EventCounter, crate::asset::UiFx)> {
+        let fx = crate::asset::UiFx {
+            sel: G_SEL.lock().ok().and_then(|g| *g),
+            capture_cell: {
+                let v = G_FX_CAPTURE.load(std::sync::atomic::Ordering::Acquire);
+                if v >= 0 { Some(v as usize) } else { None }
+            },
+            capture_ms: G_FX_CAPTURE_MS.load(std::sync::atomic::Ordering::Acquire),
+            flip_cell: {
+                let v = G_FX_FLIP.load(std::sync::atomic::Ordering::Acquire);
+                if v >= 0 { Some(v as usize) } else { None }
+            },
+            flip_ms: G_FX_FLIP_MS.load(std::sync::atomic::Ordering::Acquire),
+        };
+        with_lock(|st, u, c| Some((st.clone(), u.screen, evt::EventCounter { by_code: c.by_code, total: c.total }, fx)))
     }
 
     #[allow(non_snake_case)]
@@ -1092,12 +1127,13 @@ mod android_impl {
                             if rules::flip(st, cell) {
                                 cnt.record(crate::state::Ev::Flip);
                                 g.rp.record(from, cell, true); // ★ F2 复盘记录翻棋步
+                                fx_flip(cell); // ★ 翻棋动画打点
                                 Some(crate::state::Ev::Flip)
                             } else { None }
                         } else {
                             // 异格走子（经 rules::try_move 统一规则引擎）
                             match rules::try_move(st, from, cell) {
-                                Ok(e) => { cnt.record(e); g.rp.record(from, cell, false); Some(e) }
+                                Ok(e) => { cnt.record(e); g.rp.record(from, cell, false); fx_capture(cell); Some(e) }
                                 Err(_) => None,
                             }
                         };
@@ -1112,11 +1148,13 @@ mod android_impl {
                                         if rules::flip(st, mv.from) {
                                             cnt.record(crate::state::Ev::Flip);
                                             g.rp.record(mv.from, mv.from, true); // ★ F2 AI 翻棋步
+                                            fx_flip(mv.from); // ★ AI 翻棋动画打点
                                             ai_ev = Some(crate::state::Ev::Flip);
                                         }
                                     } else if let Ok(aev) = rules::try_move(st, mv.from, mv.to) {
                                         cnt.record(aev);
                                         g.rp.record(mv.from, mv.to, false); // ★ F2 AI 走子步
+                                        fx_capture(mv.to); // ★ AI 吃子动画打点
                                         ai_ev = Some(aev);
                                     }
                                 }

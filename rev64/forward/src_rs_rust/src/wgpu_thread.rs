@@ -228,7 +228,9 @@ mod imp {
                     s
                 };
                 let rgba = {
-                    let (board, screen, stats) = match crate::jni::board_snapshot() { Some(b) => b, None => return };
+                    let (board, screen, stats, fx) = match crate::jni::board_snapshot() { Some(b) => b, None => return };
+                    // ★ 用户 2026-11-24：设置 UI 视觉反馈（选中高亮/吃子/翻棋动画）供 build_scene 读取
+                    crate::asset::set_ui_fx(fx);
                     // ★ GPU 优先：wgpu render pass 直接按 quad 列表画棋盘/棋子/UI；
                     //   任一帧失败则降级 CPU 合成并落 jq.gpu_state，判据据此区分真 GPU 出屏与兜底。
                     match gpu.as_mut().and_then(|g| {

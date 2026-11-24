@@ -54,6 +54,57 @@ pub(crate) enum Tex {
     White,
 }
 
+/// ★ 用户 2026-11-24 质问"选中棋子没有选中效果/吃子没动画"：UI 视觉反馈状态。
+///   由 jni.rs 帧快照构造，渲染层据此画选中高亮框 + 吃子闪烁动画。
+#[derive(Clone, Copy, Debug, Default)]
+pub struct UiFx {
+    /// 当前选中格（G_SEL），None=无选中
+    pub sel: Option<usize>,
+    /// 最近一次吃子落点格 + 时间戳（ms），渲染据此画短暂过渡动画
+    pub capture_cell: Option<usize>,
+    pub capture_ms: u64,
+    /// 最近一次翻棋格 + 时间戳（ms），翻棋也要视觉反馈
+    pub flip_cell: Option<usize>,
+    pub flip_ms: u64,
+}
+
+// 全局 UI 视觉反馈快照（渲染线程每帧从 jni::board_snapshot 设置，build_scene 读取）。
+// 用 atomic 而非改 build_scene 签名——避免波及 CPU/GPU 全部测试调用点。
+static FX_SEL: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+static FX_CAPTURE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+static FX_CAPTURE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static FX_FLIP: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+static FX_FLIP_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// 渲染线程每帧设置 UI 视觉反馈（选中/吃子/翻棋动画）。
+pub fn set_ui_fx(fx: UiFx) {
+    use std::sync::atomic::Ordering::Relaxed;
+    FX_SEL.store(fx.sel.map(|v| v as i32).unwrap_or(-1), Relaxed);
+    FX_CAPTURE.store(fx.capture_cell.map(|v| v as i32).unwrap_or(-1), Relaxed);
+    FX_CAPTURE_MS.store(fx.capture_ms, Relaxed);
+    FX_FLIP.store(fx.flip_cell.map(|v| v as i32).unwrap_or(-1), Relaxed);
+    FX_FLIP_MS.store(fx.flip_ms, Relaxed);
+}
+#[inline]
+fn ui_sel() -> Option<usize> {
+    let v = FX_SEL.load(std::sync::atomic::Ordering::Relaxed);
+    if v >= 0 { Some(v as usize) } else { None }
+}
+/// 动画强度 0.0..1.0（260ms 窗口内递减）；None=无动画
+#[inline]
+fn ui_anim(cell: usize, cell_atomic: &std::sync::atomic::AtomicI32, ms_atomic: &std::sync::atomic::AtomicU64) -> Option<f32> {
+    use std::sync::atomic::Ordering::Relaxed;
+    if cell_atomic.load(Relaxed) != cell as i32 { return None; }
+    let t = ms_atomic.load(Relaxed);
+    if t == 0 { return None; }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64).unwrap_or(t);
+    let dt = now.saturating_sub(t);
+    const WINDOW_MS: u64 = 320;
+    if dt >= WINDOW_MS { return None; }
+    Some(1.0 - dt as f32 / WINDOW_MS as f32)
+}
+
 /// 绘制目标抽象：CPU 像素合成器 / GPU quad 收集器都实现它。
 /// 所有坐标均为画布像素（当前 450×800），720×1280 基准坐标由 build_scene 负责换算。
 #[allow(clippy::too_many_arguments)] // 纹理矩形 blit 固有 9 参数（src/dst/UV/tint）
@@ -471,6 +522,39 @@ mod imp {
                             else if c.side == crate::state::SIDE_RED { subrow } else { 3 + subrow };
                         let uv_h = if hidden { cell_h.saturating_sub(3) } else { cell_h };
                         t.piece(hidden, sc, sr, cell_w, cell_h, uv_h, cx, cy, pw, ph, base);
+
+                        // ★ 用户 2026-11-24：选中棋子要有选中效果——半透明青色高亮框（画在棋子外圈）。
+                        let idx = device_row * 5 + col;
+                        if super::ui_sel() == Some(idx) {
+                            let bx0 = (cx - pw as f32 * 0.5 - 4.0) as usize;
+                            let by0 = (cy - ph as f32 * 0.5 - 4.0) as usize;
+                            let bw = pw + 8; let bh = ph + 8;
+                            // 四边描边（上/下/左/右各 4px），青色半透明
+                            let edge = 4usize;
+                            let glow = [80u8, 230, 255, 200];
+                            t.fill(bx0, by0, bw, edge, glow);
+                            t.fill(bx0, by0 + bh - edge, bw, edge, glow);
+                            t.fill(bx0, by0, edge, bh, glow);
+                            t.fill(bx0 + bw - edge, by0, edge, bh, glow);
+                        }
+                        // ★ 吃子/翻棋过渡动画（320ms 窗口）：被吃格画收缩的橙色光圈，翻棋格画白色闪光
+                        let dx0 = (cx - pw as f32 * 0.5) as usize;
+                        let dy0 = (cy - ph as f32 * 0.5) as usize;
+                        if let Some(a) = super::ui_anim(idx, &super::FX_CAPTURE, &super::FX_CAPTURE_MS) {
+                            let e = ((1.0 - a) * 14.0) as usize; // 光圈从外收缩
+                            let glow = [255u8, 180, 60, (a * 255.0) as u8];
+                            let pad = 6usize;
+                            let ex0 = dx0.saturating_sub(pad); let ey0 = dy0.saturating_sub(pad);
+                            let ew = pw + pad * 2; let eh = ph + pad * 2;
+                            t.fill(ex0, ey0, ew, e.max(2), glow);
+                            t.fill(ex0, ey0 + eh - e.max(2), ew, e.max(2), glow);
+                            t.fill(ex0, ey0, e.max(2), eh, glow);
+                            t.fill(ex0 + ew - e.max(2), ey0, e.max(2), eh, glow);
+                        }
+                        if let Some(a) = super::ui_anim(idx, &super::FX_FLIP, &super::FX_FLIP_MS) {
+                            let glow = [255u8, 255, 220, (a * 200.0) as u8];
+                            t.fill(dx0, dy0, pw, ph, glow); // 翻棋瞬间白闪（渐隐）
+                        }
                     }
                 }
             }
@@ -772,5 +856,39 @@ mod icon_hit_tests {
         assert!(in_undo(620.0, 750.0), "真机悔棋坐标必须命中");
         assert!(!in_undo(274.0, 1383.0), "蓝方棋子区不得命中");
         assert!(!in_undo(77.0, 577.0), "红方棋子区不得命中");
+    }
+}
+
+#[cfg(test)]
+mod ui_fx_tests {
+    use super::*;
+    use crate::ui::Screen;
+
+    fn compose_with(fx: UiFx) -> Vec<u8> {
+        set_ui_fx(fx);
+        let st = crate::gametest::make_flip_layout();
+        compose_board_rgba(900, 1600, Some(&st), Screen::Game, None)
+    }
+
+    #[test]
+    fn selected_cell_has_highlight_feedback() {
+        // ★ 用户 2026-11-24："选中棋子没有选中效果"——选中格必须画出可见高亮
+        let base = compose_with(UiFx::default());
+        let cell = 0usize; // make_flip_layout cell0 非空
+        let sel = compose_with(UiFx { sel: Some(cell), ..Default::default() });
+        let diff = base.iter().zip(sel.iter()).filter(|(a, b)| a != b).count();
+        assert!(diff > 100, "选中高亮像素差异应显著，实际 {}", diff);
+    }
+
+    #[test]
+    fn capture_and_flip_animate() {
+        // ★ 用户 2026-11-24："吃子没动画，直接消失"——吃子/翻棋必须有可见过渡反馈
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+            .unwrap().as_millis() as u64;
+        let base = compose_with(UiFx::default());
+        let fx = UiFx { capture_cell: Some(0), capture_ms: now, flip_cell: Some(1), flip_ms: now, sel: None };
+        let anim = compose_with(fx);
+        let diff = base.iter().zip(anim.iter()).filter(|(a, b)| a != b).count();
+        assert!(diff > 100, "吃子/翻棋动画像素差异应显著，实际 {}", diff);
     }
 }
