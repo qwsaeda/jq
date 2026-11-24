@@ -251,7 +251,7 @@ mod imp {
             Tex::NewGameText => || decode_png(include_bytes!("../assets/newgame_text_atlas.png")),
             Tex::ExitText => || decode_png(include_bytes!("../assets/exit_text_atlas.png")),
             Tex::SoundText => || decode_png(include_bytes!("../assets/sound_text_atlas.png")),
-            Tex::DlgBatchText => || decode_png(include_bytes!("../assets/dlg_d001_text.png")),
+            Tex::DlgBatchText => || decode_png(include_bytes!("../assets/forward_text_atlas.png")),
             Tex::GameInfoText => || decode_png(include_bytes!("../assets/gameinfo_text_atlas.png")),
             Tex::BtnNormal => || decode_png(include_bytes!("../assets/btn_normal.png")),
             Tex::BtnPressed => || decode_png(include_bytes!("../assets/btn_pressed.png")),
@@ -443,7 +443,7 @@ mod imp {
         let Some((_, tw, th)) = texture_rgba(Tex::DlgBatchText) else { return };
         let (tw, th) = (*tw as usize, *th as usize);
         if wpx == 0 || hpx == 0 || tw == 0 || th == 0 { return; }
-        let rh = th / 5; // 裁剪版图集 5 行（行高 40，自原版共用图集行 2-6 裁出）
+        let rh = th / 24; // 正向界面文字图集 24 行（自原版共用图集裁出，gen_forward_text_atlas.py）
         let sy0 = row * rh;
         if sy0 + rh > th { return; }
         let scale = target_h / hpx as f32;
@@ -664,10 +664,12 @@ mod imp {
                     rows.push((r + 1, 235.0, y + 23.0, 140.0, 46.0)); // 冒号标签（右缘对齐 290）
                     rows.push((5, 450.0, y + 23.0, 100.0, 46.0));     // 开/关（开关中心 x=450）
                 }
-                rows.push((7, 255.0, 816.0, 100.0, 46.0)); // 确定（按钮中心 255,823）
-                rows.push((8, 465.0, 816.0, 100.0, 46.0)); // 取消（按钮中心 465,823）
                 text_rows(t, Tex::GameSetText, th as usize, &rows, &vt);
             }
+            // ★ 用户 2026-11-24：确定/取消按钮文字改用【原版共用图集】（非自烘焙）
+            //   新图集行 9=确定 / 10=取消（原版行 42/43，datah_012 Ok/Cancel）
+            dlg_label(t, 9, 76, 37, 255.0, 816.0, 30.0, &vt);
+            dlg_label(t, 10, 76, 37, 465.0, 816.0, 30.0, &vt);
         }
         // 声音设置 datah_001
         // ★ 用户 2026-11-24 指正"声音设置的UI是你自己设计的屎UI"——按业务规格重做：
@@ -779,10 +781,12 @@ mod imp {
                 // ★ F-01：坐标统一为中心语义（旧左上角值 + dw/2,dh/2；5/6 确定/取消落在按钮中心 255/465）
                 let rows = [(0usize, 360.0f32, 508.0f32, 200.0f32, 46.0f32),
                             (1, 230.0, 563.0, 130.0, 46.0), (2, 230.0, 638.0, 130.0, 46.0),
-                            (3, 455.0, 580.0, 200.0, 46.0), (4, 455.0, 655.0, 200.0, 46.0),
-                            (5, 255.0, 741.0, 100.0, 46.0), (6, 465.0, 741.0, 100.0, 46.0)];
+                            (3, 455.0, 580.0, 200.0, 46.0), (4, 455.0, 655.0, 200.0, 46.0)];
                 text_rows(t, Tex::NewGameText, th as usize, &rows, &vt);
             }
+            // ★ 用户 2026-11-24：确定/取消改用原版共用图集（新行 9/10）
+            dlg_label(t, 9, 76, 37, 255.0, 741.0, 30.0, &vt);
+            dlg_label(t, 10, 76, 37, 465.0, 741.0, 30.0, &vt);
         }
         // 人机难度弹窗 datah_041
         if screen == crate::ui::Screen::Difficulty {
@@ -796,16 +800,21 @@ mod imp {
                 blit_9slice(t, Tex::BtnNormal, dx, dy, dw, dh, 8, 16, 8, 16, [255,255,255,255]);
             }
             if let Some(&(_, _, th)) = texture_rgba(Tex::DiffText) {
-                let mut rows = Vec::new();
-                for r in 0..4usize {
-                    let cy = 527.0 + r as f32 * 75.0; // 原版按钮中心 y（C rs_draw_difficulty 真值）
-                    // ★ F-01：去掉旧 cy-23.0 手工 -dh/2 补偿；x 同样换算成文字中心
-                    //   （区域标签 165→225、布局列 300→350、翻棋列 445→495，与 C 中心一致）
-                    rows.push((r, 225.0, cy, 120.0, 46.0));
-                    rows.push((4, 350.0, cy, 100.0, 46.0));
-                    rows.push((5, 495.0, cy, 100.0, 46.0));
-                }
+                // ★ 用户 2026-11-24：只保留自烘焙的【区域标签】（新手区:/中级区:…，4 行）；
+                //   布局/翻棋按钮文字改用原版共用图集（新行 13=布局 / 12=翻棋）。
+                // ★ text_rows 用 max_row+1 算行高 rh=tex_h/行数：DiffText 共 6 行（4标签+布局+翻棋），
+                //   若只传行 0-3 会算出 rh=276/4=69（实际行高 46）→ 取字时串入下一行 → 标签重影。
+                //   加两个屏外哑行让 max_row=5 → rh=276/6=46 正确。
+                let mut rows: Vec<(usize, f32, f32, f32, f32)> = (0..4usize)
+                    .map(|r| (r, 225.0, 527.0 + r as f32 * 75.0, 120.0, 46.0)).collect();
+                rows.push((5, -9999.0, -9999.0, 1.0, 1.0)); // 哑行，仅撑高 max_row
                 text_rows(t, Tex::DiffText, th as usize, &rows, &vt);
+            }
+            for r in 0..4usize {
+                let cy = 527.0 + r as f32 * 75.0;
+                // 正向文字图集行 12=布局(原版282) / 11=翻棋(原版118)，字形宽高原版实测
+                dlg_label(t, 12, 75, 37, 350.0, cy, 30.0, &vt); // 布局
+                dlg_label(t, 11, 75, 37, 495.0, cy, 30.0, &vt); // 翻棋
             }
         }
         // ★ 复盘控制条 datah_107 真值：
@@ -1015,19 +1024,18 @@ mod ui_fx_tests {
         compose_board_rgba(900, 1600, Some(&st), Screen::Game, None)
     }
 
+    // ★ 三个用例合并成单个 #[test]——UiFx 是全局 atomic，拆成多个测试并行会互相覆盖
+    //   导致全量跑时偶发 FAIL（单独跑 PASS）。顺序执行消除竞态。
     #[test]
-    fn selected_cell_has_highlight_feedback() {
-        // ★ 用户 2026-11-24："选中棋子没有选中效果"——选中格必须画出可见高亮
+    fn ui_fx_all_feedback() {
+        // ① 选中棋子要有选中效果
         let base = compose_with(UiFx::default());
-        let cell = 0usize; // make_flip_layout cell0 非空
+        let cell = 0usize;
         let sel = compose_with(UiFx { sel: Some(cell), ..Default::default() });
         let diff = base.iter().zip(sel.iter()).filter(|(a, b)| a != b).count();
         assert!(diff > 100, "选中高亮像素差异应显著，实际 {}", diff);
-    }
 
-    #[test]
-    fn capture_and_flip_animate() {
-        // ★ 用户 2026-11-24："吃子没动画，直接消失"——吃子/翻棋必须有可见过渡反馈
+        // ② 吃子/翻棋过渡反馈
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
             .unwrap().as_millis() as u64;
         let base = compose_with(UiFx::default());
@@ -1036,24 +1044,17 @@ mod ui_fx_tests {
         let anim = compose_with(fx);
         let diff = base.iter().zip(anim.iter()).filter(|(a, b)| a != b).count();
         assert!(diff > 100, "吃子/翻棋动画像素差异应显著，实际 {}", diff);
-    }
 
-    #[test]
-    fn capture_anim_on_empty_cell() {
-        // ★ 回归用户 2026-11-24 二次指正"吃子无动效"根因：
-        //   吃子后目标格往往为空，旧实现动画画在 `is_empty()→continue` 之后 → 空格跳过 → 动画不显示。
-        //   本测用一个【空格】作 capture_cell，断言仍有可见像素差异。
+        // ③ 空格上的吃子动画（旧 is_empty→continue 吞掉动画的根因回归）
         let mut st = crate::gametest::make_flip_layout();
         let empty_cell = (0..60).find(|&i| st.cells[i].is_empty()).unwrap();
         st.cells[empty_cell] = crate::state::Cell::empty();
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-            .unwrap().as_millis() as u64;
         set_ui_fx(UiFx::default());
         let base = compose_board_rgba(900, 1600, Some(&st), Screen::Game, None);
         set_ui_fx(UiFx { capture_cell: Some(empty_cell), capture_ms: now, ..Default::default() });
         let anim = compose_board_rgba(900, 1600, Some(&st), Screen::Game, None);
         let diff = base.iter().zip(anim.iter()).filter(|(a, b)| a != b).count();
-        assert!(diff > 100,
-                "空格上的吃子动画必须可见（旧 is_empty→continue 吞掉动画），实际差异 {}", diff);
+        assert!(diff > 100, "空格吃子动画必须可见，实际差异 {}", diff);
     }
+
 }
