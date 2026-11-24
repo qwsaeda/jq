@@ -87,13 +87,15 @@ pub const ICON_R: f32 = 35.0;            // 触摸命中半径
 pub const ICON_DRAW_W: f32 = 51.0;       // 绘制宽（720基准，自主设计：略小于命中区，避免图标溢出可点区）
 pub const ICON_DRAW_H: f32 = 48.0;
 
-/// 棋子正面椭圆外形逆平方半径（C piece atlas 真值）。CPU 合成(asset.rs)与 GPU 纹理遮罩(gpu.rs)
-/// 必须共用此常量——ROUND_01 D4-06 抓出旧版两处各写 0.22/0.24 魔数，改一处漏一处。
-pub const PIECE_ELLIPSE_INV_A: f32 = 0.22;
-pub const PIECE_ELLIPSE_INV_B: f32 = 0.24;
+/// ★ 用户 2026-11-24 指正"谁让你设计成椭圆棋子"——原版棋子【不是椭圆】。
+///   实测 piece_atlas.png 每格 53×40 四角全不透明（2120/2120 像素），是矩形渐变块+白字；
+///   旧的 in_piece_ellipse 把我方棋子硬裁成椭圆 = 自创形状，非原版真值。
+///   现改为矩形（恒 true）——棋子按图集原样显示。常量保留但不再用于裁形。
+pub const PIECE_ELLIPSE_INV_A: f32 = 0.22; // 废弃（保留兼容，不再用于裁形）
+pub const PIECE_ELLIPSE_INV_B: f32 = 0.24; // 废弃
 #[inline]
-pub fn in_piece_ellipse(nx: f32, ny: f32) -> bool {
-    ((nx - 0.5).powi(2) / PIECE_ELLIPSE_INV_A + (ny - 0.5).powi(2) / PIECE_ELLIPSE_INV_B) < 1.0
+pub fn in_piece_ellipse(_nx: f32, _ny: f32) -> bool {
+    true // 矩形棋子：整格不透明，不再裁椭圆
 }
 
 #[cfg(test)]

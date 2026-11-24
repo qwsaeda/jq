@@ -324,9 +324,10 @@ impl GpuRenderer {
                     let nx = px as f32 / cw as f32;
                     let ny = py as f32 / ch as f32;
                     if front {
-                        let inside = super::coord::in_piece_ellipse(nx, ny);
-                        let bright = rgba[i-3] as u32 + rgba[i-2] as u32 + rgba[i-1] as u32 > 120;
-                        if !inside || !bright { rgba[i] = 0; }
+                        // ★ 用户 2026-11-24：矩形棋子按图集原样显示——不再裁椭圆、不再按亮度丢像素，
+                        //   图集矩形渐变块所有像素保留（与 CPU piece() 一致）。
+                        let inside = super::coord::in_piece_ellipse(nx, ny); // 现恒 true
+                        if !inside { rgba[i] = 0; }
                     } else if back && py >= ch.saturating_sub(3) {
                         rgba[i] = 0;
                     }

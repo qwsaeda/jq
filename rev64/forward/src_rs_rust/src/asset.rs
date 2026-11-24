@@ -333,13 +333,15 @@ mod imp {
                     let ax = (sc * cell_w + px * cell_w / pw).min(aw.saturating_sub(1));
                     let ay = (sr * cell_h + py * uv_h / ph).min(ah.saturating_sub(1));
                     let ai = (ay * aw + ax) * 4;
+                    // ★ 用户 2026-11-24：矩形棋子按图集【原样】显示——图集每格矩形渐变块+白字，
+                    //   所有像素不透明（2120/2120）。旧的 ar+ag+ab>120 把渐变暗部降级成 base 纯色，
+                    //   失去原版立体渐变。现凡 alpha>10 直接用图集原色+tint。
                     if ai + 3 < atlas.len() && atlas[ai+3] > 10 {
-                        let ar = atlas[ai] as u32; let ag = atlas[ai+1] as u32; let ab = atlas[ai+2] as u32;
-                        if ar + ag + ab > 120 {
-                            let (nr, ng, nb) = crate::render::coord::piece_tint(ar as u8, ag as u8, ab as u8);
-                            self.out[di] = nr; self.out[di+1] = ng;
-                            self.out[di+2] = nb; self.out[di+3] = 255; continue;
-                        }
+                        let ar = atlas[ai]; let ag = atlas[ai+1]; let ab = atlas[ai+2];
+                        let (nr, ng, nb) = crate::render::coord::piece_tint(ar, ag, ab);
+                        self.out[di] = nr; self.out[di+1] = ng;
+                        self.out[di+2] = nb; self.out[di+3] = 255;
+                        continue;
                     }
                     self.out[di] = base[0]; self.out[di+1] = base[1];
                     self.out[di+2] = base[2]; self.out[di+3] = 255;
