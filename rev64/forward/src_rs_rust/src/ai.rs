@@ -40,7 +40,7 @@ pub struct Move {
 ///      对每个合法目标（rules::can_move + 暗棋未翻暗子目标过滤）算 ai_score，
 ///      取最高分（bs）；新手区额外记"sc>=2 取最小"（ws）被动游走。
 ///   ② 难度分流：level==1 → 新手区优先 ws（被动），无则 bs 兜底；level>=2 → 贪心 bs。
-///   ③ 无走子 → 翻棋候选（遍历未翻子，接受 0xFF 定色归 me + 己方暗子，只排军旗）。
+///   ③ 无走子 → 翻棋候选（遍历未翻子，接受 0xFF 定色归 me + 己方暗子，含军旗/地雷）。
 pub fn ai_pick(st: &State, level: u8) -> Option<Move> {
     let me = st.turn; // 调用方须传 AI 方（RED）
     let mut bf = None; // 贪心最优走子 (from, to)

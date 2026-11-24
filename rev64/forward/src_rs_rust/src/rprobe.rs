@@ -182,14 +182,15 @@ mod tests {
 
     // C4：困毙扫描"可翻"排雷（翻雷不计可行动）
     #[test]
-    fn c4_stalemate_mine_excluded() {
+    fn c4_stalemate_mine_included() {
+        // ★ ROUND_21 P1 修正：暗棋所有背面子（含地雷）可翻，困毙集合=can_flip 集合。
+        //   旧口径"翻雷不计可行动→困毙"与新 can_flip（地雷可翻）矛盾 → 提前终局，已修。
         let mut st = State::new();
         probe_clear(&mut st);
         st.mode = crate::state::MODE_FLIP;
         probe_put(&mut st, 5, 0, 11, SIDE_UNKNOWN, false); // 唯一暗子=地雷
-        // 蓝方唯一暗子是雷 → 翻雷不计可行动 → 蓝困毙（true）
         let sm = rules::side_stalemated(&st, SIDE_BLUE);
-        assert!(sm, "C4 翻雷不计可行动=困毙");
+        assert!(!sm, "C4 未翻地雷可翻 → 未困毙（ROUND_21 消除提前终局）");
     }
 
     // C4b：唯一暗子=军旗 → 军旗不计可翻 → 困毙

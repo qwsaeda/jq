@@ -437,7 +437,7 @@ pub fn can_select_for_touch(st: &State, cell: usize) -> bool {
     false
 }
 
-/// 翻棋合法性（规格 §5：白名单只排军旗，0xFF 当前方定色）
+/// 翻棋合法性（规格 §5.2：暗棋所有背面子含军旗/地雷均可翻，0xFF 当前方定色）
 pub fn can_flip(st: &State, idx: usize) -> bool {
     use crate::state::Stage;
     if idx >= N_CELLS || st.stage != Stage::Play {
@@ -496,10 +496,13 @@ pub fn side_stalemated(st: &State, side: Side) -> bool {
     //   **军旗**可翻（翻开才知是不是己方军旗）——故只排地雷、不排军旗。
     for i in 0..N_CELLS {
         let c = &st.cells[i];
-        let cn = rank_of(c);
+        // ★ ROUND_21 P1：删旧 `cn != RANK_MINE`——ROUND_20 已让 can_flip 允许翻任意背面子
+        //   （含地雷，ruleflip「轮流翻棋定色」），困毙"可翻"集合必须 = can_flip 集合才自洽。
+        //   旧版困毙扫描排地雷但 can_flip 允许翻地雷 → 仅剩暗地雷时 can_flip=true 却判困毙
+        //   → 玩家可感知的"提前终局"（子代理 Probe B2/B3 实证）。
+        //   翻开后成明雷需工兵挖（ruleflip「地雷只有工兵能吃」），但"翻"这个动作本身始终允许。
         if !c.is_empty()
             && !c.revealed
-            && cn != RANK_MINE // 地雷不可翻（挖雷需工兵）
             && (c.side == SIDE_UNKNOWN || c.side == side)
         {
             return false;
@@ -773,7 +776,7 @@ mod tests {
         assert_eq!(s.turn, SIDE_RED, "翻棋切回合");
     }
 
-    // §5 军旗不可翻
+    // §5.2 暗棋军旗/地雷均可翻（ROUND_20/21 修正）
     #[test]
     fn flip_flag_allowed_in_dark() {
         // ★ ROUND_20 P2：暗棋 MODE_FLIP 下军旗是背面，必须可翻（ruleflip「轮流翻棋定色」）。

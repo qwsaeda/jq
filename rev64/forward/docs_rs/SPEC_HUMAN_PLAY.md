@@ -164,7 +164,7 @@
 ## 5. 翻棋（暗棋 FLIP 模式）
 
 - 翻子对象：己方未翻暗子（`side==turn 且 !revealed`）或 0xFF 未定子（定色归当前 turn）
-- 军旗不可翻；地雷可翻（`can_flip` 白名单只排军旗）
+- ★ 暗棋所有背面子（含军旗/地雷）均可翻（ruleflip「轮流翻棋定色」，ROUND_20/21 修正；明棋无翻子）
 - 翻后 `revealed=1`，0xFF 子定色为当前 `turn` 阵营
 - 翻棋后**切 turn**（`turn = 1 - turn`）+ 调终局收口（和棋/困毙判定），**不计步**（`moves_since_eat`/`total_moves` 不变，见 §4.2）；收口对象=切换后的当前行棋方（见 §4.1/S7）
 
@@ -188,8 +188,9 @@
   必须都能翻。旧版"军旗不可翻"从明棋误继承，与困毙扫描（军旗算可翻）矛盾 → 仅剩暗军旗时
   `can_flip=false` + 不判困毙 + AI 无着 = softlock（子代理 Probe C 实证），已删除该限制。
 - `can_flip`：暗棋下军旗/地雷**均可翻**（只排已翻开/空格）
-- 困毙"可翻"扫描：军旗可翻定色计入"还能翻"，地雷排外（需工兵挖）——与 can_flip 不再矛盾
-- ★ 规格：困毙扫描仅排地雷（地雷不可翻、军旗可翻计入"还能翻"）——依据游戏规则：地雷需工兵挖、军旗可翻定色。
+- 困毙"可翻"扫描 = can_flip 集合（所有未翻己方/0xFF 子）——ROUND_21 P1：删旧 `cn != RANK_MINE`，
+  使仅剩暗地雷时不再误判困毙（曾 can_flip=true 却判困毙→提前终局，Probe B2/B3 实证）。
+  翻开后成明雷需工兵挖（ruleflip「地雷只有工兵能吃」），但"翻"动作本身始终允许。
 
 ---
 
@@ -343,7 +344,7 @@
 | §3 走子合法性 | `rules::move_legal_adjacent` / `move_legal_turn_gate`（相邻/回合门） |
 | §4 结算 | `rules::settle_eat` / `settle_tie` / `settle_bomb` / `settle_mine_dead_mse_unchanged` / `settle_normal_dead_mse_zero` |
 | §4.1 终局优先级 | `rules::flag_capture_win` / `draw_no_normal` / `stalemate_no_moves`（吃旗>和>困毙） |
-| §5.2 可翻分层 | `rules::flip_0xff_fix_side` / `flip_flag_rejected` / `touch_select_dark_chess_first_flip` |
+| §5.2 可翻分层 | `rules::flip_0xff_fix_side` / `flip_flag_allowed_in_dark` / `touch_select_dark_chess_first_flip` |
 | §6 悔棋 | `state::undo_roundtrip` / `save::undo_replay_cursor_sync` |
 | §7 复盘 | `save::replay_rewind_mingqi` / `dark_game_replay_with_flip_step` / `real_move_sequence_record_rewind` |
 | §8 存档 | `save::sjg_domain_check` / `sjg_cells_domain` / `sjg_count_clamp` / `full_state_roundtrip` / `corrupt_save_rejected_or_purified` |
