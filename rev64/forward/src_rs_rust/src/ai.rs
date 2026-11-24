@@ -73,8 +73,15 @@ pub fn ai_pick(st: &State, level: u8) -> Option<Move> {
                 Some(v) => v,
                 None => continue, // 脏输入/不可走源（原 -2/-1 哨兵）跳过，不污染
             };
-            if sc > bs {
-                bs = sc;
+            // ★ 用户 2026-11-24 指正"电脑在直线轨道一步一走"：ai_score 对空格恒返 2，
+            //   故 sc>bs 只取遍历到的第一个空格（通常相邻一步），AI 从不沿铁路滑到远处。
+            //   修：对【纯空移】（目标空格）按移动距离给额外偏好——同样空移，走得更远的优先。
+            //   吃子/挖雷/扛旗分（700/1000）远大于空移偏好，吃子仍优先；不破坏难度分流。
+            let move_dist = (crate::board::cell_row(t) as i32 - crate::board::cell_row(i) as i32).abs()
+                + (crate::board::cell_col(t) as i32 - crate::board::cell_col(i) as i32).abs();
+            let eff = if d.rank == RANK_EMPTY { sc + move_dist } else { sc };
+            if eff > bs {
+                bs = eff;
                 bf = Some((i, t));
             }
             if sc >= 2 && sc < ws {

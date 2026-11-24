@@ -589,37 +589,38 @@ mod imp {
                 };
                 for device_row in 0..12usize {
                     for col in 0..5usize {
-                        let c = &st.cells[device_row * 5 + col];
-                        if c.is_empty() { continue; }
+                        let cell_idx = device_row * 5 + col;
+                        let c = &st.cells[cell_idx];
                         let image_row = 11 - device_row;
                         let (cx, cy) = vt.to_view(BG_COL0_CX + col as f32 * BG_COL_W, bg_row_cy(image_row));
-                        let cell_w = (aw / 4) as usize;   // 图集切片宽（src UV 用）
-                        let cell_h = (ah / 7) as usize;   // 图集切片高（src UV 用）
-                        // ★ 2026-11-23 棋子尺寸接原版真值：
-                        //   piece_w = 格宽×0.59 / piece_h = 格高×0.82（原版截图实测间隙比例，
-                        //   横向41%/纵向18%）。旧 ph=0.92×row_h + 图集宽高比算 pw 是自创，
-                        //   棋子比原版大约13%——用户"UI瞎画"实锤之一。
+                        // ★ 用户 2026-11-24 修复"吃子无动效"：动画/选中反馈必须在
+                        //   `is_empty() → continue` 之前画——吃子后目标格往往已为空，
+                        //   旧实现在 continue 之后画动画 → 空格直接跳过 → 动画永不显示。
                         let ph = (BG_ROW_H * vt.s * 0.82) as usize;
                         let pw = (BG_COL_W * vt.s * 0.59) as usize;
-                        // 兜底色取棋子图集实际色（红(222,132,51)/蓝(82,137,179)），贴图透明边露出时与原版一致
-                        let base: [u8; 3] = if c.side == crate::state::SIDE_RED { [222,132,51] } else { [82,137,179] };
-                        let hidden = st.mode == crate::state::MODE_FLIP && !c.revealed;
-                        let rank = u8::from(crate::state::rank_of(c)) as usize;
-                        let idx = rank.saturating_sub(1).min(11);
-                        let sc = if hidden { 0 } else { idx % 4 };
-                        let subrow = idx / 4;
-                        let sr = if hidden { 6 }
-                            else if c.side == crate::state::SIDE_RED { subrow } else { 3 + subrow };
-                        let uv_h = if hidden { cell_h.saturating_sub(3) } else { cell_h };
-                        t.piece(hidden, sc, sr, cell_w, cell_h, uv_h, cx, cy, pw, ph, base);
-
-                        // ★ 用户 2026-11-24：选中棋子要有选中效果——半透明青色高亮框（画在棋子外圈）。
-                        let idx = device_row * 5 + col;
-                        if super::ui_sel() == Some(idx) {
-                            let bx0 = (cx - pw as f32 * 0.5 - 4.0) as usize;
-                            let by0 = (cy - ph as f32 * 0.5 - 4.0) as usize;
+                        let dx0 = (cx - pw as f32 * 0.5) as usize;
+                        let dy0 = (cy - ph as f32 * 0.5) as usize;
+                        // 吃子过渡（320ms）：被吃格画收缩橙光圈
+                        if let Some(a) = super::ui_anim(cell_idx, &super::FX_CAPTURE, &super::FX_CAPTURE_MS) {
+                            let e = ((1.0 - a) * 14.0).max(2.0) as usize;
+                            let glow = [255u8, 180, 60, (a * 255.0) as u8];
+                            let pad = 6usize;
+                            let ex0 = dx0.saturating_sub(pad); let ey0 = dy0.saturating_sub(pad);
+                            let ew = pw + pad * 2; let eh = ph + pad * 2;
+                            t.fill(ex0, ey0, ew, e, glow);
+                            t.fill(ex0, ey0 + eh - e, ew, e, glow);
+                            t.fill(ex0, ey0, e, eh, glow);
+                            t.fill(ex0 + ew - e, ey0, e, eh, glow);
+                        }
+                        // 翻棋过渡（320ms）：翻棋格白闪渐隐
+                        if let Some(a) = super::ui_anim(cell_idx, &super::FX_FLIP, &super::FX_FLIP_MS) {
+                            let glow = [255u8, 255, 220, (a * 200.0) as u8];
+                            t.fill(dx0, dy0, pw, ph, glow);
+                        }
+                        // 选中高亮（空格无需画选中框，但棋子需要）
+                        if !c.is_empty() && super::ui_sel() == Some(cell_idx) {
+                            let bx0 = dx0.saturating_sub(4); let by0 = dy0.saturating_sub(4);
                             let bw = pw + 8; let bh = ph + 8;
-                            // 四边描边（上/下/左/右各 4px），青色半透明
                             let edge = 4usize;
                             let glow = [80u8, 230, 255, 200];
                             t.fill(bx0, by0, bw, edge, glow);
@@ -627,24 +628,19 @@ mod imp {
                             t.fill(bx0, by0, edge, bh, glow);
                             t.fill(bx0 + bw - edge, by0, edge, bh, glow);
                         }
-                        // ★ 吃子/翻棋过渡动画（320ms 窗口）：被吃格画收缩的橙色光圈，翻棋格画白色闪光
-                        let dx0 = (cx - pw as f32 * 0.5) as usize;
-                        let dy0 = (cy - ph as f32 * 0.5) as usize;
-                        if let Some(a) = super::ui_anim(idx, &super::FX_CAPTURE, &super::FX_CAPTURE_MS) {
-                            let e = ((1.0 - a) * 14.0) as usize; // 光圈从外收缩
-                            let glow = [255u8, 180, 60, (a * 255.0) as u8];
-                            let pad = 6usize;
-                            let ex0 = dx0.saturating_sub(pad); let ey0 = dy0.saturating_sub(pad);
-                            let ew = pw + pad * 2; let eh = ph + pad * 2;
-                            t.fill(ex0, ey0, ew, e.max(2), glow);
-                            t.fill(ex0, ey0 + eh - e.max(2), ew, e.max(2), glow);
-                            t.fill(ex0, ey0, e.max(2), eh, glow);
-                            t.fill(ex0 + ew - e.max(2), ey0, e.max(2), eh, glow);
-                        }
-                        if let Some(a) = super::ui_anim(idx, &super::FX_FLIP, &super::FX_FLIP_MS) {
-                            let glow = [255u8, 255, 220, (a * 200.0) as u8];
-                            t.fill(dx0, dy0, pw, ph, glow); // 翻棋瞬间白闪（渐隐）
-                        }
+                        if c.is_empty() { continue; } // 空格：动画已画，跳过棋子本体
+                        let cell_w = (aw / 4) as usize;
+                        let cell_h = (ah / 7) as usize;
+                        let base: [u8; 3] = if c.side == crate::state::SIDE_RED { [222,132,51] } else { [82,137,179] };
+                        let hidden = st.mode == crate::state::MODE_FLIP && !c.revealed;
+                        let rank = u8::from(crate::state::rank_of(c)) as usize;
+                        let r_idx = rank.saturating_sub(1).min(11);
+                        let sc = if hidden { 0 } else { r_idx % 4 };
+                        let subrow = r_idx / 4;
+                        let sr = if hidden { 6 }
+                            else if c.side == crate::state::SIDE_RED { subrow } else { 3 + subrow };
+                        let uv_h = if hidden { cell_h.saturating_sub(3) } else { cell_h };
+                        t.piece(hidden, sc, sr, cell_w, cell_h, uv_h, cx, cy, pw, ph, base);
                     }
                 }
             }
@@ -1040,5 +1036,24 @@ mod ui_fx_tests {
         let anim = compose_with(fx);
         let diff = base.iter().zip(anim.iter()).filter(|(a, b)| a != b).count();
         assert!(diff > 100, "吃子/翻棋动画像素差异应显著，实际 {}", diff);
+    }
+
+    #[test]
+    fn capture_anim_on_empty_cell() {
+        // ★ 回归用户 2026-11-24 二次指正"吃子无动效"根因：
+        //   吃子后目标格往往为空，旧实现动画画在 `is_empty()→continue` 之后 → 空格跳过 → 动画不显示。
+        //   本测用一个【空格】作 capture_cell，断言仍有可见像素差异。
+        let mut st = crate::gametest::make_flip_layout();
+        let empty_cell = (0..60).find(|&i| st.cells[i].is_empty()).unwrap();
+        st.cells[empty_cell] = crate::state::Cell::empty();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+            .unwrap().as_millis() as u64;
+        set_ui_fx(UiFx::default());
+        let base = compose_board_rgba(900, 1600, Some(&st), Screen::Game, None);
+        set_ui_fx(UiFx { capture_cell: Some(empty_cell), capture_ms: now, ..Default::default() });
+        let anim = compose_board_rgba(900, 1600, Some(&st), Screen::Game, None);
+        let diff = base.iter().zip(anim.iter()).filter(|(a, b)| a != b).count();
+        assert!(diff > 100,
+                "空格上的吃子动画必须可见（旧 is_empty→continue 吞掉动画），实际差异 {}", diff);
     }
 }
