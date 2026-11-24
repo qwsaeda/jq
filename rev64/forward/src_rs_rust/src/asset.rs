@@ -756,16 +756,18 @@ mod imp {
                     }
                 }
             }
-            if let Some(&(_, tw, th)) = texture_rgba(Tex::ImenText) {
-                let rh = th / 8;
-                for row in 0..2usize {
-                    for (col, &cx) in INM_COLS_720.iter().enumerate() {
-                        let i = row * 4 + col;
-                        let cy = if row == 0 { 576.0 } else { 752.0 }; // 900系 720/940 ÷1.25
-                        let (dx, dy, dw, dh) = base_rect(&vt, cx - 64.0, cy, 128.0, 30.4);
-                        t.blit(Tex::ImenText, 0, i as u32 * rh, tw, rh.min(38u32), dx, dy, dw, dh,
-                               [255,255,255,255]);
-                    }
+            // ★ 用户 2026-11-24：☰菜单 8 项文字改用原版共用图集（新行13-20）——
+            //   每项字形宽高按原版实测（菜单项有长有短：重新开始151px / 悔棋75px …）。
+            const INM_FX: [(usize, usize, usize); 8] = [
+                (13, 151, 38), (14, 75, 37), (15, 148, 37), (16, 150, 37),
+                (17, 152, 37), (18, 150, 37), (19, 150, 37), (20, 151, 37),
+            ];
+            for row in 0..2usize {
+                for (col, &cx) in INM_COLS_720.iter().enumerate() {
+                    let i = row * 4 + col;
+                    let cy = if row == 0 { 576.0 } else { 752.0 };
+                    let (atlas_row, wpx, hpx) = INM_FX[i];
+                    dlg_label(t, atlas_row, wpx, hpx, cx, cy, 30.4, &vt);
                 }
             }
         }
