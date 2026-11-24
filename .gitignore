@@ -1,3 +1,6 @@
+# === 流程单阶段测试副产物（不入库；全量 GATE_REPORT.md 保留）===
+rev64/forward/audit/GATE_REPORT_G*.md
+
 # === 大文件（不入库）===
 *.pdf
 
