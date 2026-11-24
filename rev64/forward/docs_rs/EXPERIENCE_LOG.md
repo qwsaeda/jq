@@ -10,7 +10,7 @@
 
 - 仓库：`https://github.com/qwsaeda/jq.git`（remote `origin`，branch `main`，已 push）。
 - 入库 290 文件 / ~6.7M 文本：
-  - 顶层：`AGENTS.md`、`REVERSE_PLAN.md`、`jni_reversal_report.md`、`.gitignore`
+  - 顶层：`AGENTS.md`、`.gitignore`（★ 历史记录：REVERSE_PLAN.md / jni_reversal_report.md 等逆向文档已按用户 2026-11-24 指令删除）
   - 正向 64 位规范：`rev64/forward/docs_rs/`（SPEC_BUSINESS / GAME_DEV_GUIDELINE / CODE_STYLE / EXPERIENCE_LOG / AUDIT_CHECKLIST / PIPELINE / R-route_reversal / REVERSE_LOG）
   - 32 位逆向：`rev64/reverse/phases/REVERSE_NOTES.md`（§1-§121）、`rev64/reverse/analysis/`（callgraph / got_map / spak 分析）、`rev64/reverse/src_jni_translated/`（R6 翻译体）
   - 课程：`course_unidbg/`（31 章 md，排除 videos/assets）

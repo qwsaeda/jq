@@ -60,7 +60,6 @@ gen_brief(){
     for d in "${DOMAINS[@]}"; do echo "- $d"; done
     echo
     echo "## 资料索引"
-    echo "- 逆向参考：rev64/forward/docs_rs/INDEX_REVERSE_REFERENCE.md"
     echo "- 正向资料：rev64/forward/docs_rs/INDEX_FORWARD.md"
     echo "- 审计纪律：rev64/forward/docs_rs/AUDIT_CHECKLIST.md"
     echo

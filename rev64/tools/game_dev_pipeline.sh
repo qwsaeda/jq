@@ -63,8 +63,7 @@ gate_G0(){
     rev64/forward/docs_rs/SPEC_BUSINESS.md \
     rev64/forward/docs_rs/GAME_DEV_GUIDELINE.md \
     rev64/forward/docs_rs/UI_AUTONOMOUS_DESIGN.md \
-    rev64/forward/docs_rs/INDEX_FORWARD.md \
-    rev64/forward/docs_rs/INDEX_REVERSE_REFERENCE.md; do
+    rev64/forward/docs_rs/INDEX_FORWARD.md; do
     [ -s "$WS/$f" ] || { echo "缺文档: $f"; ok=1; }
   done
   return $ok
@@ -174,7 +173,7 @@ write_report(){
     echo "## 阶段定义"
     echo "- G0 需求/设计冻结：业务文档+自主设计规范+资料索引存在且非空"
     echo "- G1 编译门禁：cargo test + clippy 0警 + android so 0警 + 14 JNI 符号"
-    echo "- G2 行为对齐：rust_anything 154case + ai_score + rule_probe + ai_pick + rust_geom"
+    echo "- G2 行为对齐：rprobe 34case + ai_score + ai_pick + 魔数收敛门禁（逆向对照已移除）"
     echo "- G3 UI/几何门禁：render_ui + flow_test(端到端流程) + ui_offline + ui_color + ui_icon_pos(自洽) + geometry_const + layout_align"
     echo "- G4 打包交付：rebuild_rust_apk（编译→注入→STORE→zipalign→双签→装机→对账）"
     echo "- G5 设备验收：MuMu 五判据（装/出屏/走子/退出/重进）"

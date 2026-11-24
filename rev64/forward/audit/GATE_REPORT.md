@@ -1,5 +1,5 @@
 # 游戏开发流程门禁报告（game_dev_pipeline.sh）
-> 生成: 2026-11-24 12:05:22 / 设备: 10.0.182.152:5555
+> 生成: 2026-11-24 12:32:36 / 设备: 10.0.182.152:5555
 
 | 阶段 | 结果 | 内容 |
 |---|---|---|
@@ -15,7 +15,7 @@
 ## 阶段定义
 - G0 需求/设计冻结：业务文档+自主设计规范+资料索引存在且非空
 - G1 编译门禁：cargo test + clippy 0警 + android so 0警 + 14 JNI 符号
-- G2 行为对齐：rust_anything 154case + ai_score + rule_probe + ai_pick + rust_geom
+- G2 行为对齐：rprobe 34case + ai_score + ai_pick + 魔数收敛门禁（逆向对照已移除）
 - G3 UI/几何门禁：render_ui + flow_test(端到端流程) + ui_offline + ui_color + ui_icon_pos(自洽) + geometry_const + layout_align
 - G4 打包交付：rebuild_rust_apk（编译→注入→STORE→zipalign→双签→装机→对账）
 - G5 设备验收：MuMu 五判据（装/出屏/走子/退出/重进）

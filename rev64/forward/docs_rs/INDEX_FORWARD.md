@@ -1,6 +1,6 @@
 # 正向开发资料归整索引（主战场）
 
-> 定位：**正向开发是当前唯一目标**（AGENTS.md 2026-11-22）。主战场 = `rev64/forward/src_rs_rust/`（Rust 64 位）+ `com.qwsaeda.junqirs`（新军棋）。C 源码 `src_rs/` 只作参考。逆向资料见 `INDEX_REVERSE_REFERENCE.md`（事实源）。
+> 定位：**正向开发是当前唯一目标**（AGENTS.md 2026-11-22）。主战场 = `rev64/forward/src_rs_rust/`（Rust 64 位）+ `com.qwsaeda.junqirs`（新军棋）。C 源码 `src_rs/` 只作参考。逆向资料已按用户指令全删（纯正向开发）。
 > 数据来自 2026-11-23 实盘扫描。
 
 ## 1. Rust 正向主源码 `rev64/forward/src_rs_rust/`（PRIMARY）
@@ -41,8 +41,8 @@ Crate `junqi_rs` v1.0.0，cdylib+rlib；Android 依赖 jni0.21/wgpu30(gles)/poll
 | **对齐/UI** | `UI_COMPARE.md`(563) / `AUDIT_LAYOUT_ALIGN.md`(1353) / `UI_BUTTON_LEDGER.md`(203) / `UI_SELF_DRAWN_AUDIT.md`(155) / `BUSINESS_COVERAGE_MATRIX.md`(164) / `ASSET_PROVENANCE.md`(29) / `uicmp/`(25 PNG 原版对照) |
 | **渲染** | `WGPU_RENDER_DESIGN.md`(129) |
 | **审计纪律** | `AUDIT_CHECKLIST.md`(94, D1-D8 八域+纪律) / `AUDIT_BUTTONS.md`(67) / `BUSINESS_RISK_LEDGER.md`(76) / `FUZZ_PENETRATION.md`(548) |
-| **设备/工具** | `RS_DELIVERY_CHECKLIST.md`(181) / `FRIDA_DEVICE_PROBE.md`(181) / `REVERSE_ARTICLE_NOTES.md`(79) / `RUST_ANYTHING_POC.md`(26) |
-| **索引** | `INDEX_REVERSE_REFERENCE.md`（逆向事实源）/ 本文件 |
+| **设备/工具** | `RS_DELIVERY_CHECKLIST.md`(181) |
+| **索引** | 本文件（纯正向；逆向资料已删除） |
 
 ## 4. 审计台账 `rev64/forward/audit/`（40 md / 12,214 行）
 - 根：`AUDIT_DEEP_39.md`(39 真问题) / `AUD_RUST_2026_11_22.md`(33) / `AUD_PENETRATION_2026_11_22.md`(25)
@@ -62,7 +62,7 @@ Crate `junqi_rs` v1.0.0，cdylib+rlib；Android 依赖 jni0.21/wgpu30(gles)/poll
 | **审计流水线** | `adversarial_audit_pipeline.sh`（本轮新增，99 轮编排）|
 
 ## 6. 交付物 `dist/`
-- `phase_rs_rust.apk`（27MB，md5 `1a8db5e2…`，包名 com.qwsaeda.junqirs，arm64 so `0a1b12eb…`，v1+v2+v3）
+- `phase_rs_rust.apk`（27MB，md5 `5b375873…`，包名 com.qwsaeda.junqirs，arm64 so `0a1b12eb…`，v1+v2+v3）
 - phase0-3.apk（四阶段）、`MANIFEST.md`（57 行，哈希基准 + 真机五判据）
 
 ## 规模汇总
