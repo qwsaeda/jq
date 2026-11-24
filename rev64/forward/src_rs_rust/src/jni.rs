@@ -694,9 +694,16 @@ mod android_impl {
                 // ★ F-11 / D9-01：Game 进 ExitConfirm 前必须 begin_popup 快照 screen_snap=Game，
                 //   否则 exit_confirm(false) 读到陈旧 screen_snap（可能=IngameMenu）→「继续」错落游戏内菜单。
                 ui::Screen::Game => { u.begin_popup(st); u.screen = ui::Screen::ExitConfirm; }
+                ui::Screen::Replay => {
+                    // ★ ROUND_19 D9-N1：BACK 退出复盘必须恢复实时局面+复位 rp.cur——
+                    //   触控出口（:992/:1015）已有对称 restore_live_and_reset_rp()，BACK 旧版只
+                    //   cancel_popup（只恢复 mode/cfg/sound/screen），带着回退后的历史棋盘回 Game
+                    //   → 实时局面丢失、后续走子 push 到错误游标 → 复盘重放失败。
+                    u.cancel_popup(st);
+                    restore_live_and_reset_rp();
+                }
                 ui::Screen::IngameMenu | ui::Screen::Difficulty | ui::Screen::NewGame
-                | ui::Screen::GameSet | ui::Screen::Settings | ui::Screen::Replay
-                | ui::Screen::Stats => {
+                | ui::Screen::GameSet | ui::Screen::Settings | ui::Screen::Stats => {
                     u.cancel_popup(st); // 回 screen_snap（上层屏），而非退出 app
                 }
                 ui::Screen::ExitConfirm => { u.exit_confirm(false); } // 再按一次 BACK=取消退出
@@ -1102,6 +1109,15 @@ mod android_impl {
                     None => return 0,
                 };
                 crate::log::setprop("jq.touch", &format!("cell{}", cell));
+                // ★ ROUND_19 D9-N2 修复：人机对战 AI 回合（turn=RED）玩家不得抢翻/选子——
+                //   旧版 can_flip/can_sel 全用 st.turn，turn=RED 时玩家能翻红子、选 AI 的子 →
+                //   定色被抢、回合错乱（用户"翻棋没反应/对手能翻我不能"根因之一）。
+                //   两人热座（vs_ai=0）无此门，双方轮流操作。
+                let ai_turn = with_lock(|st, u, _c| crate::ai::ai_enabled(st, u.vs_ai));
+                if ai_turn {
+                    crate::log::setprop("jq.touch", "ai_turn_ignored");
+                    return 1; // 消费掉，等 AI 应着（jni OnTimer 驱动）
+                }
                 // 选中态纳入锁管理（A8：替代 static mut SEL）
                 // ★ 用户实测修复：暗棋可翻子【单击即翻】，不走"先选中再点同格"两步态机——
                 //   旧逻辑首次点只写 G_SEL（无任何视觉反馈）→ 用户"点击没反应"；再点别的格

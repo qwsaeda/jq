@@ -102,3 +102,10 @@
 | F-25 | P3 | `jni.rs` jq.autosave | 诊断写而不判 | 同 F-23 | 待修 |
 | F-26 | P3 | `jni.rs` G_RENDER_WH | AtomicU64 配对逻辑无桌面测试 | 抽纯函数 pack/unpack 桌面测 | 待修 |
 | F-27 | P3 | `ui.rs` ExitConfirm 确定出口 | 不清 live_state | exit_confirm(true) 补清（低优先，OnCreate 会重置）| 待修 |
+
+## 来源：ROUND_19（父会话核验，2026-11-24）
+
+| 编号 | 严重度 | 文件:行 | 问题 | 修复建议 | 状态 |
+|---|---|---|---|---|---|
+| F-41 | P2 | `ui.rs push_undo_at` | 悔棋回退走子后改的 cfg（全量 st.clone 快照含 cfg）| cfg 会话设置单独快照，undo 不回退 cfg | 待修 |
+| F-42 | P2 | `save.rs rewind_to` | 复盘不还原 cfg，重放与实战分叉 | 同 F-41，cfg 纳入复盘快照 | 待修 |
