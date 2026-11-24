@@ -286,8 +286,14 @@ mod android_impl {
                 let rd = std::fs::read_to_string(path).unwrap_or_default();
                 // 真 round-trip：反序列化后逐字段比对（非简单字符串回读）
                 let got = crate::save::deserialize_state(&rd);
+                // ★ ROUND_14 D1-N1：round-trip 补齐全部 10 类持久字段（旧版只验 turn/winner/mode/cells，
+                //   漏 stage/cfg/mse/total/mines_cleared/pieces_left = 自证假绿）。
+                //   wgpu_init_done/wgpu_log_done 是运行时标记不入存档，排除。
                 let ok = wr && got.as_ref().map(|g| {
                     g.turn == st.turn && g.winner == st.winner && g.mode == st.mode
+                        && g.stage == st.stage && g.cfg == st.cfg
+                        && g.moves_since_eat == st.moves_since_eat && g.total_moves == st.total_moves
+                        && g.mines_cleared == st.mines_cleared && g.pieces_left == st.pieces_left
                         && g.cells.iter().zip(st.cells.iter()).all(|(a,b)|
                             a.rank == b.rank && a.side == b.side && a.revealed == b.revealed)
                 }).unwrap_or(false);
@@ -480,10 +486,14 @@ mod android_impl {
         // ★ F4 自动存档：退到后台时全量保存当前棋盘态（SPEC §8）。
         //   读档由 jq.loadsave 钩子显式触发（不自动恢复，避免破坏"重进=新开局"判据与 UX 预期）。
         let saved = with_lock(|st, _u, _c| crate::save::serialize_state(st));
-        let _ = std::fs::write(
-            "/data/user/0/com.qwsaeda.junqirs/files/jq_rust_save.txt",
-            saved.as_bytes(),
-        );
+        // ★ ROUND_14 D3-N1：原子写 tmp+rename（对齐 save 模块头声明 + C save.c 口径）——
+        //   旧版直接 std::fs::write 目标文件，写到一半崩溃/进程被杀会留半截坏档，
+        //   下次 loadsave 反序列化失败（读不到完整档）。先写 .tmp 再 rename 原子替换。
+        let path = "/data/user/0/com.qwsaeda.junqirs/files/jq_rust_save.txt";
+        let tmp = format!("{}.tmp", path);
+        if std::fs::write(&tmp, saved.as_bytes()).is_ok() {
+            let _ = std::fs::rename(&tmp, path);
+        }
     }
 
     #[no_mangle]

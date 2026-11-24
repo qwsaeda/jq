@@ -330,6 +330,21 @@ print(len(cols))
       log "FAIL 切后台→回前台出屏失败 (wgpu_state3=$(adb -s "$DEV" shell getprop jq.wgpu_state3 2>/dev/null | tr -d '\r'))"; fail=1; }
     RP2=""; for pn in 1 2 3 4 5; do adb_ensure; RP2=$(adb -s "$DEV" shell pidof com.qwsaeda.junqirs 2>/dev/null | tr -d '\r' | head -1); [ -n "$RP2" ] && break; sleep 1; done
     [ -n "$RP2" ] && log "PASS 回前台 pid 存活 ($RP2)" || { log "FAIL 回前台 pid 不存在"; fail=1; }
+    # ★ ROUND_14 D2-N1：消费钩子结果属性——旧版 6 个 *_res 钩子只写属性无门禁消费（写而不判假绿）。
+    #   回前台后进程新起、钩子去重集合已清，可安全触发。savetest/cfgtest/endtest 是 clone probe
+    #   或纯文件 I/O，稳定 ok → 强制判定；loadsave/undotest/replaytest 结果条件性（空栈/无档合法 fail）
+    #   → 只要求结果属性被写入（非 NONE，证明钩子链路活着）。放此处不干扰前面的走子/终局测试。
+    for h in savetest cfgtest endtest loadsave undotest replaytest; do
+      adb -s "$DEV" shell "setprop jq.${h}_res NONE; echo 1 > /data/local/tmp/jq_hook_${h}" >/dev/null 2>&1
+    done
+    for h in savetest cfgtest endtest; do
+      wait_prop "jq.${h}_res" ok && log "PASS 钩子 $h=ok" || {
+        log "FAIL 钩子 $h 结果=$(adb -s "$DEV" shell getprop jq.${h}_res 2>/dev/null | tr -d '\r')"; fail=1; }
+    done
+    for h in loadsave undotest replaytest; do
+      RV=""; for hn in 1 2 3 4 5 6; do RV=$(adb -s "$DEV" shell getprop jq.${h}_res 2>/dev/null | tr -d '\r'); [ -n "$RV" ] && [ "$RV" != "NONE" ] && break; sleep 1; done
+      [ -n "$RV" ] && [ "$RV" != "NONE" ] && log "PASS 钩子 $h 链路活着 ($RV)" || { log "FAIL 钩子 $h 无结果属性"; fail=1; }
+    done
     # ★ RTEST-008 修复：旧逻辑 F=$(logcat|grep -c) 不查 logcat rc——设备中途掉线时
     #   logcat 报错、grep -c 输出 0 → F=0 → 假"PASS 无 Fatal"（静默降级，CODE_STYLE §9 第3型）。
     #   改：先取 adb logcat 真退出码 + 输出非空，失败/空 → FAIL 不冒充 0 崩溃。

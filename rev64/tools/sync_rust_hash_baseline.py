@@ -60,6 +60,15 @@ def main():
                             lambda m: m.group(1) + apk_md5 + m.group(2), s, "MANIFEST APK")
         s, _ = sub_required(r'(\| arm64 so（APK 内） \| `lib/arm64-v8a/libjunqi\.so` md5 = \*\*)[0-9a-f]{32}(\*\*)',
                             lambda m: m.group(1) + so_md5 + m.group(2), s, "MANIFEST so")
+        # ★ ROUND_14 D6-N1：同步 phase3.apk 两处 md5（表格行 + 真机实证段），根治同文档内
+        #   phase3 md5 自相矛盾（第12行 98f56e7f vs 第41行陈旧 ba5322b3）。
+        phase_apk = os.path.join(ROOT, "dist/phase3.apk")
+        if os.path.exists(phase_apk):
+            p3 = md5_bytes(open(phase_apk, "rb").read())
+            s, _ = sub_required(r'(\| phase3 \|[^\n]*?\| )[0-9a-f]{32}(\s*\|)',
+                                lambda m: m.group(1) + p3 + m.group(2), s, "MANIFEST phase3 table")
+            s, _ = sub_required(r'(phase3\.apk \(md5 )[0-9a-f]{8}(, targetSdk34)',
+                                lambda m: m.group(1) + p3[:8] + m.group(2), s, "MANIFEST phase3 evidence")
         if s != orig:
             open(MANIFEST, "w", encoding="utf-8").write(s); changed.append("MANIFEST.md")
 

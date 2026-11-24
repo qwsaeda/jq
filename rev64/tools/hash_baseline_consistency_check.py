@@ -62,12 +62,25 @@ def main():
         errs.append("MANIFEST(%s) != 实算(%s)" % (man, real))
     if idx != real[:8]:
         errs.append("INDEX(%s) != 实算前8(%s)" % (idx, real[:8]))
+    # ★ ROUND_14 D6-N1：phase3 两处 md5 一致性（表格 vs 真机实证段）
+    p3_apk = os.path.join(ROOT, "dist/phase3.apk")
+    if os.path.exists(p3_apk) and os.path.exists(MANIFEST):
+        import re as _re
+        p3_real = hashlib.md5(open(p3_apk, "rb").read()).hexdigest()
+        m_text = open(MANIFEST, encoding="utf-8").read()
+        p3_table = _re.search(r'\| phase3 \|[^\n]*?\| ([0-9a-f]{32})\s*\|', m_text)
+        p3_evid = _re.search(r'phase3\.apk \(md5 ([0-9a-f]{8}), targetSdk34', m_text)
+        if p3_table and p3_evid:
+            if p3_table.group(1) != p3_real:
+                errs.append("MANIFEST phase3 table(%s) != 实算(%s)" % (p3_table.group(1), p3_real))
+            if p3_evid.group(1) != p3_real[:8]:
+                errs.append("MANIFEST phase3 evidence(%s) != 实算前8(%s)" % (p3_evid.group(1), p3_real[:8]))
     if errs:
         for e in errs:
             print("✗ 哈希基准漂移: %s" % e)
         print("→ 修复：python3 rev64/tools/sync_rust_hash_baseline.py")
         return 2
-    print("✓ 三处哈希基准一致（实算=MANIFEST=INDEX）")
+    print("✓ 哈希基准一致（实算=MANIFEST=INDEX + phase3 两处）")
     return 0
 
 

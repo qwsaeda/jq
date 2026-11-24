@@ -62,7 +62,7 @@ Crate `junqi_rs` v1.0.0，cdylib+rlib；Android 依赖 jni0.21/wgpu30(gles)/poll
 | **审计流水线** | `adversarial_audit_pipeline.sh`（本轮新增，99 轮编排）|
 
 ## 6. 交付物 `dist/`
-- `phase_rs_rust.apk`（27MB，md5 `bafca21b…`，包名 com.qwsaeda.junqirs，arm64 so `6ee270e4…`，v1+v2+v3）
+- `phase_rs_rust.apk`（27MB，md5 `e6c51cd6…`，包名 com.qwsaeda.junqirs，arm64 so `8839dfab…`，v1+v2+v3）
 - phase0-3.apk（四阶段）、`MANIFEST.md`（57 行，哈希基准 + 真机五判据）
 
 ## 规模汇总

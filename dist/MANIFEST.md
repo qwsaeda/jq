@@ -19,8 +19,8 @@
 ## Rust 正向交付物基准（★ 2026-11-23 补录，关闭"MANIFEST 无 Rust APK 基准"边界）
 | 项 | 值 |
 |---|---|
-| APK | `dist/phase_rs_rust.apk` md5 = **bafca21b0338fc93b72c1746f3c17755**（27MB，包名 `com.qwsaeda.junqirs`） |
-| arm64 so（APK 内） | `lib/arm64-v8a/libjunqi.so` md5 = **6ee270e4dae2c55291a596ef6201c4d2**（Rust `src_rs_rust` 交叉编译，14 `Java_com_qwsaeda_App_*`） |
+| APK | `dist/phase_rs_rust.apk` md5 = **e6c51cd60a1adfdb72092863cd0674df**（27MB，包名 `com.qwsaeda.junqirs`） |
+| arm64 so（APK 内） | `lib/arm64-v8a/libjunqi.so` md5 = **8839dfab72d8ca0e0ce90d6e970ef2e0**（Rust `src_rs_rust` 交叉编译，14 `Java_com_qwsaeda_App_*`） |
 | 签名 | v1+v2+v3 true（apksigner verify 实锤，1 signer） |
 | 设备对账判据 | `rust_all.sh --device` 以**本 APK 内 so** 为基准比对设备装机 so（并发编译时本地 target/so 会刷新，不作基准） |
 | 真机实证 | 10.0.182.152 全判据 PASS：GPU `render_ok` + `jq.render_size == wm size` + 走子/悔棋/终局/重进/切后台回前台 + 0 Fatal |
@@ -38,7 +38,7 @@
 
 ## 真机五判据实证 (2026-11-22, 设备 10.0.182.152:5555 恢复后)
 - 设备身份: Xiaomi 23127PN0CC / Android 15 / abilist=x86_64,arm64-v8a,x86 (无 32 位 ARM)
-- phase3.apk (md5 ba5322b3, targetSdk34, cnvcs so) 装机 Success + 五判据全 PASS:
+- phase3.apk (md5 98f56e7f, targetSdk34, cnvcs so) 装机 Success + 五判据全 PASS:
   ① 装得上 ✓ (streamed install Success) ② 进主界面 ✓ (JNI_OnLoad 成功 + board=OK 全纹理 OK + 出屏主路 eglSwapBuffers 激活 + 截图 900×1600 非黑 99.0% 铺满无黑边)
   ③ 下一局 ✓ (jq.movetest 3/3: Junqi.Move×2 + Junqi.Dead×1, 复盘 n=3) ④ 正常退出 ✓ (force-stop 0 崩溃) ⑤ 重进不崩 ✓ (pid 19457 + board=OK + 全链 0 Fatal/0 UnsatisfiedLink)
 - 意义: 本轮四阶段交付物整条修复链 (arm64 so 陈旧 → JNI 前缀断裂 → targetSdk 漂移) 真机闭合；cnvcs so 前缀 + dex 一致 = JNI_OnLoad 真机实锤，targetSdk34 在 Android 15 装机/运行无回归

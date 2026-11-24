@@ -45,6 +45,33 @@ pub fn touch_base_coord(vx: i32, vy: i32, view_w: i32, view_h: i32) -> (f32, f32
     ViewTransform::new(view_w, view_h).to_base(vx as f32, vy as f32)
 }
 
+/// ★ ROUND_14 D4-N1：base 坐标 → 棋盘 cell 索引（平台无关，生产 view_to_cell 与桌面单测共用）。
+///   720×1280 基准 cell 中心：x=78.5+col*140.5（col 0..4），
+///   y: image_row 0..5 → 222+row*71；image_row 6..11 → 822+(row-6)*71；device_row=11-image_row。
+///   越界判定用【未 clamp】的浮点列/行（容差 ±0.5 格 = 半格命中区）——旧版先 clamp 后判
+///   使越界判定成死码，棋盘外触摸被 clamp 到边缘格误命中。
+pub fn cell_from_base(bx: f32, by: f32) -> Option<usize> {
+    let col_f = (bx - 78.5) / 140.5;
+    if !(-0.5..=4.5).contains(&col_f) {
+        return None;
+    }
+    let row_f = if by < 822.0 {
+        (by - 222.0) / 71.0
+    } else {
+        6.0 + (by - 822.0) / 71.0
+    };
+    if !(-0.5..=11.5).contains(&row_f) {
+        return None;
+    }
+    let col = col_f.round().clamp(0.0, 4.0) as usize;
+    let image_row = row_f.round().clamp(0.0, 11.0) as i32;
+    let device_row = 11 - image_row;
+    if !(0..12).contains(&device_row) {
+        return None;
+    }
+    Some(device_row as usize * 5 + col)
+}
+
 
 /// ★ 棋子颜色：完全正向自主设计（2026-11-23）——直接用验证过的原版棋子图集(datah_183)原色，
 ///   不再按来源存疑的 orig_*.png 做 tint。恒等函数保留结构，CPU/GPU 两条路径共用同一色值。
@@ -72,6 +99,27 @@ pub fn in_piece_ellipse(nx: f32, ny: f32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cell_from_base_outside_board_returns_none() {
+        // ★ ROUND_14 D4-N1：棋盘外触摸必须返回 None（旧版 clamp 后误命中边缘格）
+        assert_eq!(cell_from_base(-100.0, 500.0), None, "x 远小于棋盘");
+        assert_eq!(cell_from_base(900.0, 500.0), None, "x 远大于棋盘");
+        assert_eq!(cell_from_base(300.0, -100.0), None, "y 远小于棋盘");
+        assert_eq!(cell_from_base(300.0, 1400.0), None, "y 远大于棋盘");
+        // 半格容差边缘：恰在边界内应命中，超出半格外应 None
+        assert!(cell_from_base(78.5 - 70.0, 222.0).is_some(), "半格内边缘命中");
+        assert_eq!(cell_from_base(78.5 - 72.0, 222.0), None, "超出半格 None");
+    }
+
+    #[test]
+    fn cell_from_base_centers_hit_correct_cell() {
+        // 边缘格/中心格正常命中（修复边界不能破坏合法触摸）
+        assert_eq!(cell_from_base(78.5, 222.0), Some(55));  // col0 image_row0 → device_row11
+        assert_eq!(cell_from_base(640.5, 1177.0), Some(4)); // col4 image_row11 → device_row0
+        assert!(cell_from_base(360.0, 700.0).is_some(), "棋盘中心必命中某格");
+    }
+
     #[test]
     fn inverse_roundtrip_16_9_and_20_9() {
         for (w, h) in [(900, 1600), (1236, 2664), (720, 1280), (1080, 1920)] {

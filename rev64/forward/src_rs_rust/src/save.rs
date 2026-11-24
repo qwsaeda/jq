@@ -560,15 +560,26 @@ mod save_roundtrip_tests {
 
     #[test]
     fn full_state_roundtrip() {
+        // ★ ROUND_14 D1-N2：旧版名为"全字段"却只断言 5/10 字段，且 mse/mc/pl 留默认值 →
+        //   即便 serialize 漏字段也测不出。现把所有持久字段设为非默认值再逐一断言。
         let mut st = make_flip_layout();
         st.turn = SIDE_RED; st.stage = Stage::Over; st.winner = Winner::Blue;
         st.cfg = [1, 0, 1, 0, 1]; st.total_moves = 42;
+        st.moves_since_eat = 33; st.mines_cleared = [2, 3]; st.pieces_left = [17, 21];
         let text = serialize_state(&st);
         let got = deserialize_state(&text).expect("合法存档应可读");
         assert_eq!(got.cells.iter().map(|c|(c.rank.0,c.side.to_raw(),c.revealed)).collect::<Vec<_>>(),
                    st.cells.iter().map(|c|(c.rank.0,c.side.to_raw(),c.revealed)).collect::<Vec<_>>());
-        assert_eq!(got.turn, st.turn); assert_eq!(got.winner, st.winner);
-        assert_eq!(got.cfg, st.cfg); assert_eq!(got.total_moves, st.total_moves);
+        // 10 类持久字段逐一断言（wgpu_* 运行时标记不入存档，排除）
+        assert_eq!(got.turn, st.turn);
+        assert_eq!(got.stage, st.stage);
+        assert_eq!(got.winner, st.winner);
+        assert_eq!(got.mode, st.mode);
+        assert_eq!(got.cfg, st.cfg);
+        assert_eq!(got.moves_since_eat, st.moves_since_eat);
+        assert_eq!(got.total_moves, st.total_moves);
+        assert_eq!(got.mines_cleared, st.mines_cleared);
+        assert_eq!(got.pieces_left, st.pieces_left);
     }
 
     #[test]
