@@ -182,6 +182,12 @@ impl Ui {
 
     /// ★ RSAVE-001：悔棋 + 返回应恢复的复盘游标（Some=需回滚，哨兵 MAX=None）
     pub fn undo_with_rp(&mut self, st: &mut State) -> (bool, Option<usize>) {
+        // ★ ROUND_13 D9-N1 根治：终局 stage=Over 下悔棋会 undo_restore 把 stage 恢复成 Play
+        //   「反终局」（违反 SPEC §10.2 终局无 undo 出口）。在所有调用点（jni 两入口 /
+        //   ui::undo / fuzztest）共用的这一层加守卫，不弹栈、不改局面，返 false。
+        if st.stage == crate::state::Stage::Over {
+            return (false, None);
+        }
         if let Some(snap) = self.undo_stack.pop() {
             st.undo_restore(&snap);
             let rp = self.undo_rp_cursors.pop().unwrap_or(usize::MAX);

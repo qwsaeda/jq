@@ -76,20 +76,28 @@ mod imp {
             let path_obj = match env.new_string(&path) {
                 Ok(s) => s, Err(_) => { clear(env); return Ok(false); }
             };
+            // ★ ROUND_13 D1-N1：失败路径必须 release 刚创建的 MediaPlayer——
+            //   旧版 setDataSource/prepare/setVolume/start 失败直接 return，泄漏一个 mp
+            //   （每次失败累积；音效虽非核心但泄漏不可接受）。成功路径 mp 入 MP_POOL 由池管理。
+            let fail = |env: &mut JNIEnv| {
+                let _ = env.call_method(&mp, "release", "()V", &[]);
+                clear(env);
+                Ok(false)
+            };
             let ok_ds = env.call_method(&mp, "setDataSource", "(Ljava/lang/String;)V",
                 &[JValue::Object(&path_obj)]).is_ok();
-            if !ok_ds { clear(env); return Ok(false); }
+            if !ok_ds { return fail(env); }
             let ok_prep = env.call_method(&mp, "prepare", "()V", &[]).is_ok();
-            if !ok_prep { clear(env); return Ok(false); }
+            if !ok_prep { return fail(env); }
             // ★ 音量路由（原版 setStereoVolume 对应 MediaPlayer.setVolume(float,float)）
             //   ROUND_05 D1-01：setVolume 结果必须检查 + 清异常——旧 `let _ =` 丢弃结果，
             //   pending 异常带入 start() → 后续 JNI 调用 "No pending exception expected" abort。
             let vol = (volume.min(100) as f32) / 100.0;
             let ok_vol = env.call_method(&mp, "setVolume", "(FF)V",
                 &[JValue::Float(vol), JValue::Float(vol)]).is_ok();
-            if !ok_vol { clear(env); return Ok(false); }
+            if !ok_vol { return fail(env); }
             let ok_start = env.call_method(&mp, "start", "()V", &[]).is_ok();
-            if !ok_start { clear(env); return Ok(false); }
+            if !ok_start { return fail(env); }
             // ★ 有界池：超上限先 release 最旧播放器（不打断当前音），再把当前 MediaPlayer 收进池。
             //   任一步失败静默跳过（音效非核心链路，绝不带异常出 with_local_frame）。
             if let Ok(mut pool) = MP_POOL.lock() {

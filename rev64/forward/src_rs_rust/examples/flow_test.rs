@@ -71,6 +71,10 @@ fn main() {
         check(&format!("{}终局stage=OVER", mode_name), st.stage == Stage::Over);
         check(&format!("{}终局winner=DRAW", mode_name), st.winner == Winner::Draw);
 
+        // ★ ROUND_13 D9-N1：终局 undo 必须被拒（不得 undo_restore 回 Play「反终局」）
+        let undo_at_over = ui.undo_with_rp(&mut st).0;
+        check(&format!("{}终局undo被拒", mode_name), !undo_at_over && st.stage == Stage::Over);
+
         // ⑤ 重开：state 完全重置，无状态泄漏
         ui.restart(&mut st);
         check(&format!("{}重开=Game", mode_name), ui.screen == Screen::Game);

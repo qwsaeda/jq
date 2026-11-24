@@ -325,9 +325,14 @@ pub fn try_move(st: &mut State, from: usize, to: usize) -> Result<Ev, MoveError>
         //   （暗棋 cfg4=1 下炸弹撞旗本就不可达——move_legal 仅放工兵攻击雷/旗；
         //     cfg4=0 下可达，此时应判胜。）
         if dr == RANK_FLAG {
-            st.winner = winner_from_side(me);
-            st.stage = Stage::Over;
-            st.total_moves += 1;
+            // ★ ROUND_13 D5-N1：炸弹撞旗零守卫修复——对齐 on_draw/on_flag_capture 双守卫。
+            //   move_legal 正常路径已挡终局后走子，但脏档 stage=Play+winner 已决时
+            //   若无 winner 守卫会被炸旗覆盖已决胜负。
+            if st.stage == Stage::Play && matches!(st.winner, Winner::None) {
+                st.winner = winner_from_side(me);
+                st.stage = Stage::Over;
+                st.total_moves += 1;
+            }
         }
         Ev::Bomb
     } else if dr == RANK_FLAG {
@@ -579,6 +584,11 @@ pub fn on_draw(st: &mut State) {
 fn on_flag_capture(st: &mut State, me: Side) {
     if st.stage != Stage::Play {
         return; // 双终局叠加：stage 已 OVER 拒收（攻子入位不回滚）
+    }
+    // ★ ROUND_13 D5-N1：补 winner 双守卫（对齐 on_draw/on_stalemate）——
+    //   脏档 stage=Play + winner 已决时，不得被扛旗覆盖已决胜负。
+    if !matches!(st.winner, Winner::None) {
+        return;
     }
     st.winner = winner_from_side(me);
     st.stage = Stage::Over;

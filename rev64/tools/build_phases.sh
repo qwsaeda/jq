@@ -178,21 +178,31 @@ verify_one() {
     echo "  ✗ phase3 广告jar=$adjar（应 0，去广告终态）"; return 1
   fi
   # ★ 对抗审计 P1-A2：phase2/3 增 spak_res 条目数抽查（对齐 verify_asset_chain.py ①层）
+  # ★ ROUND_13 D2-N2：旧版只 echo 不判（资源缺失仍报成功）。现判据：nspak < refs 清单数即 FAIL。
   case $phase in
     phase2|phase3)
       local nspak=$(unzip -l $apk 2>/dev/null | grep -c "assets/spak_res/")
-      local refs_n60=$(grep -vE "^\s*#|^\s*$" $WS/rev64/tools/spak_render_refs.txt | grep -c . || true)
-      echo "  [$phase] spak_res 条目=$nspak（预期 $refs_n60=refs 清单全量，61=44 PNG/位图+2 棋子 bin+14 WAV+2 原版 datax JPEG（C 项）+1 提和图标图集）"
+      local refs_n=$(grep -vE "^\s*#|^\s*$" $WS/rev64/tools/spak_render_refs.txt | grep -c . || true)
+      echo "  [$phase] spak_res 条目=$nspak（refs 清单全量=$refs_n）"
+      if [ "$refs_n" -gt 0 ] && [ "$nspak" -lt "$refs_n" ]; then
+        echo "  ✗ $phase spak_res 条目=$nspak < refs 清单=$refs_n（资源缺失）"; return 1
+      fi
       ;;
   esac
-  python3 -c "
-import zipfile,hashlib
+  # ★ ROUND_13 D2-N1：旧版只 print .so compress_type 不判 → 压缩 .so 仍报构建成功
+  #   （对照 rebuild_rust_apk.sh:84-85 有 BAD_STORE 门禁）。现捕获压缩 so 列表，
+  #   非空即 FAIL——.so 必须 STORE 未压缩，否则装机失败（AGENTS 重打包三件套）。
+  local bad_store
+  bad_store=$(python3 -c "
+import zipfile
 z=zipfile.ZipFile('$apk')
-sos=[n for n in z.namelist() if n.endswith('.so')]
-for n in sos:
-    c=z.getinfo(n).compress_type
-    print(f'    {n}: {\"STORE\" if c==0 else \"★压缩\"} {z.getinfo(n).file_size}B')
-" 2>/dev/null
+bad=[n for n in z.namelist() if n.endswith('.so') and z.getinfo(n).compress_type != 0]
+print('\n'.join(bad))
+" 2>/dev/null)
+  if [ -n "$bad_store" ]; then
+    echo "  ✗ $out .so 被压缩（装机必失败）：$bad_store"; return 1
+  fi
+  echo "  [$phase] .so STORE 校验 PASS（均 compress=0）"
   # so 哈希（arm64=src_rs / armeabi=orig / 桩 对账）
   # ★ 假红修复（§2026-11-11）：phase0/1 无 arm64 so 时 `unzip -p` 退出码 11
   #   （no matching files）→ pipefail + set -e 直接中止构建（阶段 0 永远构建不完）。

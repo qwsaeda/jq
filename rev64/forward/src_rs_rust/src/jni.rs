@@ -778,11 +778,19 @@ mod android_impl {
                     }
                     Some(1) => { // 悔棋（真执行）
                         // ★ RSAVE-001：悔棋同步回滚复盘记录（棋盘退/replay 没退 → seq 重复）
-                        let ok = with_game(|g| {
-                            let (ok, rp_cur) = g.ui.undo_with_rp(&mut g.state);
-                            if ok { if let Some(cur) = rp_cur { g.rp.cur_set(cur); g.rp.truncate_to(cur); } }
-                            ok
-                        }); clear_sel();
+                        // ★ ROUND_13 D9-N1：终局 stage=Over 下 ↩ 无守卫会 undo_restore 把 stage
+                        //   恢复成 Play「反终局」（违反 SPEC §10.2 终局无 undo 出口）。先判终局。
+                        let over = with_game(|g| g.state.stage == crate::state::Stage::Over);
+                        let ok = if over {
+                            false
+                        } else {
+                            with_game(|g| {
+                                let (ok, rp_cur) = g.ui.undo_with_rp(&mut g.state);
+                                if ok { if let Some(cur) = rp_cur { g.rp.cur_set(cur); g.rp.truncate_to(cur); } }
+                                ok
+                            })
+                        };
+                        clear_sel();
                         crate::log::setprop("jq.ingame_act", if ok { "undo_ok" } else { "undo_empty" });
                     }
                     Some(7) => { // 退出程序

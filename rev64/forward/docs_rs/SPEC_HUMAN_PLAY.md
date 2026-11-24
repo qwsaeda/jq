@@ -14,7 +14,7 @@
 | `cell.rank` | u8 | 0-24 | 0=空；1-9 普通（1 最强…9 最弱）；10 炸弹；11 地雷；12 军旗；**明棋红方存 rank+0xc（13-24）** |
 | `cell.side` | u8 | {0,1,0xFF} | 0=蓝 1=红 0xFF=未定色（暗棋未翻） |
 | `cell.revealed` | u8 | {0,1} | 0=背面（暗棋未翻）1=正面 |
-| `cell.flags` | u8 | 0 | 冗余位（可由 rank 派生，规则引擎不读） |
+| `cell.flags` | u8 | 0 | 冗余位（可由 rank 派生，规则引擎不读）；★ ROUND_13 D3-N2：C 数据模型历史字段，Rust `State::Cell` 省略（rank/side/revealed 已足够），非实现缺失 |
 | `turn` | u8 | {0,1} | 当前行棋方（蓝 0/红 1） |
 | `stage` | enum | {PLAY, OVER} | 阶段（SETUP 死枚举省略） |
 | `winner` | enum | {NONE(-1), BLUE(0), RED(1), DRAW(2)} | 胜负 |
@@ -323,19 +323,23 @@
 
 ## 13. 追溯矩阵（规格条目 ↔ 测试用例）
 
-| 规格条目 | Rust 测试锚点 |
+> ★ ROUND_13 D3-N1 修正：旧锚点（如 `rules::test_move_legal_*`）是"期望测试名"，在源码里
+> 12 个全部 0 命中（规格↔测试映射自证假绿）。现改为 `src_rs_rust/src/<mod>.rs` 的**真实测试函数名**
+> （`#[cfg(test)] mod` 下，cargo test 实跑），可用 `grep -rn '<fn>' src/` 复核。
+
+| 规格条目 | Rust 测试锚点（真实函数名） |
 |---|---|
-| §3 走子合法性 | `rules::test_move_legal_*`（相邻/铁路/行营/大本营/暗棋门槛） |
-| §4 结算 | `rules::test_settle_*`（吃子/炸弹/雷/旗/同级） |
-| §4.1 终局优先级 | `rules::test_endgame_priority`（吃旗>和>困毙） |
-| §5.2 可翻分层 | `rules::test_flip_vs_stalemate_set` |
-| §6 悔棋 | `state::test_undo_roundtrip` |
-| §7 复盘 | `save::test_replay_mingqi` |
-| §8 存档 | `save::test_sjg_domain_check`（枚举域/cells 域/原子语义） |
-| §0 数据模型 | `state::test_rank_of_red_encoded`（rank 编码还原） |
-| §4.2 计步真值表 | `rules::test_settle_*`（各分支 mse/total/turn/收口 真值） |
-| §5.3 开局初始化 | `state::test_new_default`（明棋/暗棋初态 + 0xFF） |
-| §9.2 AI 评分 | `ai::test_score_table`（1000/900/800/700/2/1/-1/-2 全档） |
-| §9.3 AI 选着 | `ai::test_pick_greedy_eat`/`test_score_dirty_input`（贪心/难度/翻棋回退） |
-| §10.2 输入事件迁移 | `ui::test_*`（屏态迁移 + 面板外回滚） |
-| §11 事件 | `evt::test_dispatch_count`/`test_ev_name_mapping`（7 码 6 名） |
+| §3 走子合法性 | `rules::move_legal_adjacent` / `move_legal_turn_gate`（相邻/回合门） |
+| §4 结算 | `rules::settle_eat` / `settle_tie` / `settle_bomb` / `settle_mine_dead_mse_unchanged` / `settle_normal_dead_mse_zero` |
+| §4.1 终局优先级 | `rules::flag_capture_win` / `draw_no_normal` / `stalemate_no_moves`（吃旗>和>困毙） |
+| §5.2 可翻分层 | `rules::flip_0xff_fix_side` / `flip_flag_rejected` / `touch_select_dark_chess_first_flip` |
+| §6 悔棋 | `state::undo_roundtrip` / `save::undo_replay_cursor_sync` |
+| §7 复盘 | `save::replay_rewind_mingqi` / `dark_game_replay_with_flip_step` / `real_move_sequence_record_rewind` |
+| §8 存档 | `save::sjg_domain_check` / `sjg_cells_domain` / `sjg_count_clamp` / `full_state_roundtrip` / `corrupt_save_rejected_or_purified` |
+| §0 数据模型 | `state::rank_of_red_encoded` / `save::rank_domain_is_side_aware` |
+| §4.2 计步真值表 | `rules::settle_*`（各分支 mse/total/turn/收口 真值，同上 §4） |
+| §5.3 开局初始化 | `rules::setup_ming` / `ui::difficulty_flip_inits_dark_board`（明棋/暗棋初态 + 0xFF） |
+| §9.2 AI 评分 | `ai::score_table` / `score_dirty_input`（1000/900/800/700/2/1/-1/-2 全档） |
+| §9.3 AI 选着 | `ai::pick_greedy_eat` / `ai_enabled_gate`（贪心/难度/翻棋回退） |
+| §10.2 输入事件迁移 | `ui::menu_to_difficulty` / `difficulty_start_game` / `newgame_outside_rollback` / `gameset_outside_rollback` |
+| §11 事件 | `evt::counter_by_code` / `ev_name_mapping` / `ev_code_values` / `names_73_count_and_key`（7 码 6 名） |
