@@ -236,9 +236,16 @@ fn move_legal(st: &State, from: usize, to: usize, turn: Option<Side>) -> bool {
             return false;
         }
         // 暗棋：大本营内普通子不可被吃（仅雷/旗）——审计 A2：须受 cfg4 门控，cfg4=0 退明棋语义
+        // ★ ROUND_24 D5-N1（ROUND_23 同型残留修复）：暗棋未翻暗子不得被透视真 rank。
+        //   上道 cfg4 雷/旗门已加 dst.revealed，这一道大本营门漏了——
+        //   旧版对未翻普通子返回 false、对未翻雷/旗返回 true，玩家/AI 可凭"能否撞进去"
+        //   反推大本营里暗子的兵种（信息泄露 + 与 SPEC §5.2「未翻暗子可撞」冲突）。
+        //   修：仅对【已翻明】的普通子施加"大本营安全岛"限制；未翻暗子跳过本门，
+        //   撞上去再翻开按真实兵种结算（与上道门同口径）。
         let d_rank = rank_of(dst);
         if st.mode == crate::state::MODE_FLIP
             && st.cfg[4] == 1
+            && dst.revealed
             && d_rank != RANK_MINE
             && d_rank != RANK_FLAG
         {
@@ -721,7 +728,36 @@ fn on_draw_three_stage_guard() {
     assert_eq!(s.stage, Stage::Over, "已决胜负的 stage 应保持 Over");
 }
 
-/// ★ 2026-11-25"连长凭空消失"同归反馈判据回归测试。
+/// ★ ROUND_24 D5-N1 回归测试（ROUND_23 info-leak 修复的同型残留）。
+/// 大本营第二道门曾直接 `rank_of(dst)` 且无 `dst.revealed`：未翻普通子不可撞、
+/// 未翻雷/旗可撞 → 玩家凭"能否点动"反推大本营暗子兵种。
+/// 修后：未翻暗子一律跳过此门（三种 rank 同结果）；已翻明普通子仍受安全岛门限制。
+#[test]
+fn base_gate_does_not_peek_hidden_rank() {
+    use crate::state::{MODE_FLIP, RANK_FLAG, RANK_MINE};
+    let mk = |dr: Rank, revealed: bool| -> State {
+        let mut s = State::new();
+        s.mode = MODE_FLIP;
+        s.cfg = [1, 1, 1, 1, 1];
+        s.turn = SIDE_BLUE;
+        // 源 cell6=(1,1) 蓝方已翻子；目标 cell1=(0,1) 是大本营
+        s.cells[6] = Cell { rank: Rank(5), side: SIDE_BLUE, revealed: true };
+        s.cells[1] = Cell { rank: dr, side: SIDE_RED, revealed };
+        s
+    };
+
+    for dr in [Rank(5), RANK_MINE, RANK_FLAG] {
+        let s = mk(dr, false);
+        assert!(can_move(&s, 6, 1),
+            "未翻大本营暗子(rank={:?})必须可撞，否则可用 can_move 反推兵种", dr);
+    }
+
+    // 已翻明普通子仍受 cfg4 安全岛门限制（修 info-leak 不能顺手放开原规则）
+    let s = mk(Rank(5), true);
+    assert!(!can_move(&s, 6, 1), "已翻明普通子在大本营应仍被安全岛门拒绝");
+}
+
+/// ★ 2026-11-25 用户"连长凭空消失"同归反馈判据回归测试。
     /// 打点规则：`吃子完成后 st.cells[to].is_empty()` ⟺ 炸弹同归 / 同级互杀。
     /// 逐分支实锤，防将来改规则引擎后判据失效（例如大压小吃被改成也清空落点，
     /// 那样玩家会看到莫名其妙的两格反馈）。

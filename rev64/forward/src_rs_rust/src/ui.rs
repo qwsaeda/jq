@@ -168,9 +168,9 @@ impl Ui {
 
 /// 难度弹窗选（level, mode）→ 开局进对局（规格 §10：选完即开局）
     pub fn difficulty_select(&mut self, level: u8, mode: u8, st: &mut State) {
-        // ★ P1 修复：换难度=开新局，必须清空上一局悔棋快照 + mode 快照，
-        //   否则新局按 ↩ 会 undo 到上一局棋盘（整盘闪回错局）
-        self.clear_undo();
+        // ★ ROUND_24 D1-N1：换难度=开新局，统一清悔棋快照 + 选中 + 缓冲输入，
+        //   否则新局按 ↩ 会 undo 到上一局棋盘，旧 pending 会在新棋盘兑现
+        self.reset_for_new_game();
         self.mode_snap = mode;
         self.level = level;
         // ★ 业务对齐（规格 §5.3）：按 mode 真正重建开局棋盘
@@ -189,8 +189,8 @@ impl Ui {
 
     /// 新局弹窗"确定"→ 开局进对局（两人热座，vs_ai=false）
     pub fn newgame_confirm(&mut self, st: &mut State) {
-        // ★ P1 修复：两人新局同样清悔棋栈（防跨局 undo 污染）
-        self.clear_undo();
+        // ★ ROUND_24 D1-N1：两人新局同样统一清悔棋栈 + 选中 + 缓冲输入
+        self.reset_for_new_game();
         st.turn = crate::state::SIDE_BLUE;
         st.stage = crate::state::Stage::Play;
         st.winner = crate::state::Winner::None;
@@ -244,6 +244,17 @@ impl Ui {
         } else { (false, None) }
     }
 
+    /// ★ ROUND_24 D1-N1：开新局的统一输入态重置。
+    ///   `set_screen` 只在【屏态发生变化】时清 selected/pending，而 restart /
+    ///   difficulty_select / newgame_confirm 可能从 Game 屏同屏调用 → set_screen(Game)
+    ///   是 no-op → 上一局的 pending_cell 会残留并在新棋盘兑现（host 实证 pending=Some(6)）。
+    ///   故三个开局入口必须显式走这里，不依赖 set_screen 的副作用。
+    fn reset_for_new_game(&mut self) {
+        self.clear_undo();
+        self.selected = None;
+        self.pending_cell = None;
+    }
+
     /// ★ 所有清 undo_stack 的地方必须同步清游标栈，防两栈失配
     pub fn clear_undo(&mut self) {
         self.undo_stack.clear();
@@ -254,7 +265,9 @@ impl Ui {
     /// ★ 对齐 C jq_restart_game：随当前 mode 重载布局（明棋 +0xc / 暗棋 0xFF），
     ///   旧实现只清空 cells → 重开是空棋盘，玩家无子可走（真 bug）。
     pub fn restart(&mut self, st: &mut State) {
-        self.clear_undo();
+        // ★ ROUND_24 D1-N1：重开是"新局"而非"屏态切换"——同屏调用时 set_screen(Game)
+        //   是 no-op，旧缓冲不会清；必须显式 reset_for_new_game。
+        self.reset_for_new_game();
         let mode = st.mode;
         let layout = [
             3u8,7,6,5,8, 10,0,9,0,1, 2,10,0,9,5,
@@ -442,6 +455,33 @@ pub fn difficulty_hit(px: i32, py: i32, _panel: &Rect) -> Option<(u8, u8)> {
 mod tests {
     use super::*;
     use crate::state::{MODE_FLIP, MODE_LAY, SIDE_BLUE, State};
+
+    // ★ ROUND_24 D1-N1 回归测试：restart 同屏调用时 set_screen(Game) 是 no-op，
+    //   旧实现不清 pending/selected → 旧点击在新棋盘兑现（host 实证 pending=Some(6)）。
+    //   三个开局入口统一走 reset_for_new_game，本测试钉死重开路径。
+    #[test]
+    fn new_game_clears_pending_even_on_same_screen() {
+        let mut st = State::new();
+        let mut ui = Ui::new();
+        ui.set_screen(Screen::Game);
+        ui.set_pending(Some(6));
+        ui.set_selected(Some(7));
+        assert_eq!(ui.pending(), Some(6), "前置：缓冲已登记");
+
+        // 同屏 restart（终局"再来一局"的典型路径）
+        ui.restart(&mut st);
+        assert_eq!(ui.screen, Screen::Game, "restart 后仍在 Game 屏");
+        assert_eq!(ui.pending(), None, "重开必须清缓冲输入，否则旧点击在新棋盘兑现");
+        assert_eq!(ui.selected(), None, "重开必须清选中态");
+
+        // difficulty_select / newgame_confirm 同屏调用同样要清
+        ui.set_pending(Some(11));
+        ui.difficulty_select(1, MODE_FLIP, &mut st);
+        assert_eq!(ui.pending(), None, "难度选开局必须清缓冲");
+        ui.set_pending(Some(13));
+        ui.newgame_confirm(&mut st);
+        assert_eq!(ui.pending(), None, "两人新局必须清缓冲");
+    }
 
     // ★ 2026-11-25 架构不变量回归：选中态只在 Game 屏有效，任何屏态切换都清空。
     //   这是"翻A亮B"反复不稳的结构性根治——不再依赖散落 clear_sel()。

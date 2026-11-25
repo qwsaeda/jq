@@ -240,19 +240,14 @@ mod android_impl {
     fn cell_eq(a: &Cell, b: &Cell) -> bool {
         a.rank == b.rank && a.side == b.side && a.revealed == b.revealed
     }
-    static INV_PREV: Mutex<Option<Vec<Cell>>> = Mutex::new(None);
-
-    /// 走子/翻棋成功后调用：比对上一步快照，越界即写 logcat（tag junqi_rs，前缀 INV）。
-    /// 不阻断对局——只做诊断，避免为了抓 bug 反而破坏玩家体验。
-    fn inv_check(st: &State, who: &str, act: &str) {
-        let prev = INV_PREV.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let now = st.cells.to_vec();
-        INV_PREV.lock().unwrap_or_else(|e| e.into_inner()).replace(now.clone());
-
-        let prev = match prev {
-            Some(p) if p.len() == crate::board::N_CELLS => p,
-            _ => return, // 首步无基线
-        };
+    /// ★ ROUND_24 D2-N1 结构修复：旧版用跨调用的 static INV_PREV 做基线，
+///   悔棋/复盘/读档/开新局在两次走子间改了棋盘却不清快照 →
+///   "撤销2格 + 新步2格"被误报 over3，污染设备判据可信度。
+///   改为【动作内局部快照】：每一步在改 state 前 clone，改完立刻比对，
+///   彻底消掉跨动作共享可变状态（不是给每个入口打补丁清快照）。
+fn inv_check(before: &State, after: &State, who: &str, act: &str) {
+        let prev = &before.cells;
+        let now = &after.cells;
         let changed: Vec<usize> = (0..crate::board::N_CELLS)
             .filter(|&i| !cell_eq(&prev[i], &now[i]))
             .collect();
@@ -818,13 +813,16 @@ mod android_impl {
             crate::log::info(&format!("AI_RHYTHM ai ms={} force={}", fx_now_ms(), force));
             let mut ev_out = None;
             if let Some(mv) = ai::ai_pick(st, u.level) {
+                // ★ 动作内局部快照（ROUND_24 D2-N1）：不依赖跨调用 static，
+                //   悔棋/读档/开新局在两步之间改棋盘也不会误报 over3。
+                let before = st.clone();
                 if mv.is_flip {
                     if rules::flip(st, mv.from) {
                         cnt.record(crate::state::Ev::Flip);
                         g.rp.record(mv.from, mv.from, true); // ★ F2 AI 翻棋步
                         fx_ai_flip(mv.from); // ★ AI 翻棋专用橙色脉冲（与玩家白闪区分，治"翻A亮B"）
                         ev_out = Some(crate::state::Ev::Flip);
-                        inv_check(st, "ai", "flip");
+                        inv_check(&before, st, "ai", "flip");
                     }
                 } else if let Ok(ev) = rules::try_move(st, mv.from, mv.to) {
                     cnt.record(ev);
@@ -832,7 +830,7 @@ mod android_impl {
                     // ★ 只在真吃子时打点（旧版每次走子都打 → 空移也画吃子环，用户误读为棋子消失）
                     record_move_fx(st, mv.from, mv.to, ev);
                     ev_out = Some(ev);
-                    inv_check(st, "ai", "move");
+                    inv_check(&before, st, "ai", "move");
                 }
             }
             (ev_out, u.sound_on)
@@ -860,6 +858,7 @@ mod android_impl {
                 let st = &mut g.state; let u = &mut g.ui; let cnt = &mut g.cnt;
                 if !rules::can_flip(st, cell) { return (false, false); }
                 u.push_undo_at(st, g.rp.cur()); // 规格 §6：翻棋也可悔棋
+                let before = st.clone(); // 动作内局部快照（ROUND_24 D2-N1）
                 if !rules::flip(st, cell) { return (false, false); }
                 cnt.record(crate::state::Ev::Flip);
                 g.rp.record(cell, cell, true); // ★ F2 复盘记录翻棋步
@@ -871,7 +870,7 @@ mod android_impl {
                 if u.vs_ai && st.turn == crate::state::SIDE_RED && st.stage == crate::state::Stage::Play {
                     ai_schedule_reply();
                 }
-                inv_check(st, "player", "flip");
+                inv_check(&before, st, "player", "flip");
                 (true, u.sound_on)
             });
             with_lock(|_st, u, _c| u.set_selected(None)); // 翻棋无选中态：清任何残留
@@ -893,6 +892,7 @@ mod android_impl {
                     return (false, None, false);
                 }
                 u.push_undo_at(st, g.rp.cur()); // 规格 §6 + RSAVE-001：push 快照 + 复盘游标
+                let before = st.clone(); // 动作内局部快照（ROUND_24 D2-N1）
                 match rules::try_move(st, from, cell) {
                     Ok(e) => {
                         cnt.record(e); g.rp.record(from, cell, false);
@@ -904,7 +904,7 @@ mod android_impl {
                         if u.vs_ai && st.turn == crate::state::SIDE_RED && st.stage == crate::state::Stage::Play {
                             ai_schedule_reply();
                         }
-                        inv_check(st, "player", "move");
+                        inv_check(&before, st, "player", "move");
                         (true, Some(e), u.sound_on)
                     }
                     Err(_) => (false, None, false),
