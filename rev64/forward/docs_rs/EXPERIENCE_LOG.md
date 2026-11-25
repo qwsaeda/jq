@@ -7820,3 +7820,52 @@ G0–G7 全 PASS、真机 25 次点击 0 越界 0 崩溃、so `04ee0997`。
   先用守恒看门狗+state↔像素排除第二层，再用规则真值表定位第一层，
   剩下才是第三层——本轮就是第三层。
 - 反馈打点按**业务事件分类**判定并抽成单一函数，分类真值放事件类型旁。
+
+## 2026-11-25 用户"继续" → G5 设备验收两轮假 FAIL 根治（钩子状态所有权）
+
+**背景**：带设备跑 `game_dev_pipeline.sh --device 10.0.182.152:5555`，G0-G4/G6-G7 全 PASS，
+G5 连续两轮 FAIL。两轮都不是游戏 bug，都是**测试装置状态污染**。
+
+### 假 FAIL #1：`钩子 endtest 结果=fail`
+
+- 现象：rust_all.sh 其他判据全 PASS，仅 endtest 报 fail。
+- 根因：endtest 钩子旧版直接 `clone(生产 state)` 做 probe，而设备侧 60 局完整对局 /
+  终局再来一局会把生产 state 推到 `stage=Over`；此时 `rules::on_draw` 按规格早退 →
+  `draw_ok=false` → 假 FAIL。实锤：`jq.dumpseq` 显示 `stage=over`。
+- 修：**钩子是测试装置，必须自带受控前置条件，不能依赖会被别的判据改写的生产局状态**
+  （状态所有权原则）。endtest 改为自建三段断言：
+  ① Play/None → Draw/Over（转换正确性）② 再调一次不改状态（幂等）
+  ③ Over/Blue（已决胜负）不得被 on_draw 覆盖成 Draw（双终局叠加守卫）。
+  加 host 回归 `rules::tests::on_draw_three_stage_guard`（非恒真，三段各有独立语义）。
+
+### 假 FAIL #2：`单击未翻 move=NONE（要点两次的 bug 回归）`
+
+- 现象：E2E 触摸判据单击 cell0 不翻；实锤重启后盘面 `mode=0 stage=over` +
+  `FX capture=30 mutual_from=25`（上一轮 mutualtest 留下），screen 停在 Difficulty。
+- 根因两层：
+  1. **文件钩子无法自消费**：`hook_triggered` 读完 `/data/local/tmp/jq_hook_*` 后
+     `remove_file` 在 app 的 SELinux 域下静默失败（shell_data_file 不可写）→
+     每次进程重启钩子全部重放 → `jq_hook_loadsave` 自动读回上局 autosave，
+     破坏 E2E"重进=新开局"前提。
+  2. **seq 钩子跨进程重放**：我本轮新加的 `jq.mutualtest` / `jq.dumpseq` 用
+     "prop 值变化"触发，但进程内 static 归零、prop 跨重启保留 → 新进程拿旧 seq
+     重放一次，把生产 state 改成 mode=0 / 双方清空。
+- 修（跨进程消费标记，统一协议）：
+  - 文件钩子用 `jq.<name>_res` 作消费标记——harness 每次触发前都会
+    `setprop jq.<name>_res NONE`，故非 NONE 值 = 本轮已消费。`hook_triggered`
+    先查该属性再查触发文件；`remove_file` 降级为 best-effort。
+  - seq 钩子用 `jq.<name>_done = <seq>` 作消费标记，新进程读它跳过旧 seq。
+  - E2E 脚本启动前清 `jq_hook_*` 触发文件 + `jq.mutualtest`/`jq.dumpseq` seq prop。
+- 验证：重启后 `stage=play mode=1 FX=-1/-1`，单击即翻 `move=Flip`，E2E PASS。
+
+**验收**：150 测试全绿（+1 on_draw 三段守卫）、clippy 0 警、G0–G7 **带设备全 PASS**、0 崩溃。
+
+**教训固化**：
+- **测试装置也需要状态所有权与消费语义**：任何"触发后消费"的钩子都必须有
+  跨进程可靠的消费标记；文件删除在受限 SELinux 域下不可靠，属性标记才可靠。
+- 钩子/probe **自带受控前置条件**，禁止 clone 可能被其他判据改写的生产态当基线。
+- G5 FAIL 先分清"游戏回归"还是"测试装置污染"——用 `jq.dumpseq` 看真实 stage/mode
+  与 FX 状态，比看断言文本快得多。
+- 用户只说"继续"时，优先补跑被 `--no-device` 跳过的门禁（本次即 G5），
+  而不是另起炉灶找新功能。
+

@@ -374,8 +374,13 @@ mod android_impl {
         //   每格一行：BD idx row col r=rank s=side rev=revealed（side: 0=BLUE 1=RED 255=UNKNOWN）。
         static DUMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let seq = crate::log::getprop("jq.dumpseq").trim().parse::<u64>().unwrap_or(0);
-        if seq > 0 && seq != DUMP_SEQ.load(std::sync::atomic::Ordering::Relaxed) {
+        // ★ 跨进程消费标记：seq prop 跨重启不重置，而进程内 static 会归零 →
+        //   旧版每次新进程都拿旧 seq 重放一次转储（污染诊断）。用 jq.dumpseq_done
+        //   记录已消费的 seq，新进程读它即可跳过。
+        let done = crate::log::getprop("jq.dumpseq_done").trim().parse::<u64>().unwrap_or(0);
+        if seq > 0 && seq != done && seq != DUMP_SEQ.load(std::sync::atomic::Ordering::Relaxed) {
             DUMP_SEQ.store(seq, std::sync::atomic::Ordering::Relaxed);
+            crate::log::setprop("jq.dumpseq_done", &seq.to_string());
             let lines = with_lock(|st, _u, _c| {
                 let mut v = vec![format!("BDHEAD seq={} mode={} turn={} stage={}", seq, st.mode,
                     st.turn.to_raw(),
@@ -400,8 +405,12 @@ mod android_impl {
         //   ★ 走同一函数而非自己调 fx_capture，确保测的是玩家/AI 真实路径的判据。
         static MUTUAL_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let mseq = crate::log::getprop("jq.mutualtest").trim().parse::<u64>().unwrap_or(0);
-        if mseq > 0 && mseq != MUTUAL_SEQ.load(std::sync::atomic::Ordering::Relaxed) {
+        // ★ 跨进程消费标记：同 dumpseq，防这个测试钩子在新进程重放并把生产 state
+        //   改成 mode=0 / 双格清空（实测曾导致 E2E 单击即翻假 FAIL）。
+        let mdone = crate::log::getprop("jq.mutualtest_done").trim().parse::<u64>().unwrap_or(0);
+        if mseq > 0 && mseq != mdone && mseq != MUTUAL_SEQ.load(std::sync::atomic::Ordering::Relaxed) {
             MUTUAL_SEQ.store(mseq, std::sync::atomic::Ordering::Relaxed);
+            crate::log::setprop("jq.mutualtest_done", &mseq.to_string());
             let res = with_lock(|st, _u, _c| {
                 st.mode = crate::state::MODE_LAY;
                 st.cells[25] = Cell { rank: crate::state::Rank(5),
@@ -436,18 +445,35 @@ mod android_impl {
             });
             crate::log::setprop("jq.cfgtest_res", if cfg_ok { "ok" } else { "fail" });
         }
-        // ② 终局逐项钩子：jq.endtest=1 → 验证和棋事件 + 终局守卫
+        // ② 终局逐项钩子：jq.endtest=1 → 三段验证（和棋转换 / 重复调用幂等 / 已决胜负不可覆盖）
+        // ★ 2026-11-25 G5 FAIL 根因修复：旧版直接 clone【生产 state】做 probe，而设备上
+        //   60 局完整对局 / 终局再来一局等判据会把生产 state 推到 stage=Over；此时 on_draw
+        //   按规格早退 → draw_ok=false → 假 FAIL。钩子是测试装置，必须自带受控前置条件，
+        //   不能依赖会被别的判据改写的生产局状态（状态所有权原则）。
+        //   三段断言各有独立意义，非恒真：
+        //     ① Play/None → on_draw 应置 Draw/Over（转换正确性）
+        //     ② 再调一次 on_draw → 不得改状态（幂等/终局守卫）
+        //     ③ Over/Blue（已决出胜负）→ on_draw 不得覆盖成 Draw（双终局叠加守卫）
         if crate::log::hook_triggered("endtest") {
-            with_lock(|st, _u, _c| {
+            let (draw_ok, repeat_ok, guard_ok) = with_lock(|st, _u, _c| {
                 let mut probe = st.clone();
+                probe.stage = crate::state::Stage::Play;
+                probe.winner = crate::state::Winner::None;
                 crate::rules::on_draw(&mut probe);
-                let draw_ok = probe.winner == crate::state::Winner::Draw && probe.stage == crate::state::Stage::Over;
-                // 双守卫：终局后重复 on_draw 不改状态
+                let draw_ok = probe.winner == crate::state::Winner::Draw
+                    && probe.stage == crate::state::Stage::Over;
                 crate::rules::on_draw(&mut probe);
-                let guard_ok = probe.winner == crate::state::Winner::Draw;
-                crate::log::setprop("jq.endtest_res", if draw_ok && guard_ok { "ok" } else { "fail" });
+                let repeat_ok = probe.winner == crate::state::Winner::Draw
+                    && probe.stage == crate::state::Stage::Over;
+                let mut decided = probe.clone();
+                decided.winner = crate::state::Winner::Blue;
+                crate::rules::on_draw(&mut decided);
+                let guard_ok = decided.winner == crate::state::Winner::Blue
+                    && decided.stage == crate::state::Stage::Over;
+                (draw_ok, repeat_ok, guard_ok)
             });
-            
+            crate::log::setprop("jq.endtest_res",
+                if draw_ok && repeat_ok && guard_ok { "ok" } else { "fail" });
         }
         // ③ 悔棋钩子：jq.undotest=1 → 走子前快照 → 走子 → undo_restore → 验证回退
         if crate::log::hook_triggered("undotest") {

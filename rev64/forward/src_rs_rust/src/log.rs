@@ -87,16 +87,27 @@ mod imp {
         FIRED.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
     }
     pub fn hook_triggered(name: &str) -> bool {
-        // ★ ROUND_16 D1-N2 / F-22：单次 entry 占位原子化去重——
-        //   旧版 contains(:91) 与 insert(:101) 两次独立加锁，run_test_hooks 双调用点
-        //   （OnUpdate Java 线程 + 渲染线程）可双双通过 contains → 钩子双触发。
-        //   现用 insert 返回值原子占位：已存在（含并发占位）直接 false。
+        // ★ 2026-11-25 G5 E2E FAIL 根因修复（跨进程消费标记）：
+        //   旧实现读完后 remove_file(/data/local/tmp/jq_hook_*) 想消费触发文件，
+        //   但 app 的 SELinux 域无权删 shell_data_file → 静默失败 → 每次进程重启
+        //   钩子全部重放，jq_hook_loadsave 会把上局 autosave 读回来，把 E2E
+        //   "重进=新开局"前提彻底破坏（实测 screen=Difficulty / stage=over）。
+        //   改用结果属性 jq.<name>_res 作消费标记：harness 每次触发前都会
+        //   `setprop jq.<name>_res NONE`，因此非 NONE 值 = 本轮已消费。
+        //   进程内 fired_set 仍保留，防同一帧双调用点并发重复触发。
         {
             let mut set = fired_set().lock().unwrap_or_else(|e| e.into_inner());
             if !set.insert(name.to_string()) { return false; }
         }
+        let res_name = format!("jq.{}_res", name);
+        let res = getprop(&res_name);
+        if !res.is_empty() && res != "NONE" {
+            if let Ok(mut set) = fired_set().lock() { set.remove(name); }
+            return false;
+        }
         let path = format!("/data/local/tmp/jq_hook_{}", name);
         // 用 open 读判断（不依赖 Path::exists，houdini 下更可靠）
+        // remove_file 仍保留作 best-effort——删不掉也不影响正确性（靠 res 标记去重）。
         let got = match std::fs::read(&path) {
             Ok(_) => { let _ = std::fs::remove_file(&path); true }
             Err(_) => false,

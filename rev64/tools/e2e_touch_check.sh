@@ -18,6 +18,11 @@ waitp(){ # key expect secs
 }
 
 echo "=== E2E 触摸判据 @ $DEV ==="
+# ★ 2026-11-25 G5 FAIL 根治：先清掉所有残留 jq_hook_* 触发文件。
+#   旧版 app 删不掉 /data/local/tmp 下的触发文件（SELinux），重启后钩子重放，
+#   jq_hook_loadsave 自动读回上局 autosave → screen=Difficulty/stage=over，
+#   导致"单击即翻"打在弹窗上（move=NONE）的假 FAIL。
+$A shell "rm -f /data/local/tmp/jq_hook_*; setprop jq.mutualtest 0; setprop jq.dumpseq 0" >/dev/null 2>&1
 $A shell "am force-stop $PKG; sleep 1; am start -n $PKG/com.qwsaeda.App" >/dev/null 2>&1
 sleep 4
 

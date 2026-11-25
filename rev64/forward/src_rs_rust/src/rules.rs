@@ -693,7 +693,35 @@ mod tests {
         assert_eq!(s.turn, SIDE_RED, "切到红方");
     }
 
-    /// ★ 2026-11-25"连长凭空消失"同归反馈判据回归测试。
+    /// ★ 2026-11-25 G5 FAIL 回归测试（真机 endtest 钩子假 FAIL 根因）。
+/// 钩子旧版 clone 生产 state 做 probe，而设备 60 局/终局测试会把生产 state 推到
+/// stage=Over → on_draw 早退 → 假 FAIL。修法 = 钩子自带受控前置条件。
+/// 本测试钉死三段语义各有独立意义（非恒真）：转换 / 幂等 / 已决胜负不覆盖。
+#[test]
+fn on_draw_three_stage_guard() {
+    use crate::state::{Stage, Winner};
+    let mut s = State::new();
+    s.stage = Stage::Play;
+    s.winner = Winner::None;
+
+    // ① Play/None → Draw/Over
+    on_draw(&mut s);
+    assert_eq!(s.winner, Winner::Draw, "和棋转换应置 Draw");
+    assert_eq!(s.stage, Stage::Over, "和棋转换应置 Over");
+
+    // ② 终局后重复调用不改状态
+    on_draw(&mut s);
+    assert_eq!(s.winner, Winner::Draw, "重复 on_draw 不得改 winner");
+    assert_eq!(s.stage, Stage::Over, "重复 on_draw 不得改 stage");
+
+    // ③ 已决出胜负（蓝胜）的终局不得被 on_draw 覆盖成 Draw
+    s.winner = Winner::Blue;
+    on_draw(&mut s);
+    assert_eq!(s.winner, Winner::Blue, "已决胜负不得被和棋覆盖");
+    assert_eq!(s.stage, Stage::Over, "已决胜负的 stage 应保持 Over");
+}
+
+/// ★ 2026-11-25"连长凭空消失"同归反馈判据回归测试。
     /// 打点规则：`吃子完成后 st.cells[to].is_empty()` ⟺ 炸弹同归 / 同级互杀。
     /// 逐分支实锤，防将来改规则引擎后判据失效（例如大压小吃被改成也清空落点，
     /// 那样玩家会看到莫名其妙的两格反馈）。
