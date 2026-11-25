@@ -148,6 +148,27 @@ pub enum Ev {
     Flip, // EV_FLIP=6 翻棋（名 Junqi.Flip）
 }
 
+impl Ev {
+    /// 该步是否发生了"棋子被消除"（吃子类动作）。
+    ///
+    /// 规格依据 `data_junqi_ruleflip.txt`（业务事实源）：
+    ///   `Eat`  大压小相遇，小的一方消失
+    ///   `Bomb` 炸弹与任何子相遇，双方同归
+    ///   `Flag` 吃军旗，对方军旗消失
+    ///   `Dead` 撞雷/撞炸弹送死，己方这一步的子消失
+    /// 其余三类都不消灭任何棋子：
+    ///   `Move` 空移（源格清空、落点接收，净变化 = 一次换位）
+    ///   `Mine` 工兵挖雷（雷消失但走子的子不消失——注意此处的"消除"是雷，
+    ///          而雷本身不参与"棋子环"反馈，故归入非吃子）
+    ///   `Flip` 翻棋（仅 revealed 0→1，不消灭棋子）
+    ///
+    /// 用途：吃子环动画的唯一判定。把分类放在事件类型旁边（而非调用点各自 matches!），
+    /// 保证玩家步 / AI 步 / 未来蓝牙步三条路径用同一真值，杜绝"某条路径忘了判"。
+    pub fn is_capture(self) -> bool {
+        matches!(self, Ev::Eat | Ev::Bomb | Ev::Flag | Ev::Dead)
+    }
+}
+
 // ---- 单个格子 ----
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Cell {
@@ -265,6 +286,24 @@ mod tests {
         s.undo_restore(&snap);
         assert_eq!(s.turn, SIDE_RED);
         assert_eq!(s.cells[0].rank, Rank(1));
+    }
+
+    // ★ 2026-11-25 用户实锤"营长进营后右下角连长自己消失"回归测试。
+    //   根因不是数据丢失（守恒看门狗 22 步 0 越界实锤），而是【反馈层】：
+    //   吃子环旧实现在每次成功走子都打点，普通空移也画一圈橙色吃子环 →
+    //   玩家无法区分"我的子走过去"与"这里的子被吃了"；吃子/送死后该格变空，
+    //   画面就是"空格 + 橙环" = 观感上的"棋子凭空消失"。
+    //   本测试钉死分类真值：只有消灭棋子的四类动作才允许画吃子环。
+    #[test]
+    fn is_capture_classification() {
+        // 消灭棋子的四类：必须为 true
+        for e in [Ev::Eat, Ev::Bomb, Ev::Flag, Ev::Dead] {
+            assert!(e.is_capture(), "{:?} 应判定为吃子（会消灭棋子）", e);
+        }
+        // 不消灭棋子的三类：必须为 false —— 这正是旧 bug 的漏判点
+        for e in [Ev::Move, Ev::Mine, Ev::Flip] {
+            assert!(!e.is_capture(), "{:?} 不消灭棋子，不应触发吃子环", e);
+        }
     }
 
     // ★ ROUND_16 D1-N4：Stage/Winner raw 三件套往返断言（单一真值源须有交叉验证，

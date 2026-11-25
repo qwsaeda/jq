@@ -21,7 +21,7 @@ fn ai_due_reached(now: u64, due: u64) -> bool {
 #[cfg(target_os = "android")]
 mod android_impl {
     use std::sync::Mutex;
-    use crate::state::State;
+    use crate::state::{Cell, State};
     use crate::{ai, evt, rules, ui};
     use jni::objects::JClass;
 
@@ -205,6 +205,69 @@ mod android_impl {
         G_FX_AI_FLIP_MS.store(fx_now_ms(), std::sync::atomic::Ordering::Release);
     }
 
+    // ---- ★ 棋子守恒看门狗（用户报"营长进营后右下角连长自己消失"的根因捕获器） ----
+    // 用户视角的"棋子凭空消失"在数据层只可能是这三类之一，一次动作最多改 3 格：
+    //   ① 移动：from 清空 + to 落子 = 2 格
+    //   ② 吃子：from 清空 + victim 被吃 + 移动子落 to = 3 格（格子数 -1）
+    //   ③ 翻棋：同一格 revealed 0→1 = 1 格
+    // 任何越界都说明有代码在规则引擎之外直接改 cells（状态所有权被旁路）。
+    // 用 static Mutex 存上一步快照：玩家步与 AI 步共一条链，跨调用比较。
+    /// 格子语义等值（Cell 未实现 PartialEq，此处按业务字段逐字段比）
+    #[inline]
+    fn cell_eq(a: &Cell, b: &Cell) -> bool {
+        a.rank == b.rank && a.side == b.side && a.revealed == b.revealed
+    }
+    static INV_PREV: Mutex<Option<Vec<Cell>>> = Mutex::new(None);
+
+    /// 走子/翻棋成功后调用：比对上一步快照，越界即写 logcat（tag junqi_rs，前缀 INV）。
+    /// 不阻断对局——只做诊断，避免为了抓 bug 反而破坏玩家体验。
+    fn inv_check(st: &State, who: &str, act: &str) {
+        let prev = INV_PREV.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let now = st.cells.to_vec();
+        INV_PREV.lock().unwrap_or_else(|e| e.into_inner()).replace(now.clone());
+
+        let prev = match prev {
+            Some(p) if p.len() == crate::board::N_CELLS => p,
+            _ => return, // 首步无基线
+        };
+        let changed: Vec<usize> = (0..crate::board::N_CELLS)
+            .filter(|&i| !cell_eq(&prev[i], &now[i]))
+            .collect();
+        // 合法动作的改动上限：吃子 3 格（from/to/victim 三格互不相同）
+        let over = changed.len() > 3;
+        // 已翻开的子不得变回背面（用户实锤的"消失"签名：格子仍持有棋子、rank 不变而 revealed 1→0）。
+        // ★ 排除"棋子走掉留下空格"：移动后源格是 Cell::empty()（rank=0），不是丢标签。
+        let relabel: Vec<usize> = changed
+            .iter()
+            .filter(|&&i| prev[i].revealed && !now[i].revealed && !now[i].is_empty())
+            .copied()
+            .collect();
+        // 格子数守恒：一步最多 -1（吃子/送死），不得凭空减少
+        let p_n = prev.iter().filter(|c| !c.is_empty()).count();
+        let n_n = now.iter().filter(|c| !c.is_empty()).count();
+        let vanish = p_n > n_n + 1;
+
+        if over || !relabel.is_empty() || vanish {
+            // 每进程最多报 8 条，防刷屏淹没真信号
+            static INV_REPORTS: std::sync::atomic::AtomicU32 =
+                std::sync::atomic::AtomicU32::new(0);
+            if INV_REPORTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= 8 {
+                return;
+            }
+            let det: Vec<String> = changed
+                .iter()
+                .map(|&i| format!("c{}:{:?}{:?}{:?}->{:?}{:?}{:?}", i,
+                    prev[i].rank.0, prev[i].side, prev[i].revealed,
+                    now[i].rank.0, now[i].side, now[i].revealed))
+                .collect();
+            let _ = crate::log::info(&format!(
+                "INV ★ {} {} 越界：改动{}格 变回背面{:?} 棋子数 {}->{} 明细 {}",
+                who, act, changed.len(), relabel, p_n, n_n, det.join(" ")));
+            crate::log::setprop("jq.inv_fail",
+                if over { "over3" } else if !relabel.is_empty() { "relabel" } else { "vanish" });
+        }
+    }
+
     /// 对局三态合一（Rust 规范化：Mutex 把"锁 + 数据"合一，替代 G_LOCK + 3 个 static mut）。
     /// 与旧实现等价：同一把锁串行化、首次访问懒初始化三态。
     struct Game {
@@ -281,6 +344,29 @@ mod android_impl {
     /// ★ 真机验证钩子（对齐 C setprop jq.movetest 范式）：OnUpdate 每帧检查，触发后写结果属性 + 清钩子
     /// 补 5 条验证深度：① cfg 组合 ② 终局逐项 ③ 悔棋 ④ 复盘 ⑤ 存档磁盘 I/O
     pub fn run_test_hooks(_env: *mut jni::sys::JNIEnv) {
+        // ⑦ 棋盘状态转储钩子：setprop jq.dumpseq <n>（值变化即触发一次）→ 全 60 格逐行写 logcat。
+        //   ★ 不用 hook_triggered：它进程内只触发一次，无法在一局里连续多次转储。
+        //   用途：用户报"某格棋子自己消失"时，直接读真机 state 而非看像素猜。
+        //   ★ 不写 /data/local/tmp：app SELinux 域无权写 shell_data_file（DAC 允许但被拒）。
+        //   每格一行：BD idx row col r=rank s=side rev=revealed（side: 0=BLUE 1=RED 255=UNKNOWN）。
+        static DUMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = crate::log::getprop("jq.dumpseq").trim().parse::<u64>().unwrap_or(0);
+        if seq > 0 && seq != DUMP_SEQ.load(std::sync::atomic::Ordering::Relaxed) {
+            DUMP_SEQ.store(seq, std::sync::atomic::Ordering::Relaxed);
+            let lines = with_lock(|st, _u, _c| {
+                let mut v = vec![format!("BDHEAD seq={} mode={} turn={} stage={}", seq, st.mode,
+                    st.turn.to_raw(),
+                    if st.stage == crate::state::Stage::Play { "play" } else { "over" })];
+                for i in 0..crate::board::N_CELLS {
+                    let c = st.cells[i];
+                    v.push(format!("BD {} {} {} r={} s={} rev={}", i,
+                        crate::board::cell_row(i), crate::board::cell_col(i),
+                        crate::state::rank_of(&c).0, c.side.to_raw(), c.revealed as u8));
+                }
+                v
+            });
+            for l in &lines { crate::log::info(l); }
+        }
         // ① cfg 组合钩子：jq.cfgtest=1 → 在【clone 的 probe】上验证 cfg 读写
         // ★ ROUND_07 D5-N1 修复：旧版直接改生产 st.cfg[4]=0（污染对局）+ 恒真判定（cfg[4]==0）。
         //   现用 clone probe 验证 cfg 字段读写往返，绝不碰生产 state；恒真弱点由审计标注，
@@ -653,12 +739,15 @@ mod android_impl {
                         g.rp.record(mv.from, mv.from, true); // ★ F2 AI 翻棋步
                         fx_ai_flip(mv.from); // ★ AI 翻棋专用橙色脉冲（与玩家白闪区分，治"翻A亮B"）
                         ev_out = Some(crate::state::Ev::Flip);
+                        inv_check(st, "ai", "flip");
                     }
                 } else if let Ok(ev) = rules::try_move(st, mv.from, mv.to) {
                     cnt.record(ev);
                     g.rp.record(mv.from, mv.to, false); // ★ F2 AI 走子步
-                    fx_capture(mv.to); // ★ AI 吃子动画打点（延迟后错开玩家动作）
+                    // ★ 只在真吃子时打点（旧版每次走子都打 → 空移也画吃子环，用户误读为棋子消失）
+                    if ev.is_capture() { fx_capture(mv.to); }
                     ev_out = Some(ev);
+                    inv_check(st, "ai", "move");
                 }
             }
             (ev_out, u.sound_on)
@@ -697,6 +786,7 @@ mod android_impl {
                 if u.vs_ai && st.turn == crate::state::SIDE_RED && st.stage == crate::state::Stage::Play {
                     ai_schedule_reply();
                 }
+                inv_check(st, "player", "flip");
                 (true, u.sound_on)
             });
             with_lock(|_st, u, _c| u.set_selected(None)); // 翻棋无选中态：清任何残留
@@ -720,13 +810,16 @@ mod android_impl {
                 u.push_undo_at(st, g.rp.cur()); // 规格 §6 + RSAVE-001：push 快照 + 复盘游标
                 match rules::try_move(st, from, cell) {
                     Ok(e) => {
-                        cnt.record(e); g.rp.record(from, cell, false); fx_capture(cell);
+                        cnt.record(e); g.rp.record(from, cell, false);
+                        // ★ 只在真吃子时打点（旧版每次走子都打 → 空移也画吃子环，用户误读为棋子消失）
+                        if e.is_capture() { fx_capture(cell); }
                         G_MOVES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                         crate::log::setprop("jq.move", &format!("{:?}", e));
                         crate::log::info(&format!("AI_RHYTHM player ms={}", fx_now_ms()));
                         if u.vs_ai && st.turn == crate::state::SIDE_RED && st.stage == crate::state::Stage::Play {
                             ai_schedule_reply();
                         }
+                        inv_check(st, "player", "move");
                         (true, Some(e), u.sound_on)
                     }
                     Err(_) => (false, None, false),
