@@ -9,7 +9,7 @@
 //!   side_stalemated(st, side) -> bool  某方困毙（规格 §4.1）
 //!   side_has_normal(st, side) -> bool  某方仍有普通子（规格 §4.1 双方无普通子→Draw）
 
-use crate::board::{cell_col, cell_index, cell_row, is_base, is_camp, is_rail, N_CELLS};
+use crate::board::{cell_col, cell_index, cell_row, is_base, is_camp, is_rail, is_road_step, N_CELLS};
 use crate::state::{
     rank_of, side_valid, Cell, Ev, Rank, RANK_BOMB, RANK_FLAG, RANK_MINE, RANK_TOP, RANK_WORKER,
     Side, SIDE_BLUE, SIDE_RED, SIDE_UNKNOWN, Stage, State, Winner, MODE_FLIP,
@@ -102,7 +102,8 @@ fn rail_path_engineer(st: &State, fr: i32, fc: i32, tr: i32, tc: i32) -> bool {
     false
 }
 
-/// 非工兵沿铁路直走（不拐弯）
+/// 非工兵沿铁路直走（不拐弯）——2026-11-25 架构重写：方向线归属由 board::is_rail 统一给出，
+///   不再手写 row∈{0,5,6,11}/col==2（那是旧错误拓扑，漏 col0/4、漏 row1/10、错含 row0/11）。
 fn rail_path_straight(st: &State, fr: i32, fc: i32, tr: i32, tc: i32) -> bool {
     if fr != tr && fc != tc {
         return false; // 必须同行或同列
@@ -110,36 +111,14 @@ fn rail_path_straight(st: &State, fr: i32, fc: i32, tr: i32, tc: i32) -> bool {
     if !is_rail(fr, fc) || !is_rail(tr, tc) {
         return false;
     }
-    if fr == tr {
-        // 横向滑行：整行须是横向铁路行（row0/5/6/11）
-        if !(fr == 0 || fr == 5 || fr == 6 || fr == 11) {
-            return false;
-        }
-    } else {
-        // 纵向滑行：整列须是纵向铁路（唯一纵贯线 col2）
-        if fc != 2 {
-            return false;
-        }
-        // 纵线中段遇行营/大本营阻断
-        let step = if tr > fr { 1 } else { -1 };
-        let mut rr = fr + step;
-        while rr != tr {
-            // ★ RRULE-008：纵线滑行遇行营阻断——依据 rulelay 原文「行营…非铁路不可穿行」
-            //   （行营格在铁路上不可作中途格）。大本营不在 col2 纵线上（底线 col∈{1,3}），无需判。
-            if is_camp(rr, 2) {
-                return false;
-            }
-            rr += step;
-        }
-    }
-    // 中间格须可通行（空格）
+    // 中间格须可通行（空格），且每一格须在铁路线上（is_rail 统一真值）。
     let sr = if tr > fr { 1 } else if tr < fr { -1 } else { 0 };
     let sc = if tc > fc { 1 } else if tc < fc { -1 } else { 0 };
     let mut r = fr + sr;
     let mut c = fc + sc;
     while r != tr || c != tc {
-        if !walkable(st, r, c) {
-            return false;
+        if !is_rail(r, c) || !walkable(st, r, c) {
+            return false; // 中途非铁路（行营/大本营/细线格）或有子 → 阻断
         }
         r += sr;
         c += sc;
@@ -266,28 +245,19 @@ fn move_legal(st: &State, from: usize, to: usize, turn: Option<Side>) -> bool {
             return false;
         }
     }
-    // 一步相邻（公路线 4 邻接）
+    // ★ 2026-11-25 架构级重写（用户指正"棋子对角不进行营"）：一步相邻统一查【公路线拓扑】
+    //   board::is_road_step 是唯一真值——正交细线 + 行营斜线（原版底图实测 X 纹）。
+    //   旧实现手写 4 邻接（dr/dc 判定）→ 行营对角全缺；又叠一层"camp→camp 全放行"补丁
+    //   （旧 src_in_camp 特例）→ 互相矛盾且不可推导。现删补丁，全交给 is_road_step。
     let fr = cell_row(from) as i32;
     let fc = cell_col(from) as i32;
-    let dr = tr - fr;
-    let dc = tc - fc;
-    let adjacent = (dr == 0 && (dc == 1 || dc == -1)) || (dc == 0 && (dr == 1 || dr == -1));
-    // ★ 用户 2026-11-24 指正"行营也不能移动到行营中"——真 bug：
-    //   旧版 `is_camp(to) && !adjacent → 拒` 对【所有】行营目标强制一步相邻，
-    //   但 10 个行营格彼此都不相邻（都是隔格/对角）→ 行营→行营永远被拦。
-    //   业务原文 rulelay 只禁"敌方吃行营中子"，未禁行营之间移动 → 放行。
-    //   修：源格也是行营时允许跨行营（非铁路滑行，仅这一步特例）；其余行营目标仍须相邻一步。
-    let src_in_camp = is_camp(fr, fc);
-    if is_camp(tr, tc) && !adjacent {
-        if src_in_camp {
-            // 行营 → 另一行营：允许（行营间互达）——直接放行，不走下方铁路滑行分支
-            //   （行营格 is_rail=false，走铁路分支会因目标非铁路被拒）。
-            return true;
-        }
-        return false; // 非行营源 → 远行营：仍须一步相邻，不可滑行进入
-    }
-    if adjacent {
+    if is_road_step(fr, fc, tr, tc) {
         return true;
+    }
+    // 目标为行营但非一步公路线：不可滑行进入（行营非铁路，is_rail 会拒），直接收口。
+    //   行营之间对角的合法移动已由 is_road_step 覆盖（camp 斜线），无需特例放行。
+    if is_camp(tr, tc) {
+        return false;
     }
     // 铁路滑行
     if sr == RANK_WORKER {
@@ -892,12 +862,16 @@ mod tests {
         s.winner = Winner::None;
         s.cfg = [1, 1, 1, 1, 0];
         for c in s.cells.iter_mut() { *c = Cell::empty(); }
-        // 蓝方两个行营：(2,1)=idx11 → (4,1)=idx21，不相邻（隔 row3）
+        // ★ 2026-11-25 架构级真值修正（用户"棋子对角不进行营"）：旧实现用 `src_in_camp → 放行`
+        //   补丁让任意行营→任意行营都可达（含隔 row3 的 (2,1)→(4,1)），并非原版规则。
+        //   原版棋盘底图：行营由【斜线】连到对角邻格 → (2,1)↔(3,2)↔(4,1) 逐对角可达，
+        //   但 (2,1)→(4,1) 隔一格无直连。按真拓扑验对角相邻行营互达（board::is_road_step）。
         let from = crate::board::cell_index(2, 1);
-        let to = crate::board::cell_index(4, 1);
-        assert!(crate::board::is_camp(2, 1) && crate::board::is_camp(4, 1));
+        let to = crate::board::cell_index(3, 2); // 对角相邻行营（斜线直连）
+        assert!(crate::board::is_camp(2, 1) && crate::board::is_camp(3, 2));
+        assert!(crate::board::is_road_step(2, 1, 3, 2), "两行营须由斜线直连");
         s.cells[from] = Cell { rank: Rank(5), side: SIDE_BLUE, revealed: true };
-        assert!(can_move(&s, from, to), "行营→行营必须可移动（旧版被 !adjacent 拦死）");
+        assert!(can_move(&s, from, to), "对角相邻行营必须可移动（行营斜线）");
         match try_move(&mut s, from, to) {
             Ok(_) => {
                 assert!(s.cells[from].is_empty(), "源行营应清空");
@@ -910,9 +884,9 @@ mod tests {
         s2.mode = crate::state::MODE_LAY; s2.turn = SIDE_BLUE;
         s2.stage = crate::state::Stage::Play; s2.cfg = [1,1,1,1,0];
         for c in s2.cells.iter_mut() { *c = Cell::empty(); }
-        let outside = crate::board::cell_index(0, 0); // (0,0) 非行营，与 (4,1) 不相邻
+        let outside = crate::board::cell_index(0, 0); // (0,0) 非行营，与 (3,2) 既非正交也非斜线邻
         s2.cells[outside] = Cell { rank: Rank(5), side: SIDE_BLUE, revealed: true };
-        assert!(!can_move(&s2, outside, to), "非行营源不可滑行进入远行营");
+        assert!(!can_move(&s2, outside, to), "非行营源不可一步进入远行营");
     }
 
     // ★ 用户 2026-11-24 指正项：行营里的己方子【能出营吃子】（行营是安全岛非陷阱）

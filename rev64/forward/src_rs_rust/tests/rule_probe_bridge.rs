@@ -38,10 +38,13 @@ fn case_d2_stalemate_with_flag() {
 
 // E3: 工兵 col2 纵贯跨 row8 隔断 row7→row9 = CM 0
 #[test]
-fn case_e3_worker_cross_row8() {
+fn case_e3_worker_routes_around_row8_camp() {
+    // ★ 2026-11-25 架构级真值修正：旧 E3=0 来自 C 参考【错误拓扑】（仅 col2 纵），
+    //   原版棋盘真拓扑 col0/2/4 纵 + row1/5/6/10 横 → 工兵可绕行 (7,2)→row6横→col0纵→
+    //   row10横→col2→(9,2)，绕开 (8,2) 行营 → CM=1。真值以原版底图为据（board.rs）。
     let mut st = lay();
     put(&mut st, 7, 2, 9, SIDE_BLUE, true);
-    assert!(!rules::can_move(&st, cell_index(7,2), cell_index(9,2)), "E3 真值 CM=0");
+    assert!(rules::can_move(&st, cell_index(7,2), cell_index(9,2)), "E3 真拓扑下 CM=1");
 }
 
 // E4-E7: 工兵横向进 col2 纵线（row5 各列 → (5,2)）= CM 1

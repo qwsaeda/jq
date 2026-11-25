@@ -1162,78 +1162,88 @@ mod android_impl {
                     crate::log::setprop("jq.touch", "ai_turn_ignored");
                     return 1; // 消费掉，等 AI 应着（jni OnTimer 驱动）
                 }
-                // 选中态纳入锁管理（A8：替代 static mut SEL）
-                // ★ 用户实测修复：暗棋可翻子【单击即翻】，不走"先选中再点同格"两步态机——
-                //   旧逻辑首次点只写 G_SEL（无任何视觉反馈）→ 用户"点击没反应"；再点别的格
-                //   变成 from=A→to=B 走子（暗棋未翻子不能走）→ 失败 → "点A翻B"。
-                //   可翻的暗子直接当"二次点同格"处理（进下方 from==cell 翻棋路径）。
+                // ★ 2026-11-25 架构级重写（用户"翻棋是没有选中状态"/"修补非架构"指正）：
+                //   把【翻棋】与【走子】拆成两条独立、互不耦合的路径——
+                //   ① 翻棋 = 无状态动作：暗棋模式单击未翻子即翻，完全不读/写选中态（G_SEL）。
+                //      旧实现把翻棋伪装成"选中态 from==cell 的二次点击"，残留选中格会让下次
+                //      点击被误解为 from→cell 走子 → "翻A亮B"反复不稳（根因=两动作耦合）。
+                //   ② 走子 = 两步选中态机（仅已翻明子）：首次点选中、二次点走子。
+                //   两路径在入口按 can_flip 一次性分派，互不串扰。
                 let dark_flip_now = with_game(|g| {
                     g.state.mode == crate::state::MODE_FLIP
                         && !g.state.cells[cell].revealed
                         && rules::can_flip(&g.state, cell)
                 });
-                let sel = if dark_flip_now {
-                    Some(cell)
-                } else {
+
+                if dark_flip_now {
+                    // ① 无状态翻棋：不碰 G_SEL；成功即清任何历史残留（保险，防旧局脏选中态）。
+                    let (acted, sound_on) = with_game(|g| {
+                        let st = &mut g.state; let u = &mut g.ui; let cnt = &mut g.cnt;
+                        if !rules::can_flip(st, cell) { return (false, false); }
+                        u.push_undo_at(st, g.rp.cur()); // 规格 §6：翻棋也可悔棋
+                        if !rules::flip(st, cell) { return (false, false); }
+                        cnt.record(crate::state::Ev::Flip);
+                        g.rp.record(cell, cell, true); // ★ F2 复盘记录翻棋步
+                        fx_flip(cell); // 翻棋动画打点
+                        G_MOVES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        crate::log::setprop("jq.move", "Flip");
+                        crate::log::info(&format!("AI_RHYTHM player ms={}", fx_now_ms()));
+                        // 玩家落子后排延迟应着（500ms），OnTimer 到期执行，真人对局节奏。
+                        if u.vs_ai && st.turn == crate::state::SIDE_RED && st.stage == crate::state::Stage::Play {
+                            ai_schedule_reply();
+                        }
+                        (true, u.sound_on)
+                    });
+                    clear_sel(); // 翻棋无选中态：任何残留都清除
+                    if acted && sound_on {
+                        play_sfx_with_env(env, sound_on, Some(crate::state::Ev::Flip));
+                    }
+                    return if acted { 1 } else { 0 };
+                }
+
+                // ② 走子两步态机（仅已翻明子）：取选中态
+                let sel = {
                     let mut g = match G_SEL.lock() { Ok(g) => g, Err(e) => e.into_inner() };
                     g.take()
                 };
                 if let Some(from) = sel {
-                    // 二次点击：走子 / 翻棋（同格=翻棋，异格=走子）
-                    // ★ JNI-12: push_undo 只在动作确实合法/成功时做——原实现无条件 push，
-                    //   二次点错（无效走子）也压栈，64 上限后污染悔棋栈。
+                    // 异格走子（经 rules::try_move 统一规则引擎）；同格已翻子无意义 → 拒。
+                    // ★ JNI-12: push_undo 只在动作确实合法/成功时做。
                     // ★ F1 音效链 + F2 复盘：闭包返回 (成功, 玩家事件, sound_on)，锁外播放 JNI
                     let (acted, player_ev, sound_on) = with_game(|g| {
                         let st = &mut g.state; let u = &mut g.ui; let cnt = &mut g.cnt;
-                        // 先只读判定合法性（不修改棋盘）
-                        let legal = if from == cell {
-                            rules::can_flip(st, cell)
-                        } else {
-                            rules::can_move(st, from, cell)
-                        };
-                        if !legal { return (false, None, false); }
-                        u.push_undo_at(st, g.rp.cur()); // 规格 §6 + RSAVE-001：push 快照 + 复盘游标
-                        let ev_code = if from == cell {
-                            // 同格翻棋（暗棋）
-                            if rules::flip(st, cell) {
-                                cnt.record(crate::state::Ev::Flip);
-                                g.rp.record(from, cell, true); // ★ F2 复盘记录翻棋步
-                                fx_flip(cell); // ★ 翻棋动画打点
-                                Some(crate::state::Ev::Flip)
-                            } else { None }
-                        } else {
-                            // 异格走子（经 rules::try_move 统一规则引擎）
-                            match rules::try_move(st, from, cell) {
-                                Ok(e) => { cnt.record(e); g.rp.record(from, cell, false); fx_capture(cell); Some(e) }
-                                Err(_) => None,
-                            }
-                        };
-                        if let Some(e) = ev_code {
-                            G_MOVES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                            crate::log::setprop("jq.move", &format!("{:?}", e));
-                            crate::log::info(&format!("AI_RHYTHM player ms={}", fx_now_ms()));
-                            // ★ 用户实机反馈：玩家落子后【不立即同步执行 AI】——旧版同帧翻两子无节奏感。
-                            //   改为排一个延迟应着（500ms），由 OnTimer（Java 每100ms）到期后执行。
-                            //   玩家翻棋动画先播完 → 停顿 → AI 翻棋，有真人对局感。
-                            if u.vs_ai && st.turn == crate::state::SIDE_RED && st.stage == crate::state::Stage::Play {
-                                ai_schedule_reply();
-                            }
+                        if from == cell || !rules::can_move(st, from, cell) {
+                            return (false, None, false);
                         }
-                        (ev_code.is_some(), ev_code, u.sound_on) // AI 音效移至 OnTimer 播放
+                        u.push_undo_at(st, g.rp.cur()); // 规格 §6 + RSAVE-001：push 快照 + 复盘游标
+                        match rules::try_move(st, from, cell) {
+                            Ok(e) => {
+                                cnt.record(e); g.rp.record(from, cell, false); fx_capture(cell);
+                                G_MOVES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                                crate::log::setprop("jq.move", &format!("{:?}", e));
+                                crate::log::info(&format!("AI_RHYTHM player ms={}", fx_now_ms()));
+                                if u.vs_ai && st.turn == crate::state::SIDE_RED && st.stage == crate::state::Stage::Play {
+                                    ai_schedule_reply();
+                                }
+                                (true, Some(e), u.sound_on)
+                            }
+                            Err(_) => (false, None, false),
+                        }
                     });
                     // ★ 锁外播放（严禁在 GAME 锁内做 JNI 调用，否则阻塞渲染线程）
                     if acted && sound_on {
                         play_sfx_with_env(env, sound_on, player_ev);
                         // AI 应着音效由 OnTimer 播放（延迟执行），此处不再同步播放
                     }
-                    // ★ 用户 2026-11-24 反馈"翻A亮B"根治：单击即翻路径（dark_flip_now）不走
-                    //   G_SEL.take()，翻棋成功后若不清理，残留选中格 B 会让下次点 A 被误解为
-                    //   "从 B 走到 A" 的走子意图 → 翻错子/走错子。任何成功动作后统一清选中态。
                     if acted { clear_sel(); }
                     return if acted { 1 } else { 0 };
                 } else {
-                    // 首次点击：选中（纯函数判定，桌面可测）——★ P0 修复：暗棋未翻子可选→二次点翻棋
-                    let can_sel = with_lock(|st, _u, _c| rules::can_select_for_touch(st, cell));
+                    // 首次点击：仅已翻明子可选中（翻棋已在上方的无状态分支处理）
+                    let can_sel = with_lock(|st, _u, _c| {
+                        !st.cells[cell].is_empty() && st.cells[cell].revealed
+                            && st.cells[cell].side == st.turn
+                            && rules::can_select_for_touch(st, cell)
+                    });
                     if can_sel {
                         if let Ok(mut g) = G_SEL.lock() { *g = Some(cell); }
                         return 1;

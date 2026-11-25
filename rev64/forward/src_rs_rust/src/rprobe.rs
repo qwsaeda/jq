@@ -280,13 +280,16 @@ mod tests {
     }
 
     #[test]
-    fn e2_worker_cross_row3_blocked() {
-        // 规格 E2=0：工兵 (4,2)idx22 → (0,2)idx2 跨 row3 行营阻断
+    fn e2_worker_routes_around_camp() {
+        // ★ 2026-11-25 架构级真值修正（用户"规则设计非补丁"指令）：旧 E2=0 来自 C 参考
+        //   的【错误拓扑】（仅 col2 纵 + row0/5/6/11 横）——工兵被 row3 行营堵死无从绕行。
+        //   原版棋盘底图实测真拓扑 = col0/2/4 纵 + row1/5/6/10 横 + 行营斜线（board.rs 唯一真值）。
+        //   工兵可拐弯：从 (4,2) 走 col2→row5 横→col0 纵→row1 横→(0,2) 绕过行营 → CM=1。
         let mut st = State::new();
         probe_clear(&mut st);
         probe_put(&mut st, 4, 2, 9, SIDE_BLUE, true);
         let cm = rules::can_move(&st, cell_index(4, 2), cell_index(0, 2));
-        assert!(!cm, "E2 工兵跨 row3 行营阻断（规格 0）");
+        assert!(cm, "E2 工兵绕行跨越 row3 行营（真拓扑下 CM=1）");
     }
 
     // ---- F 族：暗棋定色 + 翻后困毙 ----

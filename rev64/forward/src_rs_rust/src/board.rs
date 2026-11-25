@@ -22,10 +22,13 @@ pub fn is_base(row: i32, col: i32) -> bool {
     (row == 0 || row == 11) && (col == 1 || col == 3)
 }
 
-/// 铁路：纵 col2 贯穿；横 row0/5/6/11 整行。行营/大本营在铁路外。
-/// ★ RRULE-004 修复：坐标域守卫——旧实现 is_rail(-1,2)/is_rail(99,2)/is_rail(5,-1)
-///   均返 true（负数/越界命中 col2/row5），是 cell_index 越界索引的潜在放大器。
-///   当前调用方有守卫属潜伏缺陷，补上界防未来漏检调用方（合法 0≤row<12 / 0≤col<5）。
+/// ★ 2026-11-25 架构级重写（用户指正"修补问题而非整体规则设计"）：
+///   铁路拓扑不再手写散落常量，而是以【原版棋盘底图 d095_aligned.png 实测】为唯一真值。
+///   实测（像素扫描黑白虚线）：纵铁路 = col 0/2/4 三条贯穿线；横铁路 = row 1/5/6/10 四条整行；
+///   row0/row11 是大本营细线行（非铁路）；行营/大本营不在铁路上。
+///   旧实现 `col==2 || row==0/5/6/11` 漏 col0/4、漏 row1/10、错把 row0/11 当铁路——
+///   导致 col0/4/row1/10 上的子"直线只能一步走"（认知到的 bug 根源）。
+///   行营/大本营判定沿用 is_camp/is_base，此处只管铁路 membership。
 pub fn is_rail(row: i32, col: i32) -> bool {
     if row < 0 || row >= BOARD_ROWS as i32 || col < 0 || col >= BOARD_COLS as i32 {
         return false;
@@ -33,7 +36,30 @@ pub fn is_rail(row: i32, col: i32) -> bool {
     if is_camp(row, col) || is_base(row, col) {
         return false;
     }
-    col == 2 || row == 5 || row == 6 || row == 0 || row == 11
+    col == 0 || col == 2 || col == 4 || row == 1 || row == 5 || row == 6 || row == 10
+}
+
+/// 公路线一步相邻（含行营斜线）。原版棋盘细线分两类：
+///   ① 正交相邻（上下左右，同行/同列差1）——所有相邻结点都有细线；
+///   ② 行营斜线——每个行营格与它的 4 个对角邻格由细斜线相连（原版底图实测 X 纹）。
+/// 返回 true 表示两格由一条细线直连，任何棋子可走一步（铁路滑行另走 rules::rail_path_*）。
+/// ★ 用户 2026-11-25 指正"棋子对角不进行营"——旧实现只有正交相邻，斜线全缺。
+pub fn is_road_step(fr: i32, fc: i32, tr: i32, tc: i32) -> bool {
+    if fr < 0 || fr >= BOARD_ROWS as i32 || tr < 0 || tr >= BOARD_ROWS as i32
+        || fc < 0 || fc >= BOARD_COLS as i32 || tc < 0 || tc >= BOARD_COLS as i32 {
+        return false;
+    }
+    let dr = (tr - fr).abs();
+    let dc = (tc - fc).abs();
+    // ① 正交一步
+    if dr + dc == 1 {
+        return true;
+    }
+    // ② 行营斜线一步（至少一端是行营，对角相邻）
+    if dr == 1 && dc == 1 && (is_camp(fr, fc) || is_camp(tr, tc)) {
+        return true;
+    }
+    false
 }
 
 /// 索引 = row*5 + col（无越界守卫，调用方契约 0..N_CELLS，BFS 性能敏感）
@@ -78,22 +104,45 @@ mod tests {
         assert!(!is_base(0, 0) && !is_base(11, 2) && !is_base(6, 1));
     }
 
-    // §1.1 铁路拓扑（col2 纵 + row0/5/6/11 横，行营/大本营外）
+    // §1.1 铁路拓扑（原版底图实测：col0/2/4 纵 + row1/5/6/10 横，行营/大本营外）
     #[test]
     fn rail() {
-        // 纵线 col2（row0/11 交点 (0,2)(11,2) 是纵线 + 底线双重身份，is_rail 返 true）
+        // 三条纵铁路 col0/2/4（贯穿；与横线交点如 (5,0)(5,2)(5,4) 亦 true）
+        assert!(is_rail(0, 0) && is_rail(5, 0) && is_rail(11, 4));
         assert!(is_rail(0, 2) && is_rail(5, 2) && is_rail(11, 2));
-        // 非铁路格（(1,1) 普通格；(3,0) 非铁路行非铁路列）
-        assert!(!is_rail(3, 0) && !is_rail(1, 1));
-        // (6,4) 在 row6 横铁路整行 → 是铁路（对照 C board.c is_rail row==6）
-        assert!(is_rail(6, 4));
-        // 底线横铁路（row0/11 整行，col 非 2 且非行营/大本营 → true）
-        assert!(is_rail(0, 0) && is_rail(0, 4) && is_rail(11, 0) && is_rail(11, 4));
-        // 中线的整行
-        assert!(is_rail(5, 0) && is_rail(6, 4));
+        assert!(is_rail(0, 4) && is_rail(6, 4) && is_rail(11, 4));
+        // 四条横铁路 row1/5/6/10（整行）
+        assert!(is_rail(1, 1) && is_rail(10, 3));
+        assert!(is_rail(5, 1) && is_rail(6, 3));
+        // 非铁路格：(3,1) col1 非纵线、row3 非横线 → 细线普通格；(2,0) 是 col0 纵线 → 铁路
+        assert!(!is_rail(3, 1) && is_rail(2, 0));
         // 行营阻断
-        assert!(!is_rail(3, 2) && !is_rail(8, 2));
-        // 大本营阻断（(0,1)(0,3)(11,1)(11,3) 虽在 row0/11 但 is_base 排 → false）
+        assert!(!is_rail(3, 2) && !is_rail(8, 2) && !is_rail(2, 1) && !is_rail(7, 3));
+        // 大本营阻断
         assert!(!is_rail(0, 1) && !is_rail(0, 3) && !is_rail(11, 1) && !is_rail(11, 3));
+    }
+
+    // 公路线一步相邻（正交 + 行营斜线）—— 用户"棋子对角不进行营"根因
+    #[test]
+    fn road_step() {
+        // 正交一步
+        assert!(is_road_step(2, 0, 2, 1)); // 同行相邻
+        assert!(is_road_step(2, 0, 3, 0)); // 同列相邻
+        // 行营斜线：camp(2,1) 与对角邻格 (1,0)(1,2)(3,0)(3,2)
+        assert!(is_road_step(2, 1, 1, 0));
+        assert!(is_road_step(2, 1, 1, 2));
+        assert!(is_road_step(2, 1, 3, 0));
+        assert!(is_road_step(2, 1, 3, 2));
+        // 对称
+        assert!(is_road_step(1, 0, 2, 1));
+        assert!(is_road_step(3, 2, 2, 1));
+        // (3,0)→(4,1)：(4,1) 是行营, (3,0) 是其对角邻格 → 有细斜线（合法）
+        assert!(is_road_step(3, 0, 4, 1));
+        // 普通格对角（两端都不是行营）无细斜线：(1,1)→(2,2)
+        assert!(!is_road_step(1, 1, 2, 2));
+        // 隔格不算一步
+        assert!(!is_road_step(1, 0, 3, 2));
+        // 越界守卫
+        assert!(!is_road_step(-1, 0, 0, 0));
     }
 }

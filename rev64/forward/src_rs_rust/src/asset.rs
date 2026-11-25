@@ -1066,9 +1066,12 @@ mod ui_fx_tests {
         assert!(diff > 100, "选中高亮像素差异应显著，实际 {}", diff);
 
         // ② 吃子/翻棋过渡反馈
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        //   ★ 防 flaky：动画窗口 320ms 是真实时钟，900×1600 合成较重；每个用例用【新鲜 now】
+        //     打点，避免合并测试串行跑到用例③时窗口已过期导致 diff=0 假 FAIL。
+        let now_ms = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
             .unwrap().as_millis() as u64;
         let base = compose_with(UiFx::default());
+        let now = now_ms();
         let fx = UiFx { capture_cell: Some(0), capture_ms: now, flip_cell: Some(1), flip_ms: now, sel: None,
                         sound_on: true, btn_sound_on: true, volume: 100 };
         let anim = compose_with(fx);
@@ -1081,7 +1084,7 @@ mod ui_fx_tests {
         st.cells[empty_cell] = crate::state::Cell::empty();
         set_ui_fx(UiFx::default());
         let base = compose_board_rgba(900, 1600, Some(&st), Screen::Game, None);
-        set_ui_fx(UiFx { capture_cell: Some(empty_cell), capture_ms: now, ..Default::default() });
+        set_ui_fx(UiFx { capture_cell: Some(empty_cell), capture_ms: now_ms(), ..Default::default() });
         let anim = compose_board_rgba(900, 1600, Some(&st), Screen::Game, None);
         let diff = base.iter().zip(anim.iter()).filter(|(a, b)| a != b).count();
         assert!(diff > 100, "空格吃子动画必须可见，实际差异 {}", diff);
