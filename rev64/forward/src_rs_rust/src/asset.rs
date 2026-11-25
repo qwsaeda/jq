@@ -88,6 +88,9 @@ pub struct UiFx {
     /// ★ AI 应着翻棋专用通道：橙色脉冲，与玩家白闪区分，治"翻A亮B"观感混淆
     pub ai_flip_cell: Option<usize>,
     pub ai_flip_ms: u64,
+    /// ★ 被缓冲的玩家输入格（AI 回合内点击，等我方回合执行）。
+    ///   画成选中框 = "这次点击已登记，轮到我方就执行"，杜绝"点了没反应"。
+    pub pending_cell: Option<usize>,
     /// ★ 声音设置面板三控件状态（datah_001 Sound/BtnSound/Volume）——渲染据此画开关状态+滑块位置
     pub sound_on: bool,
     pub btn_sound_on: bool,
@@ -103,6 +106,7 @@ static FX_FLIP: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new
 static FX_FLIP_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static FX_AI_FLIP: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
 static FX_AI_FLIP_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static FX_PENDING: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
 /// ★ 声音设置三控件状态（datah_001）：总静音开关 / 按键声音开关 / 音量 0-100
 static FX_SOUND_ON: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
 static FX_BTN_SOUND_ON: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
@@ -118,6 +122,7 @@ pub fn set_ui_fx(fx: UiFx) {
     FX_FLIP_MS.store(fx.flip_ms, Relaxed);
     FX_AI_FLIP.store(fx.ai_flip_cell.map(|v| v as i32).unwrap_or(-1), Relaxed);
     FX_AI_FLIP_MS.store(fx.ai_flip_ms, Relaxed);
+    FX_PENDING.store(fx.pending_cell.map(|v| v as i32).unwrap_or(-1), Relaxed);
     FX_SOUND_ON.store(if fx.sound_on { 1 } else { 0 }, Relaxed);
     FX_BTN_SOUND_ON.store(if fx.btn_sound_on { 1 } else { 0 }, Relaxed);
     FX_VOLUME.store(fx.volume.min(100), Relaxed);
@@ -131,6 +136,12 @@ fn ui_volume() -> u8 { FX_VOLUME.load(std::sync::atomic::Ordering::Relaxed) }
 #[inline]
 fn ui_sel() -> Option<usize> {
     let v = FX_SEL.load(std::sync::atomic::Ordering::Relaxed);
+    if v >= 0 { Some(v as usize) } else { None }
+}
+/// 被缓冲的玩家输入格（AI 回合内点击，等我方回合执行）；渲染画选中框作反馈
+#[inline]
+fn ui_pending() -> Option<usize> {
+    let v = FX_PENDING.load(std::sync::atomic::Ordering::Relaxed);
     if v >= 0 { Some(v as usize) } else { None }
 }
 /// 动画强度 0.0..1.0（260ms 窗口内递减）；None=无动画
@@ -656,7 +667,10 @@ mod imp {
                             t.fill(ex0 + ew - e, ey0, e, eh, glow);
                         }
                         // 选中高亮（空格无需画选中框，但棋子需要）
-                        if !c.is_empty() && super::ui_sel() == Some(cell_idx) {
+                        // ★ 2026-11-25：被缓冲的玩家输入（AI 回合内的点击）同样画选中框——
+                        //   让玩家看到"这次点击已登记，轮到我方就执行"，杜绝"点了没反应"的观感。
+                        if !c.is_empty()
+                            && (super::ui_sel() == Some(cell_idx) || super::ui_pending() == Some(cell_idx)) {
                             let bx0 = dx0.saturating_sub(4); let by0 = dy0.saturating_sub(4);
                             let bw = pw + 8; let bh = ph + 8;
                             let edge = 4usize;
@@ -1101,7 +1115,7 @@ mod ui_fx_tests {
         let base = compose_with(UiFx::default());
         let now = now_ms();
         let fx = UiFx { capture_cell: Some(0), capture_ms: now, flip_cell: Some(1), flip_ms: now, sel: None,
-                        ai_flip_cell: None, ai_flip_ms: 0,
+                        ai_flip_cell: None, ai_flip_ms: 0, pending_cell: None,
                         sound_on: true, btn_sound_on: true, volume: 100 };
         let anim = compose_with(fx);
         let diff = base.iter().zip(anim.iter()).filter(|(a, b)| a != b).count();

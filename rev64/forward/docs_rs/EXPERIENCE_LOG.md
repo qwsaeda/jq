@@ -7676,3 +7676,43 @@ AI 应着节奏 ~578ms。全流程 G0-G7 PASS（131+7+1+8 测试全绿，clippy 
 
 教训固化：反复复发的 bug 优先查【状态所有权】——无主全局 + 散落手工清理 = 必然反复；
 正解是把状态变为模块自有字段 + 单一变更入口 + 不变量测试，而不是再加一处清理调用。
+
+### ★ 2026-11-25 架构重构（用户三次指正"点框棋子，黄框棋子翻开了"）— 玩家输入永不丢弃
+
+用户第三次指正并给出关键描述：**"我点的子没反应，另一格金黄的自己翻了"**。
+复盘承认：前两轮（AI 延迟节奏、AI 翻棋独立橙脉冲）都在改【动画】，没碰【输入是否被执行】——
+用户描述的现象根本不在动画层，而在输入层。
+
+**真根因（`ai_enabled` 语义 + `return 1` 丢输入）：**
+- `ai::ai_enabled(st, vs_ai)` 返回 `st.turn == SIDE_RED && vs_ai` = **"现在是电脑回合"**。
+- OnTouch 里 `if ai_turn { setprop("jq.touch","ai_turn_ignored"); return 1; }` ——
+  **`return 1` 表示"已消费"，但没有任何动作**：玩家的点击被静默丢弃。
+- 玩家每次落子后排 `AI_REPLY_DELAY_MS = 500ms` 的 AI 应着 due → 这 500ms（+OnTimer 100ms tick 抖动）
+  内玩家的**每一次连点都被吞**。暗棋玩法本就是快速连点翻子 → 命中率极高。
+- 随后 OnTimer 到期 AI 自己翻一子（红方棋子图集是金黄色 `(214,137,65)`）→ 用户看到
+  "我点的子没反应，另一格金黄的自己翻了"。像素实测也吻合：玩家翻的格 `(126,165,197)` 蓝，
+  AI 翻的格 `(200,136,73)` 金。
+
+**架构级修复（不变量：玩家输入永不丢弃，只延到我方回合执行）：**
+1. `Ui::pending_cell` 自有字段 + `set_pending/take_pending/pending()`，与 `selected` 同享
+   `set_screen()` 唯一入口的"屏态切换即作废"不变量（回主菜单/换局后不得残留）。
+2. AI 回合内点击 → `set_pending(cell)` + `ai_force_due()`（取消 AI 等待）+ 画选中框作反馈，
+   **不再 `return 1` 丢弃**。
+3. 抽出 `apply_player_cell(env, cell)` 为【玩家对局格点击的唯一动作分发点】：OnTouch 直接调用，
+   OnTimer 在 AI 落子后回合回到我方时用同一个函数兑现 `pending_cell`（`drain_pending_player_cell`）。
+   → 输入与兑现共用一条路径，不存在"两条分叉逻辑各写一套"。
+4. AI 应着抽成 `run_ai_reply(force)`，OnTimer 与 OnTouch 共用；`force=true` 跳过 500ms 等待。
+5. 渲染反馈通道 `UiFx::pending_cell` → `FX_PENDING` → 选中高亮框（`ui_sel() || ui_pending()`），
+   玩家点完立刻看到"已登记，轮到我方就执行"，杜绝"点了没反应"的观感。
+6. 回归测试扩 `selection_cleared_on_every_screen_transition`：`pending_cell` 切 9 种屏态全清 +
+   非 Game 屏不可登记 + `take_pending` 一次性消费。
+
+真机验证（10.0.182.152，人机暗棋）：连点 6 个不同格，`jq.touch` 交替出现
+`cellN` / `cellN(queued,ai_catchup)`，对应 `jq.drain=cell1/cell3/cell20` 全部兑现、
+`jq.move=Flip`；像素实测两连点两格均从绿色背面 `(104,152,8)` 翻成蓝方 `(95,144,184)`/`(112,156,191)`。
+全链崩溃 0。全流程 G0-G7 PASS（131+7+1+8 测试全绿，clippy 0警）。
+
+教训固化：**"没反应"类投诉先查输入是否被执行，不要先查动画**。
+`return 1`（已消费）与"真的执行了动作"是两回事——审计输入层时必须区分
+"丢弃型消费"（return 1 + 无动作）和"执行型消费"。回合门（ai_turn）本身正确且必要，
+错的是它把门后的人挡在外面：门后应该是【缓冲】，不是【丢弃】。

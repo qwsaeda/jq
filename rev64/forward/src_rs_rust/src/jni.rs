@@ -180,6 +180,13 @@ mod android_impl {
     fn ai_schedule_reply() {
         G_AI_DUE_MS.store(fx_now_ms() + super::AI_REPLY_DELAY_MS, std::sync::atomic::Ordering::Release);
     }
+    /// ★ 2026-11-25 用户实锤"我点的子没反应"根治：玩家在我方延迟窗口内又点了一下 =
+    ///   取消 AI 的等待、下一个 OnTimer tick（≤100ms）立即应着。
+    ///   旧实现让 AI 睡满 500ms，期间玩家的每次点击都被 return 1 丢弃 → 玩家连点全被吞。
+    #[inline]
+    fn ai_force_due() {
+        G_AI_DUE_MS.store(fx_now_ms(), std::sync::atomic::Ordering::Release);
+    }
     /// 吃子/走子动画打点（落点 cell）；翻棋动画打点（翻的格）
     #[inline]
     fn fx_capture(cell: usize) {
@@ -453,6 +460,7 @@ mod android_impl {
                 if v >= 0 { Some(v as usize) } else { None }
             },
             ai_flip_ms: G_FX_AI_FLIP_MS.load(std::sync::atomic::Ordering::Acquire),
+            pending_cell: with_lock(|_st, u, _c| u.pending()),
             sound_on,
             btn_sound_on,
             volume,
@@ -611,9 +619,12 @@ mod android_impl {
         with_lock(|_s, _u, _c| {});
     }
 
-    #[allow(non_snake_case)]
-    fn Java_com_qwsaeda_App_OnTimer_inner(env: *mut jni::sys::JNIEnv, _cls: JClass) {
-        let (ai_ev, sound_on) = with_game(|g| {
+    /// AI 应着（OnTimer 与 OnTouch 共用同一条路径）：
+    /// 返回 (玩家事件, sound_on)；音效由调用方在锁外播放。
+    /// `force`=true 表示玩家的输入在催办——跳过 500ms 等待，本 tick 立即应着
+    /// （见 2026-11-25 用户实锤"我点的子没反应"根治）。
+    fn run_ai_reply(force: bool) -> (Option<crate::state::Ev>, bool) {
+        with_game(|g| {
             let st = &mut g.state; let u = &mut g.ui; let cnt = &mut g.cnt;
             if !ai::ai_enabled(st, u.vs_ai) {
                 return (None, false);
@@ -622,16 +633,18 @@ mod android_impl {
             //   让玩家的翻棋/吃子动画先播完 → 停顿 → AI 应着，不再同帧翻两子。
             //   due==0（读档/悔棋等路径直接落到 AI 回合，未经玩家落子）→ 补排一拍，
             //   避免 AI 永久不走（softlock）。
-            let due = G_AI_DUE_MS.load(std::sync::atomic::Ordering::Acquire);
-            if due == 0 {
-                ai_schedule_reply();
-                return (None, false);
-            }
-            if !super::ai_due_reached(fx_now_ms(), due) {
-                return (None, false);
+            if !force {
+                let due = G_AI_DUE_MS.load(std::sync::atomic::Ordering::Acquire);
+                if due == 0 {
+                    ai_schedule_reply();
+                    return (None, false);
+                }
+                if !super::ai_due_reached(fx_now_ms(), due) {
+                    return (None, false);
+                }
             }
             G_AI_DUE_MS.store(0, std::sync::atomic::Ordering::Release);
-            crate::log::info(&format!("AI_RHYTHM ai ms={} due={}", fx_now_ms(), due));
+            crate::log::info(&format!("AI_RHYTHM ai ms={} force={}", fx_now_ms(), force));
             let mut ev_out = None;
             if let Some(mv) = ai::ai_pick(st, u.level) {
                 if mv.is_flip {
@@ -649,8 +662,117 @@ mod android_impl {
                 }
             }
             (ev_out, u.sound_on)
+        })
+    }
+
+    /// ★ 2026-11-25 架构级：玩家对局格点击的【唯一】动作分发点。
+    /// OnTouch 直接调用；AI 应着后 OnTimer 兑现被缓冲输入时调用同一个函数。
+    /// 拆成两条互不耦合的路径（用户"翻棋是没有选中状态"/"修补非架构"指正）：
+    ///   ① 翻棋 = 无状态动作：暗棋模式单击未翻子即翻，完全不读/写选中态。
+    ///      旧实现把翻棋伪装成"选中态 from==cell 的二次点击"，残留选中格会让下次
+    ///      点击被误解为 from→cell 走子 → "翻A亮B"反复不稳（根因=两动作耦合）。
+    ///   ② 走子 = 两步选中态机（仅已翻明子）：首次点选中、二次点走子。
+    ///   两路径在入口按 can_flip 一次性分派，互不串扰。
+    fn apply_player_cell(env: *mut jni::sys::JNIEnv, cell: usize) -> jni::sys::jboolean {
+        let dark_flip_now = with_game(|g| {
+            g.state.mode == crate::state::MODE_FLIP
+                && !g.state.cells[cell].revealed
+                && rules::can_flip(&g.state, cell)
         });
+
+        if dark_flip_now {
+            // ① 无状态翻棋：不碰选中态；成功即清任何历史残留（保险，防旧局脏选中态）。
+            let (acted, sound_on) = with_game(|g| {
+                let st = &mut g.state; let u = &mut g.ui; let cnt = &mut g.cnt;
+                if !rules::can_flip(st, cell) { return (false, false); }
+                u.push_undo_at(st, g.rp.cur()); // 规格 §6：翻棋也可悔棋
+                if !rules::flip(st, cell) { return (false, false); }
+                cnt.record(crate::state::Ev::Flip);
+                g.rp.record(cell, cell, true); // ★ F2 复盘记录翻棋步
+                fx_flip(cell); // 翻棋动画打点
+                G_MOVES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                crate::log::setprop("jq.move", "Flip");
+                crate::log::info(&format!("AI_RHYTHM player ms={}", fx_now_ms()));
+                // 玩家落子后排延迟应着（500ms），OnTimer 到期执行，真人对局节奏。
+                if u.vs_ai && st.turn == crate::state::SIDE_RED && st.stage == crate::state::Stage::Play {
+                    ai_schedule_reply();
+                }
+                (true, u.sound_on)
+            });
+            with_lock(|_st, u, _c| u.set_selected(None)); // 翻棋无选中态：清任何残留
+            if acted && sound_on {
+                play_sfx_with_env(env, sound_on, Some(crate::state::Ev::Flip));
+            }
+            return if acted { 1 } else { 0 };
+        }
+
+        // ② 走子两步态机（仅已翻明子）：从 Ui 自有字段取选中态
+        let sel = with_lock(|_st, u, _c| u.take_selected());
+        if let Some(from) = sel {
+            // 异格走子（经 rules::try_move 统一规则引擎）；同格已翻子无意义 → 拒。
+            // ★ JNI-12: push_undo 只在动作确实合法/成功时做。
+            // ★ F1 音效链 + F2 复盘：闭包返回 (成功, 玩家事件, sound_on)，锁外播放 JNI
+            let (acted, player_ev, sound_on) = with_game(|g| {
+                let st = &mut g.state; let u = &mut g.ui; let cnt = &mut g.cnt;
+                if from == cell || !rules::can_move(st, from, cell) {
+                    return (false, None, false);
+                }
+                u.push_undo_at(st, g.rp.cur()); // 规格 §6 + RSAVE-001：push 快照 + 复盘游标
+                match rules::try_move(st, from, cell) {
+                    Ok(e) => {
+                        cnt.record(e); g.rp.record(from, cell, false); fx_capture(cell);
+                        G_MOVES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        crate::log::setprop("jq.move", &format!("{:?}", e));
+                        crate::log::info(&format!("AI_RHYTHM player ms={}", fx_now_ms()));
+                        if u.vs_ai && st.turn == crate::state::SIDE_RED && st.stage == crate::state::Stage::Play {
+                            ai_schedule_reply();
+                        }
+                        (true, Some(e), u.sound_on)
+                    }
+                    Err(_) => (false, None, false),
+                }
+            });
+            // ★ 锁外播放（严禁在 GAME 锁内做 JNI 调用，否则阻塞渲染线程）
+            if acted && sound_on {
+                play_sfx_with_env(env, sound_on, player_ev);
+                // AI 应着音效由 OnTimer 播放（延迟执行），此处不再同步播放
+            }
+            if acted { with_lock(|_st, u, _c| u.set_selected(None)); }
+            return if acted { 1 } else { 0 };
+        } else {
+            // 首次点击：仅已翻明子可选中（翻棋已在上方的无状态分支处理）
+            let can_sel = with_lock(|st, _u, _c| {
+                !st.cells[cell].is_empty() && st.cells[cell].revealed
+                    && st.cells[cell].side == st.turn
+                    && rules::can_select_for_touch(st, cell)
+            });
+            if can_sel {
+                with_lock(|_st, u, _c| u.set_selected(Some(cell)));
+                return 1;
+            }
+            0
+        }
+    }
+
+    /// ★ 兑现被缓冲的玩家输入（AI 应着后我方回合到来时调用）。
+    ///   与 OnTouch 走同一个 apply_player_cell() → 输入永不丢弃，只是延到我方回合执行。
+    fn drain_pending_player_cell(env: *mut jni::sys::JNIEnv) {
+        let pending = with_lock(|_st, u, _c| u.take_pending());
+        if let Some(cell) = pending {
+            crate::log::setprop("jq.drain", &format!("cell{}", cell));
+            let _ = apply_player_cell(env, cell);
+        }
+    }
+
+    #[allow(non_snake_case)]
+    fn Java_com_qwsaeda_App_OnTimer_inner(env: *mut jni::sys::JNIEnv, _cls: JClass) {
+        let (ai_ev, sound_on) = run_ai_reply(false);
         if sound_on { play_sfx_with_env(env, sound_on, ai_ev); }
+        // ★ 2026-11-25：AI 落子后回合回到我方 → 立即兑现 AI 回合内被缓冲的玩家点击。
+        //   此时 st.turn 已是我方（ai_enabled=false），apply_player_cell 里的 can_flip/
+        //   can_move 判定自然成立；回合不对时该字段留待下一次兑现，不会误执行。
+        let my_turn = with_lock(|st, u, _c| !crate::ai::ai_enabled(st, u.vs_ai));
+        if my_turn { drain_pending_player_cell(env); }
     }
 
     #[allow(non_snake_case)]
@@ -1170,8 +1292,16 @@ mod android_impl {
                 //   两人热座（vs_ai=0）无此门，双方轮流操作。
                 let ai_turn = with_lock(|st, u, _c| crate::ai::ai_enabled(st, u.vs_ai));
                 if ai_turn {
-                    crate::log::setprop("jq.touch", "ai_turn_ignored");
-                    return 1; // 消费掉，等 AI 应着（jni OnTimer 驱动）
+                    // ★ 2026-11-25 用户实锤"我点的子没反应，另一格金黄的自己翻了"根治：
+                    //   旧实现在这里 return 1 把玩家输入【丢弃】，只留一句日志——AI 的 500ms
+                    //   延迟窗口内玩家每次连点都被吞，随后只看到 AI 自己翻子（红方棋子是金黄色）。
+                    //   改为：输入存入 Ui::pending_cell（自有字段，屏态切换即清）+ 催办 AI 立即应着；
+                    //   OnTimer 里 AI 落子后回合回到我方，用同一个 apply_player_cell() 兑现。
+                    //   不变量：**玩家输入永不丢弃**，只是延到我方回合执行。
+                    with_lock(|_st, u, _c| u.set_pending(Some(cell)));
+                    ai_force_due();
+                    crate::log::setprop("jq.touch", &format!("cell{}(queued,ai_catchup)", cell));
+                    return 1;
                 }
                 // ★ 2026-11-25 架构级重写（用户"翻棋是没有选中状态"/"修补非架构"指正）：
                 //   把【翻棋】与【走子】拆成两条独立、互不耦合的路径——
@@ -1180,84 +1310,7 @@ mod android_impl {
                 //      点击被误解为 from→cell 走子 → "翻A亮B"反复不稳（根因=两动作耦合）。
                 //   ② 走子 = 两步选中态机（仅已翻明子）：首次点选中、二次点走子。
                 //   两路径在入口按 can_flip 一次性分派，互不串扰。
-                let dark_flip_now = with_game(|g| {
-                    g.state.mode == crate::state::MODE_FLIP
-                        && !g.state.cells[cell].revealed
-                        && rules::can_flip(&g.state, cell)
-                });
-
-                if dark_flip_now {
-                    // ① 无状态翻棋：不碰 G_SEL；成功即清任何历史残留（保险，防旧局脏选中态）。
-                    let (acted, sound_on) = with_game(|g| {
-                        let st = &mut g.state; let u = &mut g.ui; let cnt = &mut g.cnt;
-                        if !rules::can_flip(st, cell) { return (false, false); }
-                        u.push_undo_at(st, g.rp.cur()); // 规格 §6：翻棋也可悔棋
-                        if !rules::flip(st, cell) { return (false, false); }
-                        cnt.record(crate::state::Ev::Flip);
-                        g.rp.record(cell, cell, true); // ★ F2 复盘记录翻棋步
-                        fx_flip(cell); // 翻棋动画打点
-                        G_MOVES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                        crate::log::setprop("jq.move", "Flip");
-                        crate::log::info(&format!("AI_RHYTHM player ms={}", fx_now_ms()));
-                        // 玩家落子后排延迟应着（500ms），OnTimer 到期执行，真人对局节奏。
-                        if u.vs_ai && st.turn == crate::state::SIDE_RED && st.stage == crate::state::Stage::Play {
-                            ai_schedule_reply();
-                        }
-                        (true, u.sound_on)
-                    });
-                    with_lock(|_st, u, _c| u.set_selected(None)); // 翻棋无选中态：清任何残留
-                    if acted && sound_on {
-                        play_sfx_with_env(env, sound_on, Some(crate::state::Ev::Flip));
-                    }
-                    return if acted { 1 } else { 0 };
-                }
-
-                // ② 走子两步态机（仅已翻明子）：从 Ui 自有字段取选中态
-                let sel = with_lock(|_st, u, _c| u.take_selected());
-                if let Some(from) = sel {
-                    // 异格走子（经 rules::try_move 统一规则引擎）；同格已翻子无意义 → 拒。
-                    // ★ JNI-12: push_undo 只在动作确实合法/成功时做。
-                    // ★ F1 音效链 + F2 复盘：闭包返回 (成功, 玩家事件, sound_on)，锁外播放 JNI
-                    let (acted, player_ev, sound_on) = with_game(|g| {
-                        let st = &mut g.state; let u = &mut g.ui; let cnt = &mut g.cnt;
-                        if from == cell || !rules::can_move(st, from, cell) {
-                            return (false, None, false);
-                        }
-                        u.push_undo_at(st, g.rp.cur()); // 规格 §6 + RSAVE-001：push 快照 + 复盘游标
-                        match rules::try_move(st, from, cell) {
-                            Ok(e) => {
-                                cnt.record(e); g.rp.record(from, cell, false); fx_capture(cell);
-                                G_MOVES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                                crate::log::setprop("jq.move", &format!("{:?}", e));
-                                crate::log::info(&format!("AI_RHYTHM player ms={}", fx_now_ms()));
-                                if u.vs_ai && st.turn == crate::state::SIDE_RED && st.stage == crate::state::Stage::Play {
-                                    ai_schedule_reply();
-                                }
-                                (true, Some(e), u.sound_on)
-                            }
-                            Err(_) => (false, None, false),
-                        }
-                    });
-                    // ★ 锁外播放（严禁在 GAME 锁内做 JNI 调用，否则阻塞渲染线程）
-                    if acted && sound_on {
-                        play_sfx_with_env(env, sound_on, player_ev);
-                        // AI 应着音效由 OnTimer 播放（延迟执行），此处不再同步播放
-                    }
-                    if acted { with_lock(|_st, u, _c| u.set_selected(None)); }
-                    return if acted { 1 } else { 0 };
-                } else {
-                    // 首次点击：仅已翻明子可选中（翻棋已在上方的无状态分支处理）
-                    let can_sel = with_lock(|st, _u, _c| {
-                        !st.cells[cell].is_empty() && st.cells[cell].revealed
-                            && st.cells[cell].side == st.turn
-                            && rules::can_select_for_touch(st, cell)
-                    });
-                    if can_sel {
-                        with_lock(|_st, u, _c| u.set_selected(Some(cell)));
-                        return 1;
-                    }
-                    return 0;
-                }
+                return apply_player_cell(env, cell);
             }
         } // 9 屏态全覆盖（无兜底：新增屏态时编译期强制接线，防 NewGame 卡死漏接复发）
     }

@@ -60,6 +60,14 @@ pub struct Ui {
     ///   不变量：selected 只在 Screen::Game 下有意义；任何屏态切换都经 set_screen() 清空。
     ///   这样"翻A亮B"不再依赖 10+ 处手工 clear_sel()（漏一处就复发），而是结构性保证。
     selected: Option<usize>,
+    /// ★ 2026-11-25 架构级（用户实锤"我点的子没反应，另一格金黄的自己翻了"根治）：
+    ///   【被缓冲的玩家输入】。旧实现在 AI 回合（含 AI_REPLY_DELAY_MS 延迟窗口）里
+    ///   `return 1` 直接丢弃玩家点击 → 玩家连点时几乎每次点都落在窗口内被吞掉，
+    ///   只看到 AI 自己翻子。现改为：AI 回合内的点击存入本字段（不清空、不丢弃），
+    ///   并催办 AI 立即应着；AI 落子后 OnTimer 用同一 apply_player_cell() 兑现本字段。
+    ///   不变量：pending_cell 只在 Screen::Game 下有意义；任何屏态切换都经 set_screen() 清空。
+    ///   与 selected 分开——它是"已登记、待我方回合执行的动作"，不是"走子两步态机的第一步"。
+    pending_cell: Option<usize>,
     /// 悔棋栈（规格 §6：整盘快照，走子/翻棋前 push）
     pub undo_stack: Vec<State>,
     /// ★ RSAVE-001：与 undo_stack 一一对应的复盘游标快照——悔棋时把 Replay
@@ -84,6 +92,7 @@ impl Ui {
             btn_sound_on: true,
             volume: 70,
             selected: None,
+            pending_cell: None,
             undo_stack: Vec::new(),
             undo_rp_cursors: Vec::new(),
         }
@@ -94,6 +103,7 @@ impl Ui {
     pub fn set_screen(&mut self, s: Screen) {
         if self.screen != s {
             self.selected = None; // 选中态只在当前屏有效，切换即作废
+            self.pending_cell = None; // ★ 缓冲输入同样只在当前屏有效（换局/回菜单后不得残留）
         }
         self.screen = s;
     }
@@ -108,6 +118,19 @@ impl Ui {
     /// 取走选中（走子第二步消费），仅 Game 屏有效
     pub fn take_selected(&mut self) -> Option<usize> {
         if self.screen == Screen::Game { self.selected.take() } else { None }
+    }
+
+    /// 登记被缓冲的玩家输入（AI 回合内点击，等我方回合执行）。仅 Game 屏允许。
+    pub fn set_pending(&mut self, cell: Option<usize>) {
+        if self.screen == Screen::Game { self.pending_cell = cell; }
+    }
+    /// 取走被缓冲的玩家输入（AI 应着后由 OnTimer 兑现），仅 Game 屏有效
+    pub fn take_pending(&mut self) -> Option<usize> {
+        if self.screen == Screen::Game { self.pending_cell.take() } else { None }
+    }
+    /// 当前被缓冲的玩家输入（渲染反馈/诊断用），仅 Game 屏有效
+    pub fn pending(&self) -> Option<usize> {
+        if self.screen == Screen::Game { self.pending_cell } else { None }
     }
 
     /// 进入新局弹窗前快照（规格 §10：NEWGAME 取消/面板外恢复切换前 mode）
@@ -443,6 +466,30 @@ mod tests {
         // 从非 Game 切回 Game 也不带旧选中
         ui.set_screen(Screen::Game);
         assert_eq!(ui.selected(), None);
+
+        // ★ 2026-11-25 用户实锤"我点的子没反应，另一格金黄的自己翻了"根治：
+        //   被缓冲的玩家输入（AI 回合内点击）与选中态同享"屏态切换即作废"不变量。
+        //   漏清一处 = 回主菜单再开局后，旧局的缓冲点击被当成新局的玩家动作执行。
+        ui.set_screen(Screen::Game);
+        ui.set_pending(Some(6));
+        assert_eq!(ui.pending(), Some(6), "Game 屏可登记被缓冲的点击");
+        for s in [Screen::IngameMenu, Screen::Difficulty, Screen::NewGame, Screen::GameSet,
+                  Screen::Settings, Screen::ExitConfirm, Screen::Replay, Screen::Stats, Screen::Menu] {
+            ui.set_pending(Some(6));
+            ui.set_screen(s);
+            assert_eq!(ui.pending(), None, "切到 {:?} 被缓冲输入必须清空", s);
+        }
+        // 非 Game 屏 set_pending 无效
+        ui.set_screen(Screen::Menu);
+        ui.set_pending(Some(6));
+        assert_eq!(ui.pending(), None, "非 Game 屏不可登记被缓冲输入");
+        // 从非 Game 切回 Game 也不带旧的被缓冲输入
+        ui.set_screen(Screen::Game);
+        assert_eq!(ui.pending(), None);
+        // take_pending 消费后不可重放
+        ui.set_pending(Some(9));
+        assert_eq!(ui.take_pending(), Some(9));
+        assert_eq!(ui.take_pending(), None, "被缓冲输入一次性消费");
     }
 
     // §10 菜单"人机对战"→难度弹窗
