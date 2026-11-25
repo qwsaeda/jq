@@ -85,6 +85,9 @@ pub struct UiFx {
     /// 最近一次翻棋格 + 时间戳（ms），翻棋也要视觉反馈
     pub flip_cell: Option<usize>,
     pub flip_ms: u64,
+    /// ★ AI 应着翻棋专用通道：橙色脉冲，与玩家白闪区分，治"翻A亮B"观感混淆
+    pub ai_flip_cell: Option<usize>,
+    pub ai_flip_ms: u64,
     /// ★ 声音设置面板三控件状态（datah_001 Sound/BtnSound/Volume）——渲染据此画开关状态+滑块位置
     pub sound_on: bool,
     pub btn_sound_on: bool,
@@ -98,6 +101,8 @@ static FX_CAPTURE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::
 static FX_CAPTURE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static FX_FLIP: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
 static FX_FLIP_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static FX_AI_FLIP: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+static FX_AI_FLIP_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// ★ 声音设置三控件状态（datah_001）：总静音开关 / 按键声音开关 / 音量 0-100
 static FX_SOUND_ON: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
 static FX_BTN_SOUND_ON: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
@@ -111,6 +116,8 @@ pub fn set_ui_fx(fx: UiFx) {
     FX_CAPTURE_MS.store(fx.capture_ms, Relaxed);
     FX_FLIP.store(fx.flip_cell.map(|v| v as i32).unwrap_or(-1), Relaxed);
     FX_FLIP_MS.store(fx.flip_ms, Relaxed);
+    FX_AI_FLIP.store(fx.ai_flip_cell.map(|v| v as i32).unwrap_or(-1), Relaxed);
+    FX_AI_FLIP_MS.store(fx.ai_flip_ms, Relaxed);
     FX_SOUND_ON.store(if fx.sound_on { 1 } else { 0 }, Relaxed);
     FX_BTN_SOUND_ON.store(if fx.btn_sound_on { 1 } else { 0 }, Relaxed);
     FX_VOLUME.store(fx.volume.min(100), Relaxed);
@@ -622,10 +629,31 @@ mod imp {
                             t.fill(ex0, ey0, e, eh, glow);
                             t.fill(ex0 + ew - e, ey0, e, eh, glow);
                         }
-                        // 翻棋过渡（320ms）：翻棋格白闪渐隐
+                        // 玩家翻棋过渡（320ms）：白闪渐隐（= 我方翻子）。画在棋子【外圈】，
+                        //   否则被随后绘制的棋子完全盖住（旧实现动画在棋子下方→看不见）。
                         if let Some(a) = super::ui_anim(cell_idx, &super::FX_FLIP, &super::FX_FLIP_MS) {
-                            let glow = [255u8, 255, 220, (a * 200.0) as u8];
-                            t.fill(dx0, dy0, pw, ph, glow);
+                            let e = ((1.0 - a) * 10.0).max(3.0) as usize;
+                            let glow = [255u8, 255, 220, (a * 220.0) as u8];
+                            let pad = 8usize;
+                            let ex0 = dx0.saturating_sub(pad); let ey0 = dy0.saturating_sub(pad);
+                            let ew = pw + pad * 2; let eh = ph + pad * 2;
+                            t.fill(ex0, ey0, ew, e, glow);
+                            t.fill(ex0, ey0 + eh - e, ew, e, glow);
+                            t.fill(ex0, ey0, e, eh, glow);
+                            t.fill(ex0 + ew - e, ey0, e, eh, glow);
+                        }
+                        // ★ AI 应着翻棋（320ms）：橙色脉冲外框（= 对方翻子，与玩家白框明确区分）
+                        //   治"翻A亮B"观感：第二个亮起的格是橙色 = 电脑下的，不是玩家点击的延续。
+                        if let Some(a) = super::ui_anim(cell_idx, &super::FX_AI_FLIP, &super::FX_AI_FLIP_MS) {
+                            let e = ((1.0 - a) * 12.0).max(4.0) as usize;
+                            let glow = [255u8, 130, 30, (a * 240.0) as u8];
+                            let pad = 10usize;
+                            let ex0 = dx0.saturating_sub(pad); let ey0 = dy0.saturating_sub(pad);
+                            let ew = pw + pad * 2; let eh = ph + pad * 2;
+                            t.fill(ex0, ey0, ew, e, glow);
+                            t.fill(ex0, ey0 + eh - e, ew, e, glow);
+                            t.fill(ex0, ey0, e, eh, glow);
+                            t.fill(ex0 + ew - e, ey0, e, eh, glow);
                         }
                         // 选中高亮（空格无需画选中框，但棋子需要）
                         if !c.is_empty() && super::ui_sel() == Some(cell_idx) {
@@ -1073,6 +1101,7 @@ mod ui_fx_tests {
         let base = compose_with(UiFx::default());
         let now = now_ms();
         let fx = UiFx { capture_cell: Some(0), capture_ms: now, flip_cell: Some(1), flip_ms: now, sel: None,
+                        ai_flip_cell: None, ai_flip_ms: 0,
                         sound_on: true, btn_sound_on: true, volume: 100 };
         let anim = compose_with(fx);
         let diff = base.iter().zip(anim.iter()).filter(|(a, b)| a != b).count();
@@ -1088,6 +1117,15 @@ mod ui_fx_tests {
         let anim = compose_board_rgba(900, 1600, Some(&st), Screen::Game, None);
         let diff = base.iter().zip(anim.iter()).filter(|(a, b)| a != b).count();
         assert!(diff > 100, "空格吃子动画必须可见，实际差异 {}", diff);
+
+        // ④ AI 应着翻棋专用橙色脉冲，与玩家白闪【颜色不同】——治"翻A亮B"观感混淆
+        //   compose_with 用 make_flip_layout，动画打点在 is_empty→continue 之前画，空格也可见。
+        let now = now_ms();
+        let player = compose_with(UiFx { flip_cell: Some(0), flip_ms: now, ..Default::default() });   // 玩家白闪
+        let ai = compose_with(UiFx { ai_flip_cell: Some(0), ai_flip_ms: now, ..Default::default() }); // AI 橙脉冲
+        let diff_pa = player.iter().zip(ai.iter()).filter(|(a, b)| a != b).count();
+        assert!(diff_pa > 50, "玩家白闪与AI橙脉冲必须视觉不同，实际差异 {}", diff_pa);
+        set_ui_fx(UiFx::default());
     }
 
 }

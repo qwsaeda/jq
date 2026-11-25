@@ -161,6 +161,11 @@ mod android_impl {
     static G_FX_CAPTURE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     static G_FX_FLIP: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
     static G_FX_FLIP_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    /// ★ 2026-11-25 用户"翻A亮B"真因根治：AI 应着翻棋与玩家翻棋此前共用 fx_flip 同一白闪，
+    ///   玩家看不出第二个亮起的格是【电脑下的】还是自己点的延续 → 观感"点A却亮B"。
+    ///   独立通道让 AI 翻棋用不同颜色（橙色脉冲），玩家一眼区分"我翻的 vs 电脑翻的"。
+    static G_FX_AI_FLIP: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+    static G_FX_AI_FLIP_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     #[inline]
     fn fx_now_ms() -> u64 {
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
@@ -185,6 +190,12 @@ mod android_impl {
     fn fx_flip(cell: usize) {
         G_FX_FLIP.store(cell as i32, std::sync::atomic::Ordering::Release);
         G_FX_FLIP_MS.store(fx_now_ms(), std::sync::atomic::Ordering::Release);
+    }
+    /// AI 翻棋专用动画打点（橙色脉冲，与玩家白闪区分）
+    #[inline]
+    fn fx_ai_flip(cell: usize) {
+        G_FX_AI_FLIP.store(cell as i32, std::sync::atomic::Ordering::Release);
+        G_FX_AI_FLIP_MS.store(fx_now_ms(), std::sync::atomic::Ordering::Release);
     }
 
     /// 对局三态合一（Rust 规范化：Mutex 把"锁 + 数据"合一，替代 G_LOCK + 3 个 static mut）。
@@ -437,6 +448,11 @@ mod android_impl {
                 if v >= 0 { Some(v as usize) } else { None }
             },
             flip_ms: G_FX_FLIP_MS.load(std::sync::atomic::Ordering::Acquire),
+            ai_flip_cell: {
+                let v = G_FX_AI_FLIP.load(std::sync::atomic::Ordering::Acquire);
+                if v >= 0 { Some(v as usize) } else { None }
+            },
+            ai_flip_ms: G_FX_AI_FLIP_MS.load(std::sync::atomic::Ordering::Acquire),
             sound_on,
             btn_sound_on,
             volume,
@@ -622,7 +638,7 @@ mod android_impl {
                     if rules::flip(st, mv.from) {
                         cnt.record(crate::state::Ev::Flip);
                         g.rp.record(mv.from, mv.from, true); // ★ F2 AI 翻棋步
-                        fx_flip(mv.from); // ★ AI 翻棋动画打点（延迟后错开玩家翻棋）
+                        fx_ai_flip(mv.from); // ★ AI 翻棋专用橙色脉冲（与玩家白闪区分，治"翻A亮B"）
                         ev_out = Some(crate::state::Ev::Flip);
                     }
                 } else if let Ok(ev) = rules::try_move(st, mv.from, mv.to) {
