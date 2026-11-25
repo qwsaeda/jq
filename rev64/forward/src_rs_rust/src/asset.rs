@@ -440,19 +440,26 @@ mod imp {
     #[allow(clippy::too_many_arguments)]
     fn dlg_label<T: DrawTarget>(t: &mut T, row: usize, wpx: usize, hpx: usize,
                                 cx: f32, cy: f32, target_h: f32, vt: &ViewTransform) {
-        let Some((_, tw, th)) = texture_rgba(Tex::DlgBatchText) else { return };
+        dlg_label_tex(t, Tex::DlgBatchText, 28, row, 0, wpx, hpx, cx, cy, target_h, vt);
+    }
+
+    /// 从指定图集的指定行取单字（按真实行高 rh=tex_h/rows_total），用于跨图集复用原版字形
+    /// （如声音设置开关状态「开/关」取 gameset_text_atlas 行 5/6，不在此图集另烘焙）。
+    /// sx=字形在图集内的起始 x（forward 图集字形贴左 =0；gameset 图集字形居中 ≈91）。
+    #[allow(clippy::too_many_arguments)]
+    fn dlg_label_tex<T: DrawTarget>(t: &mut T, tex: Tex, rows_total: usize, row: usize,
+                                    sx: u32, wpx: usize, hpx: usize, cx: f32, cy: f32,
+                                    target_h: f32, vt: &ViewTransform) {
+        let Some((_, tw, th)) = texture_rgba(tex) else { return };
         let (tw, th) = (*tw as usize, *th as usize);
-        if wpx == 0 || hpx == 0 || tw == 0 || th == 0 { return; }
-        let rh = th / 28; // 正向界面文字图集 28 行（自原版共用图集裁出，gen_forward_text_atlas.py）
+        if wpx == 0 || hpx == 0 || tw == 0 || th == 0 || rows_total == 0 { return; }
+        let rh = th / rows_total;
         let sy0 = row * rh;
-        if sy0 + rh > th { return; }
+        if sy0 + rh > th || sx as usize + wpx > tw { return; }
         let scale = target_h / hpx as f32;
         let dw = wpx as f32 * scale;
-        let u1 = (wpx + 1) as f32 / tw as f32;
-        let sub_w = (u1 * tw as f32).round() as u32;
         let (dx, dy, dw2, dh2) = base_rect(vt, cx - dw * 0.5, cy - target_h * 0.5, dw, target_h);
-        t.blit(Tex::DlgBatchText, 0, sy0 as u32, sub_w, rh as u32, dx, dy, dw2, dh2,
-               [255, 255, 255, 255]);
+        t.blit(tex, sx, sy0 as u32, wpx as u32, rh as u32, dx, dy, dw2, dh2, [255, 255, 255, 255]);
     }
 
     /// ★ 程序化 7 段数字（用于对局信息 Info 框显示真实统计数值）。
@@ -580,8 +587,11 @@ mod imp {
             if image_row <= 5 { BG_ROW0_CY + image_row as f32 * BG_ROW_H }
             else { BG_ROW6_CY + (image_row - 6) as f32 * BG_ROW_H }
         };
-        let show_pieces = matches!(screen, crate::ui::Screen::Game
-            | crate::ui::Screen::IngameMenu | crate::ui::Screen::Replay);
+        // ★ 用户 2026-11-24 反馈"棋子无故消失"根治：旧实现只在对局/游戏内菜单/复盘画棋子，
+        //   打开任何弹窗（声音设置/游戏设置/难度/新局/退出确认/统计）时棋子全部不画——
+        //   棋盘线还在、棋子凭空消失，正是用户所见。原版弹窗是【覆盖在实时棋盘之上】的对话框，
+        //   背景棋子必须保留。Menu 已在 :571 早退，故此处除 Menu 外所有屏态都画棋子。
+        let show_pieces = !matches!(screen, crate::ui::Screen::Menu);
         if show_pieces {
             if let Some(st) = board {
                 let (aw, ah) = match texture_rgba(Tex::PieceFront) {
@@ -721,22 +731,34 @@ mod imp {
                     _ => { blit_9slice(t, Tex::BtnGray, a,b,cw,ch, 8,16,8,16, [255,255,255,255]); }
                 }
             }
-            // 5 控件中央画原版文字（字形宽高由原版共用图集实测得出）
-            // ★ 裁剪版图集 dlg_d001_text.png（460×200）：行 0=Sound / 1=BtnSound / 2=Volume /
-            //   3=确定 / 4=取消（自原版共用图集 dlg_batch_text.png 行 2-6 裁出，避免 460×15000
-            //   全图编进 so → GPU 纹理超限黑屏）。
-            const D001_ROWS: [(usize, usize, usize); 5] =
-                [(0, 110, 29), (1, 167, 29), (2, 129, 29), (3, 76, 37), (4, 76, 37)];
-            for (i, &(row, wpx, hpx)) in D001_ROWS.iter().enumerate() {
-                // ★ Volume 是 Slider（XML 无 text 属性），原版滑块上无字 → 不画英文
-                //   （避免压住滑块轨道），语义由左侧标签「音量:」承担。
-                if i == 2 { continue; }
-                let &(x0,y0,x1,y1) = &crate::ui::SETTINGS_BTNS_ORIG[i];
-                let cx = (x0 + x1) as f32 * 0.5;
-                let cy = (y0 + y1) as f32 * 0.5;
-                let target_h = if i < 3 { 26.0f32 } else { 30.0f32 };
-                dlg_label(t, row, wpx, hpx, cx, cy, target_h, &vt);
+            // ★ 用户 2026-11-24 再指正"声音设置 UI 是瞎画的屎"根治：
+            //   原版 datah_001 XML 的 Sound/BtnSound/Volume 控件【均无 text 属性】——
+            //   开关状态用"开/关"字（原版共用图集行），音量用滑块，不画英文 Sound/BtnSound。
+            //   旧实现在按钮上写英文 Sound/BtnSound = 自创 UI，本轮删除。
+            //   开/关 字形取 gameset_text_atlas 行 5=开 / 行 6=关（原版共用图集，非自烘焙）。
+            let &(sx0,sy0,sx1,sy1) = &crate::ui::SETTINGS_BTNS_ORIG[0];
+            let s_cx = (sx0 + sx1) as f32 * 0.5;
+            let s_cy = (sy0 + sy1) as f32 * 0.5;
+            let &(bx0,by0,bx1,by1) = &crate::ui::SETTINGS_BTNS_ORIG[1];
+            let b_cx = (bx0 + bx1) as f32 * 0.5;
+            let b_cy = (by0 + by1) as f32 * 0.5;
+            if let Some(&(_, _, gth)) = texture_rgba(Tex::GameSetText) {
+                let gth = gth as usize;
+                let kh = gth / 9; // gameset 图集 9 行（414/9=46）
+                let open_row = 5usize; // 开
+                let close_row = 6usize; // 关
+                // 静音模式开关：开=用行5字 / 关=用行6字（白字压在蓝/灰按钮上）
+                let srow = if super::ui_sound_on() { open_row } else { close_row };
+                let brow = if super::ui_btn_sound_on() { open_row } else { close_row };
+                let row_w = 30usize;
+                let glyph_sx = 90u32; // gameset 图集字形居中，实测 x∈[91,127]
+                dlg_label_tex(t, Tex::GameSetText, 9, srow, glyph_sx, row_w, kh, s_cx, s_cy, 30.0, &vt);
+                dlg_label_tex(t, Tex::GameSetText, 9, brow, glyph_sx, row_w, kh, b_cx, b_cy, 30.0, &vt);
             }
+            // 确定/取消：原版共用图集 forward_text_atlas 行 3=确定 / 行 4=取消
+            //   （原 dlg_batch_text 行 5/6，裁剪图集里对应行 3/4）
+            dlg_label(t, 3, 76, 37, 255.0, 780.0, 30.0, &vt); // Ok 中心 (255,780)
+            dlg_label(t, 4, 76, 37, 465.0, 780.0, 30.0, &vt); // Cancel 中心 (465,780)
         }
         // ☰ 菜单：半透明黑面板 + 8 图标 + 8 白字
         if screen == crate::ui::Screen::IngameMenu {

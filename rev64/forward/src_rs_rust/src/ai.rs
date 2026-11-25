@@ -80,7 +80,11 @@ pub fn ai_pick(st: &State, level: u8) -> Option<Move> {
             //   吃子/挖雷/扛旗分（700/1000）远大于空移偏好，吃子仍优先；不破坏难度分流。
             let move_dist = (crate::board::cell_row(t) as i32 - crate::board::cell_row(i) as i32).abs()
                 + (crate::board::cell_col(t) as i32 - crate::board::cell_col(i) as i32).abs();
-            let eff = if d.rank == RANK_EMPTY { sc + move_dist } else { sc };
+            // ★ 用户 2026-11-24 反馈"直线还是只能一步走和吃子"：AI 吃子评分（1000/900/700）
+            //   对同分目标恒取遍历先遇到的【最近格】→ 观感一步一挪。修：对真实吃子（sc≥100）
+            //   也加距离偏好——同分时优先沿铁路滑到【远】目标，有真人对局的走位感。
+            //   不碰 sc<100（空移2/吃暗子2/送死1）语义，避免改变"新手不吃暗子/不送死"基线。
+            let eff = if d.rank == RANK_EMPTY || sc >= 100 { sc + move_dist } else { sc };
             if eff > bs {
                 bs = eff;
                 bf = Some((i, t));

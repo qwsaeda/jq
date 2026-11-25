@@ -6,6 +6,18 @@
 //! 其余 13 个内部调纯逻辑层（rules/ai/ui/evt/state）。
 //! JNI 入口纪律：每个导出持全局锁（对齐 C g_mutex）；OnTouch/OnTimer 走规则层。
 
+/// ★ 真人对局节奏：玩家落子后不立即同步执行 AI（旧版同帧翻两子无节奏感），
+///   而是排一个延迟应着，由 OnTimer（Java 每 100ms）到期后执行 → 玩家翻棋动画先播完 →
+///   停顿 → AI 应着。500ms ≈ 5 tick，过渡自然且不拖沓。
+#[cfg(any(target_os = "android", test))]
+const AI_REPLY_DELAY_MS: u64 = 500;
+/// 纯判定：now 是否已到应着时间。due==0（无排期）恒 false。
+#[cfg(any(target_os = "android", test))]
+#[inline]
+fn ai_due_reached(now: u64, due: u64) -> bool {
+    due != 0 && now >= due
+}
+
 #[cfg(target_os = "android")]
 mod android_impl {
     use std::sync::Mutex;
@@ -153,6 +165,15 @@ mod android_impl {
     fn fx_now_ms() -> u64 {
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis() as u64).unwrap_or(0)
+    }
+    /// ★ 用户实机反馈"翻棋后对方同时翻、没真人对局感"：玩家落子后不立即同步执行 AI，
+    ///   而是记一个【应着最早时间】（绝对 ms，0=无待应着）；OnTimer（Java每100ms驱动）
+    ///   到期后才执行 AI 应着 → 玩家翻棋动画播完 → 停顿 → AI 翻棋，有节奏感。
+    ///   OnTimer 每 100ms 一次，延迟 500ms ≈ 5 个 tick，过渡自然且不拖沓。
+    static G_AI_DUE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    #[inline]
+    fn ai_schedule_reply() {
+        G_AI_DUE_MS.store(fx_now_ms() + super::AI_REPLY_DELAY_MS, std::sync::atomic::Ordering::Release);
     }
     /// 吃子/走子动画打点（落点 cell）；翻棋动画打点（翻的格）
     #[inline]
@@ -326,6 +347,7 @@ mod android_impl {
                     //   否则返回对局时旧快照覆盖新读档局面，↩ 也闪回读档前的整盘。
                     g.live_state = None;
                     g.ui.clear_undo();
+                    G_AI_DUE_MS.store(0, std::sync::atomic::Ordering::Release); // ★ 读档清 stale AI 应着排期
                 });
                 true
             } else { false };
@@ -584,17 +606,33 @@ mod android_impl {
             if !ai::ai_enabled(st, u.vs_ai) {
                 return (None, false);
             }
+            // ★ 真人对局节奏：玩家落子时已排 500ms due（见 OnTouch）。未到期不动手，
+            //   让玩家的翻棋/吃子动画先播完 → 停顿 → AI 应着，不再同帧翻两子。
+            //   due==0（读档/悔棋等路径直接落到 AI 回合，未经玩家落子）→ 补排一拍，
+            //   避免 AI 永久不走（softlock）。
+            let due = G_AI_DUE_MS.load(std::sync::atomic::Ordering::Acquire);
+            if due == 0 {
+                ai_schedule_reply();
+                return (None, false);
+            }
+            if !super::ai_due_reached(fx_now_ms(), due) {
+                return (None, false);
+            }
+            G_AI_DUE_MS.store(0, std::sync::atomic::Ordering::Release);
+            crate::log::info(&format!("AI_RHYTHM ai ms={} due={}", fx_now_ms(), due));
             let mut ev_out = None;
             if let Some(mv) = ai::ai_pick(st, u.level) {
                 if mv.is_flip {
                     if rules::flip(st, mv.from) {
                         cnt.record(crate::state::Ev::Flip);
                         g.rp.record(mv.from, mv.from, true); // ★ F2 AI 翻棋步
+                        fx_flip(mv.from); // ★ AI 翻棋动画打点（延迟后错开玩家翻棋）
                         ev_out = Some(crate::state::Ev::Flip);
                     }
                 } else if let Ok(ev) = rules::try_move(st, mv.from, mv.to) {
                     cnt.record(ev);
                     g.rp.record(mv.from, mv.to, false); // ★ F2 AI 走子步
+                    fx_capture(mv.to); // ★ AI 吃子动画打点（延迟后错开玩家动作）
                     ev_out = Some(ev);
                 }
             }
@@ -1144,8 +1182,8 @@ mod android_impl {
                     // 二次点击：走子 / 翻棋（同格=翻棋，异格=走子）
                     // ★ JNI-12: push_undo 只在动作确实合法/成功时做——原实现无条件 push，
                     //   二次点错（无效走子）也压栈，64 上限后污染悔棋栈。
-                    // ★ F1 音效链 + F2 复盘：闭包返回 (成功, 玩家事件, AI事件, sound_on)，锁外播放 JNI
-                    let (acted, player_ev, ai_ev, sound_on) = with_game(|g| {
+                    // ★ F1 音效链 + F2 复盘：闭包返回 (成功, 玩家事件, sound_on)，锁外播放 JNI
+                    let (acted, player_ev, sound_on) = with_game(|g| {
                         let st = &mut g.state; let u = &mut g.ui; let cnt = &mut g.cnt;
                         // 先只读判定合法性（不修改棋盘）
                         let legal = if from == cell {
@@ -1153,7 +1191,7 @@ mod android_impl {
                         } else {
                             rules::can_move(st, from, cell)
                         };
-                        if !legal { return (false, None, None, false); }
+                        if !legal { return (false, None, false); }
                         u.push_undo_at(st, g.rp.cur()); // 规格 §6 + RSAVE-001：push 快照 + 复盘游标
                         let ev_code = if from == cell {
                             // 同格翻棋（暗棋）
@@ -1170,36 +1208,28 @@ mod android_impl {
                                 Err(_) => None,
                             }
                         };
-                        let mut ai_ev = None;
                         if let Some(e) = ev_code {
                             G_MOVES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                             crate::log::setprop("jq.move", &format!("{:?}", e));
-                            // ★ 审计 A8：玩家落子后触发 AI 应着（人机对战，红方回合自动走）
+                            crate::log::info(&format!("AI_RHYTHM player ms={}", fx_now_ms()));
+                            // ★ 用户实机反馈：玩家落子后【不立即同步执行 AI】——旧版同帧翻两子无节奏感。
+                            //   改为排一个延迟应着（500ms），由 OnTimer（Java 每100ms）到期后执行。
+                            //   玩家翻棋动画先播完 → 停顿 → AI 翻棋，有真人对局感。
                             if u.vs_ai && st.turn == crate::state::SIDE_RED && st.stage == crate::state::Stage::Play {
-                                if let Some(mv) = ai::ai_pick(st, u.level) {
-                                    if mv.is_flip {
-                                        if rules::flip(st, mv.from) {
-                                            cnt.record(crate::state::Ev::Flip);
-                                            g.rp.record(mv.from, mv.from, true); // ★ F2 AI 翻棋步
-                                            fx_flip(mv.from); // ★ AI 翻棋动画打点
-                                            ai_ev = Some(crate::state::Ev::Flip);
-                                        }
-                                    } else if let Ok(aev) = rules::try_move(st, mv.from, mv.to) {
-                                        cnt.record(aev);
-                                        g.rp.record(mv.from, mv.to, false); // ★ F2 AI 走子步
-                                        fx_capture(mv.to); // ★ AI 吃子动画打点
-                                        ai_ev = Some(aev);
-                                    }
-                                }
+                                ai_schedule_reply();
                             }
                         }
-                        (ev_code.is_some(), ev_code, ai_ev, u.sound_on)
+                        (ev_code.is_some(), ev_code, u.sound_on) // AI 音效移至 OnTimer 播放
                     });
                     // ★ 锁外播放（严禁在 GAME 锁内做 JNI 调用，否则阻塞渲染线程）
                     if acted && sound_on {
                         play_sfx_with_env(env, sound_on, player_ev);
-                        if let Some(ae) = ai_ev { play_sfx_with_env(env, sound_on, Some(ae)); }
+                        // AI 应着音效由 OnTimer 播放（延迟执行），此处不再同步播放
                     }
+                    // ★ 用户 2026-11-24 反馈"翻A亮B"根治：单击即翻路径（dark_flip_now）不走
+                    //   G_SEL.take()，翻棋成功后若不清理，残留选中格 B 会让下次点 A 被误解为
+                    //   "从 B 走到 A" 的走子意图 → 翻错子/走错子。任何成功动作后统一清选中态。
+                    if acted { clear_sel(); }
                     return if acted { 1 } else { 0 };
                 } else {
                     // 首次点击：选中（纯函数判定，桌面可测）——★ P0 修复：暗棋未翻子可选→二次点翻棋
@@ -1379,3 +1409,27 @@ pub(crate) use android_impl::set_render_size;
 #[cfg(not(target_os = "android"))]
 #[allow(dead_code)]
 pub(crate) fn set_render_size(_w: u32, _h: u32) {}
+
+#[cfg(test)]
+mod ai_reply_timing_tests {
+    use super::*;
+
+    #[test]
+    fn ai_reply_delay_gate() {
+        // due==0（无排期）→ 不该动手（防读档/无对局时误触）
+        assert!(!ai_due_reached(1000, 0));
+        // 未到期 → 不该动手（玩家动画还没播完）
+        assert!(!ai_due_reached(1000, 1000 + AI_REPLY_DELAY_MS - 1));
+        // 到期（含边界）→ 该动手
+        assert!(ai_due_reached(1000 + AI_REPLY_DELAY_MS, 1000 + AI_REPLY_DELAY_MS));
+        assert!(ai_due_reached(1000 + AI_REPLY_DELAY_MS + 50, 1000 + AI_REPLY_DELAY_MS));
+    }
+
+    #[test]
+    fn ai_reply_delay_is_human_pace() {
+        // 真人对局节奏：玩家翻棋动画窗口 260ms，延迟需明显大于动画窗口，
+        // 但不超过 1s（否则拖沓）。500ms 目标值。
+        const { assert!(AI_REPLY_DELAY_MS >= 300, "延迟需 > 玩家动画窗口，留出停顿") };
+        const { assert!(AI_REPLY_DELAY_MS <= 1000, "延迟过长会拖沓") };
+    }
+}

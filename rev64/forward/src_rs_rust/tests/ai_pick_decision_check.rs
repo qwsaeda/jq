@@ -91,3 +91,18 @@ fn c_no_candidate_returns_none() {
     let mut s = State::new(); s.mode = MODE_LAY; s.cfg = [1,1,1,1,0]; clear(&mut s);
     assert!(ai_pick(&s, 3).is_none(), "空盘无子可选应返 None");
 }
+
+// 分支⑦：用户"直线只能一步吃子"修复——同分真实吃子取更远目标（沿铁路滑到位）
+// 红强子 (5,2) 沿 row5 铁路：近敌 (5,3) rank1蓝 与 远敌 (5,0) rank1蓝 同为可吃(1000分)，
+// 中间 (5,1) 空。AI 应优先走到更远的 (5,0)（dist=2 > dist=1），而非就近吃 (5,3)。
+#[test]
+fn c_equal_score_eat_prefers_farther_target() {
+    let mut s = State::new(); s.mode = MODE_LAY; s.cfg = [1,1,1,1,0]; clear(&mut s);
+    put(&mut s, 5, 2, 3 + 0xc, SIDE_RED, true); // 红 rank3 在 (5,2)（铁路中线行）
+    put(&mut s, 5, 3, 8, SIDE_BLUE, true);       // 近敌 rank8 (5,3)（弱，可吃=1000）
+    put(&mut s, 5, 0, 8, SIDE_BLUE, true);       // 远敌 rank8 (5,0)，中间 (5,1) 空
+    let mv = ai_pick(&s, 3).unwrap();
+    assert_eq!(mv.from, cell_index(5,2));
+    // (5,0) 与 (5,3) 都 1000 分：加距离偏好后应取更远的 (5,0)
+    assert_eq!(mv.to, cell_index(5,0), "同分吃子应取更远目标，避免一步一挪");
+}
