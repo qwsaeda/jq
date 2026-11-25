@@ -208,11 +208,14 @@ fn move_legal(st: &State, from: usize, to: usize, turn: Option<Side>) -> bool {
     //   故：敌方可进入行营（进去后我方吃不掉它），己方子可自由走出行营去吃子
     //   （行营是安全岛非陷阱）。源侧无行营拦截 → 行营内的子能出来吃相邻敌子。
     //   暗棋 + cfg4 开：大本营安全岛（敌方不可吃大本营普通子，雷/旗除外）
+    // ★ ROUND_23 P1：加 dst.revealed 门——大本营里未翻暗子不透视其真 rank（雷/旗除外判断
+    //   只对已翻明子生效）；未翻暗子当作可进入，翻开再结算（与 cfg4 雷/旗门同口径）。
     if st.mode == crate::state::MODE_FLIP
         && st.cfg[4] == 1
         && is_base(tr, tc)
         && !dst.is_empty()
         && dst.side != me
+        && dst.revealed
     {
         let dbr = rank_of(dst);
         if dbr != RANK_MINE && dbr != RANK_FLAG {
@@ -220,11 +223,16 @@ fn move_legal(st: &State, from: usize, to: usize, turn: Option<Side>) -> bool {
         }
     }
     // 暗棋 + cfg4 开：雷/旗仅工兵可攻（旗须已挖满 3 雷）
+    // ★ ROUND_23 P1 修复（透视/info-leak）：旧版用 rank_of(dst) 读【隐藏真 rank】且无 revealed 门——
+    //   未翻暗雷/暗旗会被此门静默拒（非工兵 can_move=false），玩家点已翻子撞暗子无响应，
+    //   且能靠"能否点动"反推暗子 rank（信息泄露），与 SPEC §5.2「未翻暗子可撞」冲突。
+    //   修：仅对【已翻明】的雷/旗施加 cfg4 工兵门槛；未翻暗子跳过此门（撞上去翻开再结算）。
     {
         let dr = rank_of(dst);
         if st.mode == crate::state::MODE_FLIP
             && st.cfg[4] == 1
             && !dst.is_empty()
+            && dst.revealed  // ★ 只判已翻明的雷/旗；未翻暗子不透视
             && (dr == RANK_MINE || dr == RANK_FLAG)
         {
             if dr == RANK_MINE {

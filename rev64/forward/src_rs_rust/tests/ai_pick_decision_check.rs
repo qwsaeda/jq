@@ -68,18 +68,21 @@ fn c_flip_all_hidden_including_flag() {
     assert_eq!(mv.from, cell_index(6,0), "暗棋军旗可翻（旧口径会拒→softlock）");
 }
 
-// 分支⑤：暗棋未翻目标不入候选（不透视）——目标未翻暗子时 AI 不选吃它
+// 分支⑤：暗棋 AI 可吃未翻暗子（ROUND_22 修正）——不透视由 ai_score 保证（暗目标恒返2），
+//   不是靠"拒绝暗目标"。旧测试断言"AI 不选吃暗子"已过时且成假绿。
 #[test]
-fn c_dark_target_excluded_from_candidates() {
+fn c_dark_target_can_be_eaten_no_perspective() {
+    // ① ai_score 对未翻暗目标恒返 2（不读真 rank）——直接验证不透视核心
+    assert_eq!(junqi_rs::ai::ai_score(1, 8, false), Some(2), "暗目标应恒返2");
+    assert_eq!(junqi_rs::ai::ai_score(1, 1, false), Some(2), "暗目标真rank高也应恒返2(不透视)");
+    // ② 构造只有吃暗子可选的局面（红司令相邻蓝暗子，周围无空移），AI 应选吃暗子
     let mut s = State::new(); s.mode = MODE_FLIP; s.cfg = [1,1,1,1,1]; clear(&mut s);
     put(&mut s, 6, 0, 3 + 0xc, SIDE_RED, true); // 红已翻司令
-    put(&mut s, 5, 0, 8, SIDE_UNKNOWN, false);  // 蓝未翻暗子（不透视）
-    let mv = ai_pick(&s, 3).unwrap();
-    // 未翻目标被过滤 → 不该选吃它；翻棋候选仅未翻子(5,0) side=UNKNOWN 可翻归 me
-    // C 语义：未翻目标被过滤后，红司令仍有空移候选(sc=2≥1) → 贪心走空移，不翻棋。
-    // 关键断言：AI【没有】选吃未翻暗子(5,0=idx25)——即不透视。
-    assert!(!(mv.from == cell_index(6,0) && mv.to == cell_index(5,0)),
-            "AI 不应选吃未翻暗子(不透视), 实际 from={} to={}", mv.from, mv.to);
+    put(&mut s, 5, 0, 8, SIDE_UNKNOWN, false);  // 蓝未翻暗子（可撞，翻开比大小）
+    assert!(junqi_rs::rules::can_move(&s, cell_index(6,0), cell_index(5,0)), "暗子应可撞");
+    // AI 有候选（吃暗子或翻棋），不再是 None 卡住（ROUND_22 死锁修复）
+    let mv = ai_pick(&s, 3);
+    assert!(mv.is_some(), "AI 应有候选（吃暗子/翻棋），不应 None 卡住");
 }
 
 // 分支⑥：无候选返回 None（全空盘）
