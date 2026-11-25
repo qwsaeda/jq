@@ -693,6 +693,44 @@ mod tests {
         assert_eq!(s.turn, SIDE_RED, "切到红方");
     }
 
+    /// ★ 2026-11-25"连长凭空消失"同归反馈判据回归测试。
+    /// 打点规则：`吃子完成后 st.cells[to].is_empty()` ⟺ 炸弹同归 / 同级互杀。
+    /// 逐分支实锤，防将来改规则引擎后判据失效（例如大压小吃被改成也清空落点，
+    /// 那样玩家会看到莫名其妙的两格反馈）。
+    #[test]
+    fn mutual_destruction_leaves_target_empty() {
+        // 复用 setup_ming 的同列相邻格：25(蓝方源) → 30(红方目标)
+        let mk = |sr: Rank, dr: Rank| -> State {
+            let mut s = setup_ming();
+            s.cells[25] = Cell { rank: sr, side: SIDE_BLUE, revealed: true };
+            s.cells[30] = Cell { rank: dr, side: SIDE_RED, revealed: true };
+            s.turn = SIDE_BLUE;
+            s
+        };
+
+        // ① 大压小吃：落点被吃子方占据（非空）→ 不该触发同归反馈
+        let mut s = mk(Rank(3), Rank(8));
+        assert_eq!(try_move(&mut s, 25, 30).unwrap(), Ev::Eat);
+        assert!(!s.cells[30].is_empty(), "大压小吃：落点应有吃子方落位");
+
+        // ② 送死（src 被吃）：落点保留对方子（非空）→ 不该触发
+        let mut s = mk(Rank(8), Rank(3));
+        assert_eq!(try_move(&mut s, 25, 30).unwrap(), Ev::Dead);
+        assert!(!s.cells[30].is_empty(), "送死：落点敌子应保留");
+
+        // ③ 同级互杀：两格全空 → 触发同归反馈
+        let mut s = mk(Rank(5), Rank(5));
+        assert_eq!(try_move(&mut s, 25, 30).unwrap(), Ev::Eat);
+        assert!(s.cells[30].is_empty(), "同级互杀：落点必须为空（同归判据）");
+        assert!(s.cells[25].is_empty(), "同级互杀：起点必须为空（同归判据）");
+
+        // ④ 炸弹同归：两格全空 → 触发同归反馈
+        let mut s = mk(RANK_BOMB, Rank(8));
+        assert_eq!(try_move(&mut s, 25, 30).unwrap(), Ev::Bomb);
+        assert!(s.cells[30].is_empty(), "炸弹同归：落点必须为空（同归判据）");
+        assert!(s.cells[25].is_empty(), "炸弹同归：起点必须为空（同归判据）");
+    }
+
     // §4 同级互杀（双格清空，EV_EAT 非 BOMB）
     #[test]
     fn settle_tie() {

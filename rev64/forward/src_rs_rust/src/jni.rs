@@ -159,6 +159,9 @@ mod android_impl {
     ///   cell=-1 表示无；时间戳用 SystemTime 毫秒（动画窗口 260ms）。
     static G_FX_CAPTURE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
     static G_FX_CAPTURE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    /// 同归起点格反馈（炸弹同归 / 同级互杀，两格全空）
+    static G_FX_MUTUAL_FROM: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+    static G_FX_MUTUAL_FROM_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     static G_FX_FLIP: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
     static G_FX_FLIP_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     /// ★ 2026-11-25 用户"翻A亮B"真因根治：AI 应着翻棋与玩家翻棋此前共用 fx_flip 同一白闪，
@@ -193,6 +196,13 @@ mod android_impl {
         G_FX_CAPTURE.store(cell as i32, std::sync::atomic::Ordering::Release);
         G_FX_CAPTURE_MS.store(fx_now_ms(), std::sync::atomic::Ordering::Release);
     }
+    /// 同归起点格反馈：炸弹同归 / 同级互杀时，起点格与落点格一起清空。
+    /// 判据由调用方给：吃子后落点格为空 ⟺ 同归（见 is_capture 注释与 rules.rs 逐分支）。
+    #[inline]
+    fn fx_mutual_from(cell: usize) {
+        G_FX_MUTUAL_FROM.store(cell as i32, std::sync::atomic::Ordering::Release);
+        G_FX_MUTUAL_FROM_MS.store(fx_now_ms(), std::sync::atomic::Ordering::Release);
+    }
     #[inline]
     fn fx_flip(cell: usize) {
         G_FX_FLIP.store(cell as i32, std::sync::atomic::Ordering::Release);
@@ -203,6 +213,19 @@ mod android_impl {
     fn fx_ai_flip(cell: usize) {
         G_FX_AI_FLIP.store(cell as i32, std::sync::atomic::Ordering::Release);
         G_FX_AI_FLIP_MS.store(fx_now_ms(), std::sync::atomic::Ordering::Release);
+    }
+
+    /// 走子成功后统一的反馈打点——玩家步 / AI 步 / 测试钩子共用同一真值，杜绝某条路径漏判。
+    /// 规则依据见 `Ev::is_capture()`：只有消灭棋子的四类动作画吃子环；
+    /// 其中炸弹同归与同级互杀会让【落点也为空】，此时起点格一起亮 = 双方同归于尽。
+    #[inline]
+    fn record_move_fx(st: &State, from: usize, to: usize, ev: crate::state::Ev) {
+        if ev.is_capture() {
+            fx_capture(to);
+            if st.cells[to].is_empty() {
+                fx_mutual_from(from);
+            }
+        }
     }
 
     // ---- ★ 棋子守恒看门狗（用户报"营长进营后右下角连长自己消失"的根因捕获器） ----
@@ -357,6 +380,10 @@ mod android_impl {
                 let mut v = vec![format!("BDHEAD seq={} mode={} turn={} stage={}", seq, st.mode,
                     st.turn.to_raw(),
                     if st.stage == crate::state::Stage::Play { "play" } else { "over" })];
+                // ★ 同归反馈诊断：落点格 / 同归起点格 是否打点（两格同时亮 = 双方同归于尽）
+                v.push(format!("FX capture={} mutual_from={}",
+                    G_FX_CAPTURE.load(std::sync::atomic::Ordering::Acquire),
+                    G_FX_MUTUAL_FROM.load(std::sync::atomic::Ordering::Acquire)));
                 for i in 0..crate::board::N_CELLS {
                     let c = st.cells[i];
                     v.push(format!("BD {} {} {} r={} s={} rev={}", i,
@@ -366,6 +393,33 @@ mod android_impl {
                 v
             });
             for l in &lines { crate::log::info(l); }
+        }
+        // ⑧ 同归反馈真机钩子：setprop jq.mutualtest <n>（值变化即触发一次）
+        //   在【生产 state】构造一对同级子走子（25→30）经 record_move_fx 打点：
+        //   两格全空 + 双格反馈 → 截图应见两格同时亮橙环。仅测试用，gated on prop。
+        //   ★ 走同一函数而非自己调 fx_capture，确保测的是玩家/AI 真实路径的判据。
+        static MUTUAL_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let mseq = crate::log::getprop("jq.mutualtest").trim().parse::<u64>().unwrap_or(0);
+        if mseq > 0 && mseq != MUTUAL_SEQ.load(std::sync::atomic::Ordering::Relaxed) {
+            MUTUAL_SEQ.store(mseq, std::sync::atomic::Ordering::Relaxed);
+            let res = with_lock(|st, _u, _c| {
+                st.mode = crate::state::MODE_LAY;
+                st.cells[25] = Cell { rank: crate::state::Rank(5),
+                    side: crate::state::SIDE_BLUE, revealed: true };
+                st.cells[30] = Cell { rank: crate::state::Rank(5),
+                    side: crate::state::SIDE_RED, revealed: true };
+                st.turn = crate::state::SIDE_BLUE;
+                match crate::rules::try_move(st, 25, 30) {
+                    Ok(ev) => {
+                        record_move_fx(st, 25, 30, ev);
+                        format!("ok ev={:?} from_empty={} to_empty={}", ev,
+                            st.cells[25].is_empty(), st.cells[30].is_empty())
+                    }
+                    Err(e) => format!("err={:?}", e),
+                }
+            });
+            crate::log::info(&format!("MUTUAL {}", res));
+            crate::log::setprop("jq.mutualtest_res", &res);
         }
         // ① cfg 组合钩子：jq.cfgtest=1 → 在【clone 的 probe】上验证 cfg 读写
         // ★ ROUND_07 D5-N1 修复：旧版直接改生产 st.cfg[4]=0（污染对局）+ 恒真判定（cfg[4]==0）。
@@ -536,6 +590,11 @@ mod android_impl {
                 if v >= 0 { Some(v as usize) } else { None }
             },
             capture_ms: G_FX_CAPTURE_MS.load(std::sync::atomic::Ordering::Acquire),
+            mutual_from_cell: {
+                let v = G_FX_MUTUAL_FROM.load(std::sync::atomic::Ordering::Acquire);
+                if v >= 0 { Some(v as usize) } else { None }
+            },
+            mutual_from_ms: G_FX_MUTUAL_FROM_MS.load(std::sync::atomic::Ordering::Acquire),
             flip_cell: {
                 let v = G_FX_FLIP.load(std::sync::atomic::Ordering::Acquire);
                 if v >= 0 { Some(v as usize) } else { None }
@@ -745,7 +804,7 @@ mod android_impl {
                     cnt.record(ev);
                     g.rp.record(mv.from, mv.to, false); // ★ F2 AI 走子步
                     // ★ 只在真吃子时打点（旧版每次走子都打 → 空移也画吃子环，用户误读为棋子消失）
-                    if ev.is_capture() { fx_capture(mv.to); }
+                    record_move_fx(st, mv.from, mv.to, ev);
                     ev_out = Some(ev);
                     inv_check(st, "ai", "move");
                 }
@@ -812,7 +871,7 @@ mod android_impl {
                     Ok(e) => {
                         cnt.record(e); g.rp.record(from, cell, false);
                         // ★ 只在真吃子时打点（旧版每次走子都打 → 空移也画吃子环，用户误读为棋子消失）
-                        if e.is_capture() { fx_capture(cell); }
+                        record_move_fx(st, from, cell, e);
                         G_MOVES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                         crate::log::setprop("jq.move", &format!("{:?}", e));
                         crate::log::info(&format!("AI_RHYTHM player ms={}", fx_now_ms()));

@@ -82,6 +82,14 @@ pub struct UiFx {
     /// 最近一次吃子落点格 + 时间戳（ms），渲染据此画短暂过渡动画
     pub capture_cell: Option<usize>,
     pub capture_ms: u64,
+    /// ★ 2026-11-25 用户"连长凭空消失"反馈修复：同归（炸弹同归 / 同级互杀）时
+    ///   目标格与起点格【双方都清空】。旧版只画目标格一个橙环，玩家盯着自己子
+    ///   所在的格子只看到它空了，误读为"棋子凭空消失"。新增起点格反馈，
+    ///   两格同时亮 = 一眼看出"双方同归于尽"。
+    ///   判据：吃子完成后 `st.cells[to].is_empty()` ⟺ 炸弹同归或同级互杀
+    ///   （大压小吃/吃旗/挖雷/送死的目标格都有子落位或被占，只有同归两格全空）。
+    pub mutual_from_cell: Option<usize>,
+    pub mutual_from_ms: u64,
     /// 最近一次翻棋格 + 时间戳（ms），翻棋也要视觉反馈
     pub flip_cell: Option<usize>,
     pub flip_ms: u64,
@@ -102,6 +110,9 @@ pub struct UiFx {
 static FX_SEL: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
 static FX_CAPTURE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
 static FX_CAPTURE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// 同归起点格反馈（与 FX_CAPTURE 同色，两格同亮 = 双方同归于尽）
+static FX_MUTUAL_FROM: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+static FX_MUTUAL_FROM_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static FX_FLIP: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
 static FX_FLIP_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static FX_AI_FLIP: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
@@ -118,6 +129,8 @@ pub fn set_ui_fx(fx: UiFx) {
     FX_SEL.store(fx.sel.map(|v| v as i32).unwrap_or(-1), Relaxed);
     FX_CAPTURE.store(fx.capture_cell.map(|v| v as i32).unwrap_or(-1), Relaxed);
     FX_CAPTURE_MS.store(fx.capture_ms, Relaxed);
+    FX_MUTUAL_FROM.store(fx.mutual_from_cell.map(|v| v as i32).unwrap_or(-1), Relaxed);
+    FX_MUTUAL_FROM_MS.store(fx.mutual_from_ms, Relaxed);
     FX_FLIP.store(fx.flip_cell.map(|v| v as i32).unwrap_or(-1), Relaxed);
     FX_FLIP_MS.store(fx.flip_ms, Relaxed);
     FX_AI_FLIP.store(fx.ai_flip_cell.map(|v| v as i32).unwrap_or(-1), Relaxed);
@@ -640,6 +653,20 @@ mod imp {
                             t.fill(ex0, ey0, e, eh, glow);
                             t.fill(ex0 + ew - e, ey0, e, eh, glow);
                         }
+                        // ★ 同归起点格（2026-11-25"连长凭空消失"根治）：
+                        //   炸弹同归 / 同级互杀时两格全空，起点格也要亮，
+                        //   让"我的子没了"被看懂为"双方同归于尽"。与落点同色同时长。
+                        if let Some(a) = super::ui_anim(cell_idx, &super::FX_MUTUAL_FROM, &super::FX_MUTUAL_FROM_MS) {
+                            let e = ((1.0 - a) * 14.0).max(2.0) as usize;
+                            let glow = [255u8, 180, 60, (a * 255.0) as u8];
+                            let pad = 6usize;
+                            let ex0 = dx0.saturating_sub(pad); let ey0 = dy0.saturating_sub(pad);
+                            let ew = pw + pad * 2; let eh = ph + pad * 2;
+                            t.fill(ex0, ey0, ew, e, glow);
+                            t.fill(ex0, ey0 + eh - e, ew, e, glow);
+                            t.fill(ex0, ey0, e, eh, glow);
+                            t.fill(ex0 + ew - e, ey0, e, eh, glow);
+                        }
                         // 玩家翻棋过渡（320ms）：白闪渐隐（= 我方翻子）。画在棋子【外圈】，
                         //   否则被随后绘制的棋子完全盖住（旧实现动画在棋子下方→看不见）。
                         if let Some(a) = super::ui_anim(cell_idx, &super::FX_FLIP, &super::FX_FLIP_MS) {
@@ -1116,6 +1143,7 @@ mod ui_fx_tests {
         let now = now_ms();
         let fx = UiFx { capture_cell: Some(0), capture_ms: now, flip_cell: Some(1), flip_ms: now, sel: None,
                         ai_flip_cell: None, ai_flip_ms: 0, pending_cell: None,
+                        mutual_from_cell: None, mutual_from_ms: 0,
                         sound_on: true, btn_sound_on: true, volume: 100 };
         let anim = compose_with(fx);
         let diff = base.iter().zip(anim.iter()).filter(|(a, b)| a != b).count();
@@ -1139,6 +1167,18 @@ mod ui_fx_tests {
         let ai = compose_with(UiFx { ai_flip_cell: Some(0), ai_flip_ms: now, ..Default::default() }); // AI 橙脉冲
         let diff_pa = player.iter().zip(ai.iter()).filter(|(a, b)| a != b).count();
         assert!(diff_pa > 50, "玩家白闪与AI橙脉冲必须视觉不同，实际差异 {}", diff_pa);
+
+        // ⑤ ★ 2026-11-25"连长凭空消失"根治：同归时起点格也必须有反馈。
+        //   炸弹同归/同级互杀两格全空；旧版只画落点一格，玩家盯着自己子那格看到它空了
+        //   无法判断是被炸还是凭空消失。两格同时亮 = 一眼看懂"同归于尽"。
+        let now = now_ms();
+        let only_to = compose_with(UiFx { capture_cell: Some(0), capture_ms: now, ..Default::default() });
+        let both = compose_with(UiFx { capture_cell: Some(0), capture_ms: now,
+                                       mutual_from_cell: Some(1), mutual_from_ms: now,
+                                       ..Default::default() });
+        let diff_both = only_to.iter().zip(both.iter()).filter(|(a, b)| a != b).count();
+        assert!(diff_both > 100,
+                "同归起点格反馈必须可见（只画落点时起点格不该亮），实际差异 {}", diff_both);
         set_ui_fx(UiFx::default());
     }
 
