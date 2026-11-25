@@ -56,6 +56,10 @@ pub struct Ui {
     pub volume: u8, // 0-100，步进 10；实际音量路由需 Java AudioManager（未逆向，暂状态层）
     btn_sound_snap: bool,
     volume_snap: u8,
+    /// ★ 2026-11-25 架构级：选中态是【Ui 自有字段】，不再用 jni.rs 全局 G_SEL。
+    ///   不变量：selected 只在 Screen::Game 下有意义；任何屏态切换都经 set_screen() 清空。
+    ///   这样"翻A亮B"不再依赖 10+ 处手工 clear_sel()（漏一处就复发），而是结构性保证。
+    selected: Option<usize>,
     /// 悔棋栈（规格 §6：整盘快照，走子/翻棋前 push）
     pub undo_stack: Vec<State>,
     /// ★ RSAVE-001：与 undo_stack 一一对应的复盘游标快照——悔棋时把 Replay
@@ -79,9 +83,31 @@ impl Ui {
             sound_on: true,
             btn_sound_on: true,
             volume: 70,
+            selected: None,
             undo_stack: Vec::new(),
             undo_rp_cursors: Vec::new(),
         }
+    }
+
+    /// ★ 屏态切换唯一入口（架构不变量）：任何屏态改变都必须走这里，
+    ///   离开对局态时自动清选中——杜绝散落 clear_sel() 漏一处就"翻A亮B"复发。
+    pub fn set_screen(&mut self, s: Screen) {
+        if self.screen != s {
+            self.selected = None; // 选中态只在当前屏有效，切换即作废
+        }
+        self.screen = s;
+    }
+    /// 当前选中格（走子两步态机第一步），仅 Game 屏有效
+    pub fn selected(&self) -> Option<usize> {
+        if self.screen == Screen::Game { self.selected } else { None }
+    }
+    /// 设置选中（仅 Game 屏允许）
+    pub fn set_selected(&mut self, cell: Option<usize>) {
+        if self.screen == Screen::Game { self.selected = cell; }
+    }
+    /// 取走选中（走子第二步消费），仅 Game 屏有效
+    pub fn take_selected(&mut self) -> Option<usize> {
+        if self.screen == Screen::Game { self.selected.take() } else { None }
     }
 
     /// 进入新局弹窗前快照（规格 §10：NEWGAME 取消/面板外恢复切换前 mode）
@@ -102,19 +128,19 @@ impl Ui {
         self.sound_on = self.sound_snap; // 音效双轨回滚
         self.btn_sound_on = self.btn_sound_snap; // RJNI-004 三控件回滚对称
         self.volume = self.volume_snap;
-        self.screen = self.screen_snap;  // 返回原屏（非固定 Menu）
+        self.set_screen(self.screen_snap);  // 返回原屏（非固定 Menu）
     }
 
     /// 菜单"人机对战"→难度弹窗（规格 §10）
     pub fn menu_human(&mut self) {
         self.vs_ai = true;
-        self.screen = Screen::Difficulty;
+        self.set_screen(Screen::Difficulty);
     }
 
     /// 菜单"两人对局"→新局弹窗（规格 §10）
     pub fn menu_two_player(&mut self) {
         self.vs_ai = false;
-        self.screen = Screen::NewGame;
+        self.set_screen(Screen::NewGame);
     }
 
 /// 难度弹窗选（level, mode）→ 开局进对局（规格 §10：选完即开局）
@@ -135,7 +161,7 @@ impl Ui {
         st.turn = crate::state::SIDE_BLUE;
         st.stage = crate::state::Stage::Play;
         st.winner = crate::state::Winner::None;
-        self.screen = Screen::Game;
+        self.set_screen(Screen::Game);
     }
 
     /// 新局弹窗"确定"→ 开局进对局（两人热座，vs_ai=false）
@@ -145,18 +171,18 @@ impl Ui {
         st.turn = crate::state::SIDE_BLUE;
         st.stage = crate::state::Stage::Play;
         st.winner = crate::state::Winner::None;
-        self.screen = Screen::Game;
+        self.set_screen(Screen::Game);
     }
 
     /// 游戏设置"确定"→ 保存 4 开关（写入 st.cfg）+ 回对局（规格 §10）
     pub fn gameset_confirm(&mut self, _st: &mut State) {
         // st.cfg 已在弹窗内被用户切换（UI 层写），此处仅切屏
-        self.screen = Screen::Game;
+        self.set_screen(Screen::Game);
     }
 
     /// 声音设置"确定"→ 保存 + 回主菜单
     pub fn settings_confirm(&mut self, _st: &mut State) {
-        self.screen = self.screen_snap; // 确定后回原屏
+        self.set_screen(self.screen_snap); // 确定后回原屏
     }
 
     /// 走子/翻棋前 push 整盘快照（规格 §6）；不传 replay 游标 → 哨兵（不回滚 replay）
@@ -216,26 +242,26 @@ impl Ui {
         st.turn = crate::state::SIDE_BLUE;
         st.stage = crate::state::Stage::Play;
         st.winner = crate::state::Winner::None;
-        self.screen = Screen::Game;
+        self.set_screen(Screen::Game);
     }
 
     /// ☰ 游戏内菜单打开/关闭（对局态，规格 §10）
     pub fn open_ingame_menu(&mut self) {
         if self.screen == Screen::Game {
-            self.screen = Screen::IngameMenu;
+            self.set_screen(Screen::IngameMenu);
         }
     }
 
     /// 退出确认"退出"→ 回主菜单；"继续"→ 回对局
     pub fn exit_confirm(&mut self, quit: bool) {
         // ★ F6 修：取消退出回上层屏（若从 ☰ 菜单进入则回 IngameMenu），而非固定 Game
-        self.screen = if quit {
+        self.set_screen(if quit {
             Screen::Menu
         } else if self.screen_snap == Screen::IngameMenu {
             Screen::IngameMenu
         } else {
             Screen::Game
-        };
+        });
     }
 }
 
@@ -393,6 +419,31 @@ pub fn difficulty_hit(px: i32, py: i32, _panel: &Rect) -> Option<(u8, u8)> {
 mod tests {
     use super::*;
     use crate::state::{MODE_FLIP, MODE_LAY, SIDE_BLUE, State};
+
+    // ★ 2026-11-25 架构不变量回归：选中态只在 Game 屏有效，任何屏态切换都清空。
+    //   这是"翻A亮B"反复不稳的结构性根治——不再依赖散落 clear_sel()。
+    #[test]
+    fn selection_cleared_on_every_screen_transition() {
+        let mut ui = Ui::new();
+        ui.set_screen(Screen::Game);
+        assert_eq!(ui.selected(), None);
+        ui.set_selected(Some(6));
+        assert_eq!(ui.selected(), Some(6), "Game 屏可选中");
+        // 切到任何别的屏 → 自动清空
+        for s in [Screen::IngameMenu, Screen::Difficulty, Screen::NewGame, Screen::GameSet,
+                  Screen::Settings, Screen::ExitConfirm, Screen::Replay, Screen::Stats, Screen::Menu] {
+            ui.set_selected(Some(6));
+            ui.set_screen(s);
+            assert_eq!(ui.selected(), None, "切到 {:?} 选中必须清空", s);
+        }
+        // 非 Game 屏 set_selected 无效
+        ui.set_screen(Screen::Menu);
+        ui.set_selected(Some(6));
+        assert_eq!(ui.selected(), None, "非 Game 屏不可选中");
+        // 从非 Game 切回 Game 也不带旧选中
+        ui.set_screen(Screen::Game);
+        assert_eq!(ui.selected(), None);
+    }
 
     // §10 菜单"人机对战"→难度弹窗
     #[test]

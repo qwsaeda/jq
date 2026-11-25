@@ -77,7 +77,7 @@ pub(crate) enum Tex {
 ///   由 jni.rs 帧快照构造，渲染层据此画选中高亮框 + 吃子闪烁动画。
 #[derive(Clone, Copy, Debug, Default)]
 pub struct UiFx {
-    /// 当前选中格（G_SEL），None=无选中
+    /// 当前选中格（Ui::selected 的渲染快照），None=无选中
     pub sel: Option<usize>,
     /// 最近一次吃子落点格 + 时间戳（ms），渲染据此画短暂过渡动画
     pub capture_cell: Option<usize>,

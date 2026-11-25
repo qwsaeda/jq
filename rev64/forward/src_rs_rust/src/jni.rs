@@ -153,8 +153,8 @@ mod android_impl {
     }
     /// 走子计数（刷新画面用）
     static G_MOVES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    /// 选中格（审计 A8：替代 static mut SEL，避免竞态）
-    static G_SEL: Mutex<Option<usize>> = Mutex::new(None);
+    // ★ 2026-11-25 架构级：选中态已从全局 G_SEL 移入 Ui::selected（自有字段），
+    //   由 Ui::set_screen() 在每次屏态切换时统一清空——不再需要 10+ 处散落 clear_sel()。
     /// ★ 吃子/翻棋动画：最近一次事件的落点格 + 时间戳（ms），供渲染帧画过渡反馈。
     ///   cell=-1 表示无；时间戳用 SystemTime 毫秒（动画窗口 260ms）。
     static G_FX_CAPTURE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
@@ -200,11 +200,6 @@ mod android_impl {
         live_state: Option<State>,
     }
     static GAME: Mutex<Option<Game>> = Mutex::new(None);
-
-    /// 清选中态（切屏/重开/悔棋后必须清，否则旧 cell 当 from 触发错误走子 —— JNI-12）
-    fn clear_sel() {
-        if let Ok(mut g) = G_SEL.lock() { *g = None; }
-    }
 
     fn with_lock<F, R>(f: F) -> R
     where
@@ -341,7 +336,7 @@ mod android_impl {
             let ok = if let Some(ls) = loaded {
                 with_game(|g| {
                     g.state = ls;
-                    g.ui.screen = crate::ui::Screen::Game;
+                    g.ui.set_screen(crate::ui::Screen::Game);
                     g.rp = crate::save::Replay::new(&g.state);
                     // ★ ROUND_09 D9-N2 修复：读档后必须清 live_state + undo 栈——
                     //   否则返回对局时旧快照覆盖新读档局面，↩ 也闪回读档前的整盘。
@@ -383,7 +378,7 @@ mod android_impl {
             && crate::log::hook_triggered("menutest") {
             MENU_HOOK_DONE.store(true, std::sync::atomic::Ordering::SeqCst);
             with_lock(|_st, u, _c| {
-                u.screen = ui::Screen::Menu;
+                u.set_screen(ui::Screen::Menu);
                 u.vs_ai = false;
                 crate::log::setprop("jq.menutest_res", "menu_ready");
             });
@@ -393,7 +388,7 @@ mod android_impl {
             with_lock(|st, u, _c| {
                 st.stage = crate::state::Stage::Over;
                 st.winner = crate::state::Winner::Blue;
-                u.screen = ui::Screen::Game;
+                u.set_screen(ui::Screen::Game);
                 crate::log::setprop("jq.overtest_res", "over_set");
             });
             crate::log::setprop("jq.overtest", "0");
@@ -405,7 +400,7 @@ mod android_impl {
             //   否则 BACK 经 cancel_popup 读到陈旧 screen_snap（ROUND_07 快照整族修复的非用户路径遗漏）。
             with_lock(|st, u, _c| {
                 u.begin_popup(st);
-                u.screen = ui::Screen::Replay;
+                u.set_screen(ui::Screen::Replay);
                 crate::log::setprop("jq.replayuitest_res", "replay_ready");
             });
         }
@@ -428,9 +423,10 @@ mod android_impl {
 
     /// ★ 审计 A10：快照同时返回屏态（渲染按 ui.screen 分屏合成）
     pub fn board_snapshot() -> Option<(State, ui::Screen, evt::EventCounter, crate::asset::UiFx)> {
-        let (sound_on, btn_sound_on, volume) = with_lock(|_st, u, _c| (u.sound_on, u.btn_sound_on, u.volume));
+        let (sound_on, btn_sound_on, volume, sel) = with_lock(|_st, u, _c|
+            (u.sound_on, u.btn_sound_on, u.volume, u.selected()));
         let fx = crate::asset::UiFx {
-            sel: G_SEL.lock().ok().and_then(|g| *g),
+            sel,
             capture_cell: {
                 let v = G_FX_CAPTURE.load(std::sync::atomic::Ordering::Acquire);
                 if v >= 0 { Some(v as usize) } else { None }
@@ -468,13 +464,13 @@ mod android_impl {
             st.stage = crate::state::Stage::Play;
             st.winner = crate::state::Winner::None;
             st.pieces_left = [25, 25]; // 审计 A1：开局各 25 子
-            u.screen = crate::ui::Screen::Game;
+            u.set_screen(crate::ui::Screen::Game);
             u.vs_ai = true; // 人机对战
             u.clear_undo();                      // ★ F-12：清悔棋栈 + 游标栈（防 ↩ 闪回旧局）
             g.rp = crate::save::Replay::new(st); // ★ F-12：重建复盘记录器（新局基底）
             g.live_state = None;                 // ★ F-12：清旧局实时局面快照
         });
-        clear_sel(); // ★ F-12：Activity 重建清残留选中，防首点被当旧局二次点击
+        with_lock(|_st, u, _c| u.set_selected(None)); // ★ F-12：Activity 重建清残留选中
         // ★ 出屏攻坚关键（对齐 C jni_bridge.c:2707-2811）：
         //   smali 拿非 null GLView → setOnTouchListener + setRenderer + GLThread 启动
         //   → 渲染线程持续调 native OnUpdate → wgpu 出屏通路激活。
@@ -737,7 +733,7 @@ mod android_impl {
             match u.screen {
                 // ★ F-11 / D9-01：Game 进 ExitConfirm 前必须 begin_popup 快照 screen_snap=Game，
                 //   否则 exit_confirm(false) 读到陈旧 screen_snap（可能=IngameMenu）→「继续」错落游戏内菜单。
-                ui::Screen::Game => { u.begin_popup(st); u.screen = ui::Screen::ExitConfirm; }
+                ui::Screen::Game => { u.begin_popup(st); u.set_screen(ui::Screen::ExitConfirm); }
                 ui::Screen::Replay => {
                     // ★ ROUND_19 D9-N1：BACK 退出复盘必须恢复实时局面+复位 rp.cur——
                     //   触控出口（:992/:1015）已有对称 restore_live_and_reset_rp()，BACK 旧版只
@@ -847,7 +843,7 @@ mod android_impl {
                     } else { None }
                 });
                 if let Some((lv, md)) = hit {
-                    clear_sel(); // ★ P1: 换局清残留选中，防首点被当旧局二次点击
+                    with_lock(|_st, u, _c| u.set_selected(None)); // ★ P1: 换局清残留选中
                     reset_replay(); // ★ F2 新局重建复盘记录器
                     crate::log::setprop("jq.difficulty", &format!("{}_{}", lv, md));
                     return 1;
@@ -876,7 +872,7 @@ mod android_impl {
                             u.difficulty_select(u.level, mode, st);
                             u.vs_ai = false;
                         });
-                        clear_sel(); // ★ P1: 新局清残留选中
+                        with_lock(|_st, u, _c| u.set_selected(None)); // ★ P1: 新局清残留选中
                         reset_replay(); // ★ F2 新局重建复盘记录器
                         crate::log::setprop("jq.ingame_act", "newgame_confirm");
                     }
@@ -912,7 +908,7 @@ mod android_impl {
                 let hit = ui::ingame_hit(bx as i32, by as i32);
                 match hit {
                     Some(0) => { // 重新开始
-                        with_lock(|st, u, _c| { u.restart(st); }); clear_sel(); reset_replay();
+                        with_lock(|st, u, _c| { u.restart(st); }); reset_replay(); // restart 内 set_screen(Game) 已清选中
                         crate::log::setprop("jq.ingame_act", "restart");
                     }
                     Some(1) => { // 悔棋（真执行）
@@ -929,33 +925,31 @@ mod android_impl {
                                 ok
                             })
                         };
-                        clear_sel();
+                        with_lock(|_st, u, _c| u.set_selected(None));
                         crate::log::setprop("jq.ingame_act", if ok { "undo_ok" } else { "undo_empty" });
                     }
                     Some(7) => { // 退出程序
                         // ★ F6 修：begin_popup 快照 → 取消退出回 IngameMenu（非直接 Game）
-                        with_lock(|st, u, _c| { u.begin_popup(st); u.screen = ui::Screen::ExitConfirm; });
-                        clear_sel();
+                        with_lock(|st, u, _c| { u.begin_popup(st); u.set_screen(ui::Screen::ExitConfirm); });
                         crate::log::setprop("jq.ingame_act", "exit");
                     }
                     Some(2) => { // 电脑变着→难度弹窗
                         // ★ F2/F5 修：begin_popup 快照（取消回 IngameMenu 而非旧 Menu 丢局）+ 清残留选中
-                        with_lock(|st, u, _c| { u.begin_popup(st); u.screen = ui::Screen::Difficulty; });
-                        clear_sel();
+                        with_lock(|st, u, _c| { u.begin_popup(st); u.set_screen(ui::Screen::Difficulty); });
                         crate::log::setprop("jq.ingame_act", "difficulty");
                     }
                     Some(3) => { // 游戏规则→GameSet
-                        with_lock(|st, u, _c| { u.begin_popup(st); u.screen = ui::Screen::GameSet; });
+                        with_lock(|st, u, _c| { u.begin_popup(st); u.set_screen(ui::Screen::GameSet); });
                         crate::log::setprop("jq.ingame_act", "gameset");
                     }
                     Some(4) => { // 功能设置→Settings
-                        with_lock(|st, u, _c| { u.begin_popup(st); u.screen = ui::Screen::Settings; });
+                        with_lock(|st, u, _c| { u.begin_popup(st); u.set_screen(ui::Screen::Settings); });
                         crate::log::setprop("jq.ingame_act", "settings");
                     }
                     Some(5) => { // 战况统计 → Stats 屏（F3：事件计数可视化）
                         // ★ ROUND_12 D9-N1：Stats 是覆盖性屏态，补 begin_popup 快照——
                         //   否则 BACK 经 cancel_popup 读陈旧 cfg_snap → 用户规则开关设置静默回滚。
-                        with_lock(|st, u, _c| { u.begin_popup(st); u.screen = ui::Screen::Stats; });
+                        with_lock(|st, u, _c| { u.begin_popup(st); u.set_screen(ui::Screen::Stats); });
                         // 精确数值同时写属性（判据可读）
                         with_game(|g| crate::log::setprop("jq.stats", &format!("{}:{}:{}:{}:{}:{}:{} t{}",
                             g.cnt.by_code[0], g.cnt.by_code[1], g.cnt.by_code[2], g.cnt.by_code[3],
@@ -973,7 +967,7 @@ mod android_impl {
                     }
                     Some(i) => { crate::log::setprop("jq.ingame_act", &format!("btn{}", i)); }
                     None => { // 面板外→关菜单
-                        with_lock(|_s, u, _c| { u.screen = ui::Screen::Game; });
+                        with_lock(|_s, u, _c| { u.set_screen(ui::Screen::Game); });
                         crate::log::setprop("jq.ingame_act", "close");
                     }
                 }
@@ -1041,7 +1035,7 @@ mod android_impl {
                         0 => { // 菜单：返回游戏内菜单
                             // ★ ROUND_07 D9-N3：离开复盘必须恢复实时局面——否则复盘回退的历史步带入后续走子
                             restore_live_and_reset_rp();
-                            with_lock(|_s, u, _c| { u.screen = ui::Screen::IngameMenu; });
+                            with_lock(|_s, u, _c| { u.set_screen(ui::Screen::IngameMenu); });
                             crate::log::setprop("jq.replay_act", "menu");
                         }
                         1 | 2 | 3 => { // 回退/前进/跳转（ROUND_08 D9-N1：rewind 失败回滚游标）
@@ -1064,7 +1058,7 @@ mod android_impl {
                         }
                         _ => { // 返回对局：恢复实时终局局面（ROUND_07 复用统一 helper）
                             let restored = restore_live_and_reset_rp();
-                            with_lock(|_s, u, _c| { u.screen = ui::Screen::Game; });
+                            with_lock(|_s, u, _c| { u.set_screen(ui::Screen::Game); });
                             // ★ ROUND_12 D10-N1：标签语义修正——restored=true 才是"恢复了实时局面"，
                             //   旧版 `if restored {"back"} else {"back_restored"}` 语义反转误导诊断。
                             crate::log::setprop("jq.replay_act", if restored { "back_restored" } else { "back" });
@@ -1088,14 +1082,14 @@ mod android_impl {
                         g.ui.begin_popup(&g.state);
                         let cur = g.rp.count();
                         g.rp.rewind_to(&mut g.state, cur);
-                        g.ui.screen = crate::ui::Screen::Replay;
+                        g.ui.set_screen(crate::ui::Screen::Replay);
                     });
                     crate::log::setprop("jq.stats_act", "replay");
                 } else if in_btn(305.0, 415.0) { // 删除 → 清复盘记录（诚实：无删除存档，仅清本局复盘）
                     with_game(|g| { g.rp = crate::save::Replay::new(&g.state); });
                     crate::log::setprop("jq.stats_act", "delete");
                 } else { // 返回 / 面板外 → 回 ☰
-                    with_lock(|_s, u, _c| { u.screen = ui::Screen::IngameMenu; });
+                    with_lock(|_s, u, _c| { u.set_screen(ui::Screen::IngameMenu); });
                     crate::log::setprop("jq.stats_act", "back");
                 }
                 return 1;
@@ -1105,7 +1099,7 @@ mod android_impl {
                 //   stage==OVER 时 tap 落该区 → restart（原版点这里直接重开一局）
                 let over = with_lock(|st, _u, _c| st.stage == crate::state::Stage::Over);
                 if over && x >= 315.0 && x <= 585.0 && y >= 992.0 && y <= 1152.0 {
-                    with_lock(|st, u, _c| u.restart(st)); clear_sel(); reset_replay();
+                    with_lock(|st, u, _c| u.restart(st)); reset_replay(); // restart 内 set_screen 已清选中
                     crate::log::setprop("jq.ingame_act", "restart");
                     return 1;
                 }
@@ -1120,7 +1114,7 @@ mod android_impl {
                         with_game(|g| {
                             let cur = g.rp.count(); g.rp.rewind_to(&mut g.state, cur);
                         });
-                        with_lock(|_s, u, _c| { u.screen = ui::Screen::Replay; });
+                        with_lock(|_s, u, _c| { u.set_screen(ui::Screen::Replay); });
                         crate::log::setprop("jq.replay_act", "enter");
                         return 1;
                     }
@@ -1134,7 +1128,7 @@ mod android_impl {
                     save_live_state(); // ★ F-09：进覆盖性屏态前统一存实时局面
                     // ★ ROUND_07 D9-N1 修复：补 begin_popup 快照 screen_snap=Game——
                     //   否则新局后 screen_snap 停留默认 Menu，BACK 经 cancel_popup 回 Menu 丢局。
-                    with_lock(|st, u, _c| { u.begin_popup(st); u.screen = ui::Screen::IngameMenu; });
+                    with_lock(|st, u, _c| { u.begin_popup(st); u.set_screen(ui::Screen::IngameMenu); });
                     crate::log::setprop("jq.game_icon", "menu");
                     return 1;
                 } else if in_icon(crate::render::coord::ICON_CENTERS_720[1].0, crate::render::coord::ICON_CENTERS_720[1].1) { // ↩ 悔棋（真执行）
@@ -1143,7 +1137,8 @@ mod android_impl {
                         let (ok, rp_cur) = g.ui.undo_with_rp(&mut g.state);
                         if ok { if let Some(cur) = rp_cur { g.rp.cur_set(cur); g.rp.truncate_to(cur); } }
                         ok
-                    }); clear_sel();
+                    });
+                    with_lock(|_st, u, _c| u.set_selected(None));
                     crate::log::setprop("jq.game_icon", if ok { "undo_ok" } else { "undo_empty" });
                     return 1;
                 }
@@ -1194,18 +1189,15 @@ mod android_impl {
                         }
                         (true, u.sound_on)
                     });
-                    clear_sel(); // 翻棋无选中态：任何残留都清除
+                    with_lock(|_st, u, _c| u.set_selected(None)); // 翻棋无选中态：清任何残留
                     if acted && sound_on {
                         play_sfx_with_env(env, sound_on, Some(crate::state::Ev::Flip));
                     }
                     return if acted { 1 } else { 0 };
                 }
 
-                // ② 走子两步态机（仅已翻明子）：取选中态
-                let sel = {
-                    let mut g = match G_SEL.lock() { Ok(g) => g, Err(e) => e.into_inner() };
-                    g.take()
-                };
+                // ② 走子两步态机（仅已翻明子）：从 Ui 自有字段取选中态
+                let sel = with_lock(|_st, u, _c| u.take_selected());
                 if let Some(from) = sel {
                     // 异格走子（经 rules::try_move 统一规则引擎）；同格已翻子无意义 → 拒。
                     // ★ JNI-12: push_undo 只在动作确实合法/成功时做。
@@ -1235,7 +1227,7 @@ mod android_impl {
                         play_sfx_with_env(env, sound_on, player_ev);
                         // AI 应着音效由 OnTimer 播放（延迟执行），此处不再同步播放
                     }
-                    if acted { clear_sel(); }
+                    if acted { with_lock(|_st, u, _c| u.set_selected(None)); }
                     return if acted { 1 } else { 0 };
                 } else {
                     // 首次点击：仅已翻明子可选中（翻棋已在上方的无状态分支处理）
@@ -1245,7 +1237,7 @@ mod android_impl {
                             && rules::can_select_for_touch(st, cell)
                     });
                     if can_sel {
-                        if let Ok(mut g) = G_SEL.lock() { *g = Some(cell); }
+                        with_lock(|_st, u, _c| u.set_selected(Some(cell)));
                         return 1;
                     }
                     return 0;
