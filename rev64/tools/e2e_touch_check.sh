@@ -24,7 +24,11 @@ echo "=== E2E 触摸判据 @ $DEV ==="
 #   导致"单击即翻"打在弹窗上（move=NONE）的假 FAIL。
 $A shell "rm -f /data/local/tmp/jq_hook_*; setprop jq.mutualtest 0; setprop jq.dumpseq 0" >/dev/null 2>&1
 $A shell "am force-stop $PKG; sleep 1; am start -n $PKG/com.qwsaeda.App" >/dev/null 2>&1
-sleep 4
+# ★ 2026-11-26 防 flaky：紧接 rust_all --device 重跑时，app 冷启动渲染慢（houdini 转译），
+#   sleep 4 不够 → 首 tap 打在未就绪 surface 上（坐标命中=NONE/☰ 无响应）。
+#   改为等 wgpu_state3=rendering（渲染线程首帧出屏）+ 再等 2s（输入通道就绪）才 tap。
+waitp jq.wgpu_state3 rendering 10 || { $A shell "getprop jq.wgpu_state3"; }
+sleep 2
 
 # ① 暗棋单击即翻（用户"点击没反应/点A翻B"根因：旧版要点两次）
 echo "[1] 暗棋单击即翻"

@@ -42,6 +42,14 @@ pub struct Move {
 ///   ② 难度分流：level==1 → 新手区优先 ws（被动），无则 bs 兜底；level>=2 → 贪心 bs。
 ///   ③ 无走子 → 翻棋候选（遍历未翻子，接受 0xFF 定色归 me + 己方暗子，含军旗/地雷）。
 pub fn ai_pick(st: &State, level: u8) -> Option<Move> {
+    // ★ 2026-11-26 多步搜索：level>=2（中等/困难）走 negamax 深搜，替代单步贪心。
+    //   level1（新手）保持被动贪心（规格难度分流，新手区不主动吃子/不深算）。
+    if level >= 2 {
+        if let Some(m) = search_pick(st, level) {
+            return Some(m);
+        }
+        // 深搜无着（预算内无合法着）→ 回退贪心兜底（极少）
+    }
     let me = st.turn; // 调用方须传 AI 方（RED）
     let mut bf = None; // 贪心最优走子 (from, to)
     let mut bs: i32 = -1;
@@ -324,6 +332,293 @@ pub fn ai_score(src_rank: i32, dst_rank: i32, dst_revealed: bool) -> Option<i32>
     }
     // 送死（攻击方更弱）：重罚（旧 1 不够狠，AI 敢拿排长撞司令）
     Some(-300)
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ★ 2026-11-26 多步搜索（用户指正"AI 仍是贪心单步（非深搜）这么垃圾"）
+//
+// 旧 ai_pick = 1-ply 贪心：只看自己这一步，看不到"我吃子后对方吃回"的换子损失、
+// 看不到"我走子后对方能吃我"的挂子。用户明确要求非单步。
+//
+// 实现：negamax + alpha-beta 剪枝 + 迭代加深 + 静态评估（材料 + 推进 + 挂子惩罚）。
+//   - depth=2（level2）/ depth=3（level3）；level1（新手）保持被动贪心（规格难度分流）。
+//   - 暗棋诚实：搜索内只展开"确定性"着法（空格/已翻敌子/翻棋）；"吃未翻暗子"结果
+//     未知，不入深层搜索（不透视），根节点给保守分（ai_score 暗棋档=2）。翻棋是
+//     确定性公开信息（翻后双方可见），可入搜索。
+//   - 节点预算：设备 AI 不能卡顿，超预算用已完成深度结果（fail-soft）。
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// 搜索胜/负分（远超任何材料总和，避免误用为材料）
+const MATE: i32 = 1_000_000;
+const NEG_INF: i32 = -2_000_000;
+const POS_INF: i32 = 2_000_000;
+
+/// 节点预算（真机 AI 单次走子 ≤ 预算，防卡顿）。release 下 ~1200 节点 < 300ms。
+/// 实测：branching~35（明棋），depth2 全展开 ~1225 节点；alpha-beta+排序后实际剪枝
+/// 到数百；depth3 需预算控顶（fail-soft 用已完成深度）。
+const MAX_NODES: usize = 1_200;
+
+/// 迭代加深根搜索：对 st.turn（AI 方）选最优着法。
+/// level>=2 走深搜；返回 None 仅当无任何合法着法（调用方判困毙兜底）。
+fn search_pick(st: &State, level: u8) -> Option<Move> {
+    let max_depth = if level >= 3 { 3 } else { 2 };
+    let mut budget = NodeBudget::new(MAX_NODES);
+    let mut best_move: Option<Move> = None;
+    // 迭代加深：浅层先出可下着法（预算紧时也保证有合法着），深层细化。
+    for depth in 1..=max_depth {
+        let moves = gen_moves(st, true); // 根含不确定（吃未翻暗子）候选
+        if moves.is_empty() {
+            return best_move;
+        }
+        let mut cur_best: Option<Move> = None;
+        let mut alpha = NEG_INF;
+        for mv in &moves {
+            // 不确定着法（吃未翻暗子）：诚实给保守分，不深搜（不透视暗子 rank）
+            let uncertain = !mv.is_flip && !st.cells[mv.to].is_empty() && !st.cells[mv.to].revealed;
+            let score = if uncertain {
+                // 暗棋档保守分 2 + 距离微偏（与贪心一致：不因未知暗子改变走位）
+                2
+            } else {
+                let mut child = st.clone();
+                if !apply(&mut child, *mv) {
+                    continue;
+                }
+                -negamax(&child, depth - 1, -POS_INF, -alpha, &mut budget)
+            };
+            if score > alpha {
+                alpha = score;
+                cur_best = Some(*mv);
+            }
+        }
+        if let Some(m) = cur_best {
+            best_move = Some(m);
+        }
+        if budget.exceeded() {
+            break; // 预算耗尽：用已完成深度最佳（fail-soft）
+        }
+    }
+    best_move
+}
+
+/// negamax（alpha-beta），返回 st.turn 视角分值。
+fn negamax(st: &State, depth: i32, alpha: i32, beta: i32, budget: &mut NodeBudget) -> i32 {
+    if budget.exceeded() {
+        return evaluate(st);
+    }
+    budget.inc();
+    if st.stage == crate::state::Stage::Over {
+        return terminal(st);
+    }
+    if depth <= 0 {
+        return quiescence(st, alpha, beta, budget, 8);
+    }
+    let mut moves = gen_moves(st, false); // 深层只展开确定性着法（诚实）
+    if moves.is_empty() {
+        return evaluate(st);
+    }
+    moves.sort_by_key(|m| order_key(st, m));
+    let mut best = NEG_INF;
+    let mut a = alpha;
+    for mv in moves {
+        let mut child = st.clone();
+        if !apply(&mut child, mv) {
+            continue;
+        }
+        let score = -negamax(&child, depth - 1, -beta, -a, budget);
+        if score > best {
+            best = score;
+        }
+        if best > a {
+            a = best;
+        }
+        if a >= beta {
+            break; // 剪枝
+        }
+    }
+    best
+}
+
+/// 静态搜索（capture-only quiescence）：depth 用尽后只续吃子链，消除"地平线效应"——
+/// 避免"我吃子 → 对方吃回"在叶节点被截断（这正是单步贪心漏掉的换子损失）。
+/// ★ 2026-11-26：加节点预算 + 吃子深度上限（capture 链无限递归会拖垮真机）。
+fn quiescence(st: &State, mut alpha: i32, beta: i32, budget: &mut NodeBudget, qdepth: i32) -> i32 {
+    if budget.exceeded() || qdepth <= 0 {
+        return evaluate(st);
+    }
+    budget.inc();
+    let stand = evaluate(st);
+    if stand >= beta {
+        return beta;
+    }
+    if stand > alpha {
+        alpha = stand;
+    }
+    let moves = gen_moves(st, false);
+    let mut best = stand;
+    for mv in moves {
+        if mv.is_flip {
+            continue; // 静态搜索只追吃子（翻棋是信息，非强制吃子链）
+        }
+        if st.cells[mv.to].is_empty() {
+            continue; // 只追"吃子"（目标非空）
+        }
+        let mut child = st.clone();
+        if !apply(&mut child, mv) {
+            continue;
+        }
+        let score = -quiescence(&child, -beta, -alpha, budget, qdepth - 1);
+        if score > best {
+            best = score;
+        }
+        if best > alpha {
+            alpha = best;
+        }
+        if alpha >= beta {
+            break;
+        }
+    }
+    best
+}
+
+/// 终局分值：从 st.turn 视角（负 = 当前方已输）。
+fn terminal(st: &State) -> i32 {
+    match st.winner {
+        crate::state::Winner::Draw => 0,
+        w if w == winner_of(st.turn) => MATE,
+        _ => -MATE,
+    }
+}
+
+fn winner_of(s: crate::state::Side) -> crate::state::Winner {
+    if s == crate::state::SIDE_BLUE {
+        crate::state::Winner::Blue
+    } else {
+        crate::state::Winner::Red
+    }
+}
+
+/// 静态评估（从 st.turn 视角）：材料 + 推进（接近敌旗行）。
+/// ★ 挂子惩罚不在此做——quiescence 已把"对方吃回"的吃子链扩展到叶（消除地平线效应），
+///   静态评估若再 O(N²) 扫挂子既冗余又拖慢（每节点 3600 can_move，1600 节点 → 秒级）。
+fn evaluate(st: &State) -> i32 {
+    let me = st.turn;
+    let opp = me.opposite();
+    let mut s = 0i32;
+    for i in 0..N_CELLS {
+        let c = &st.cells[i];
+        if c.is_empty() || !c.revealed {
+            continue; // 未翻暗子 side=UNKNOWN 不计（公开信息外）
+        }
+        let row = crate::board::cell_row(i) as i32;
+        let m = material(rank_of(c).0 as i32);
+        if c.side == me {
+            s += m + advance_bonus(me, row);
+        } else if c.side == opp {
+            s -= m + advance_bonus(opp, row);
+        }
+    }
+    s
+}
+
+/// 推进奖励：接近敌旗行（蓝攻 row11，红攻 row0）给轻分，避免 AI 原地不进攻。
+fn advance_bonus(side: crate::state::Side, row: i32) -> i32 {
+    let r = if side == crate::state::SIDE_BLUE {
+        row // 蓝在 0-5，越接近 11 越深入
+    } else {
+        11 - row // 红在 6-11，越接近 0 越深入
+    };
+    r * 2
+}
+
+/// 着法排序键（升序 = 高分先搜，alpha-beta 剪枝效率关键）。
+fn order_key(st: &State, mv: &Move) -> i32 {
+    if mv.is_flip {
+        return -5; // 翻棋中等优先（暗棋开局先翻子）
+    }
+    let c = &st.cells[mv.from];
+    let d = &st.cells[mv.to];
+    match ai_score(c.rank.0 as i32, d.rank.0 as i32, d.revealed) {
+        Some(v) => -v,
+        None => 0,
+    }
+}
+
+/// 合法着法生成（st.turn 的走子 + 翻棋）。
+/// include_uncertain=true（根）：含"吃未翻暗子"（诚实：根给保守分不深搜）；
+/// include_uncertain=false（深层）：排除结果不确定的着法（不透视暗子）。
+fn gen_moves(st: &State, include_uncertain: bool) -> Vec<Move> {
+    let me = st.turn;
+    let mut out = Vec::with_capacity(48);
+    for i in 0..N_CELLS {
+        let c = &st.cells[i];
+        if c.rank == RANK_EMPTY || c.side != me || !c.revealed {
+            continue;
+        }
+        let r = i32::from(rank_of(c));
+        if r == RANK_FLAG.0 as i32 || r == RANK_MINE.0 as i32 {
+            continue;
+        }
+        for t in 0..N_CELLS {
+            if t == i {
+                continue;
+            }
+            if !rules::can_move(st, i, t) {
+                continue;
+            }
+            let d = &st.cells[t];
+            if !include_uncertain && !d.is_empty() && !d.revealed {
+                continue; // 吃未翻暗子：结果未知，不入深层搜索（诚实）
+            }
+            out.push(Move { from: i, to: t, is_flip: false });
+        }
+    }
+    for i in 0..N_CELLS {
+        let c = &st.cells[i];
+        if c.rank == RANK_EMPTY || c.revealed {
+            continue;
+        }
+        if c.side != me && c.side != SIDE_UNKNOWN {
+            continue;
+        }
+        if rules::can_flip(st, i) {
+            out.push(Move { from: i, to: i, is_flip: true });
+        }
+    }
+    out
+}
+
+/// 应用着法（翻/走），返回是否成功（try_move 失败 → 不切 turn，调用方跳过）。
+fn apply(st: &mut State, mv: Move) -> bool {
+    if mv.is_flip {
+        rules::flip(st, mv.from)
+    } else {
+        rules::try_move(st, mv.from, mv.to).is_ok()
+    }
+}
+
+/// 合法着法枚举（公开，含不确定吃未翻暗子）——供数据层守恒/渗透等非 AI 强度判据用，
+/// 避免这些判据依赖 AI 强度（深搜）导致测试过慢或与 AI 耦合。
+pub fn legal_moves(st: &State) -> Vec<Move> {
+    gen_moves(st, true)
+}
+
+/// 节点预算计数器（fail-soft：超预算用已完成深度结果，不卡真机）。
+struct NodeBudget {
+    nodes: usize,
+    max: usize,
+}
+impl NodeBudget {
+    fn new(max: usize) -> Self {
+        Self { nodes: 0, max }
+    }
+    #[inline]
+    fn inc(&mut self) {
+        self.nodes += 1;
+    }
+    #[inline]
+    fn exceeded(&self) -> bool {
+        self.nodes >= self.max
+    }
 }
 
 #[cfg(test)]

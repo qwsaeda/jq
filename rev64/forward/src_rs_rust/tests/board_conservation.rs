@@ -7,7 +7,11 @@
 //!   ④ 落点结算合法（移动子落位 或 守方保留）
 //! 暗棋 + 明棋各 500 局随机自搏，全部通过 → 规则层【无数据丢失】，
 //! "无故棋子消失"根因在反馈层（已被 asset.rs 被吃子揭示修复）。
-use junqi_rs::ai::ai_pick;
+//!
+//! ★ 2026-11-26 修正：本判据测【数据层守恒】，不依赖 AI 强度——用 `ai::legal_moves`
+//!   确定性枚举 + 简单取模选着（覆盖吃子/翻子/走子/扛旗等全着法类），避免与深搜 AI
+//!   耦合（深搜 1600 节点 × 1000 局会使 debug 测试耗时爆炸，且违背判据本意）。
+use junqi_rs::ai::legal_moves;
 use junqi_rs::gametest::{make_default_layout, make_flip_layout};
 use junqi_rs::rules;
 use junqi_rs::state::{Cell, Stage, Winner, SIDE_BLUE};
@@ -81,23 +85,29 @@ fn play(dark: bool, games: usize, cap: usize) -> Result<(), String> {
         let mut guard = 0;
         while st.stage == Stage::Play && guard < cap {
             guard += 1;
-            match ai_pick(&st, 3) {
-                Some(mv) => {
-                    let before = st.clone();
-                    if mv.is_flip {
-                        if !rules::flip(&mut st, mv.from) {
-                            break;
-                        }
-                        validate_action(&before, &st, mv.from, mv.to, true)
-                            .map_err(|e| format!("G{} dark={} {}", g, dark, e))?;
-                    } else {
-                        let ev = rules::try_move(&mut st, mv.from, mv.to)
-                            .map_err(|e| format!("G{} dark={} try_move err {:?}", g, dark, e))?;
-                        validate_action(&before, &st, mv.from, mv.to, false)
-                            .map_err(|e| format!("G{} dark={} ev={:?} {}", g, dark, ev, e))?;
-                    }
+            let moves = legal_moves(&st);
+            if moves.is_empty() {
+                break;
+            }
+            // ★ 2026-11-26 确定性取模选着：优先吃子/翻棋（让对局进展、快速收束），
+            //   无则取首个合法着。仍覆盖吃子/翻子/走子/扛旗全着法类；纯模数取着会
+            //   在无进展局面打转顶到 cap（debug 拖慢测试），故加进展偏好。
+            //   不依赖 AI 强度（数据层判据）。
+            let mv = moves.iter().find(|m| !m.is_flip && !st.cells[m.to].is_empty())
+                .or_else(|| moves.iter().find(|m| m.is_flip))
+                .unwrap_or(&moves[0]);
+            let before = st.clone();
+            if mv.is_flip {
+                if !rules::flip(&mut st, mv.from) {
+                    break;
                 }
-                None => break,
+                validate_action(&before, &st, mv.from, mv.to, true)
+                    .map_err(|e| format!("G{} dark={} {}", g, dark, e))?;
+            } else {
+                let ev = rules::try_move(&mut st, mv.from, mv.to)
+                    .map_err(|e| format!("G{} dark={} try_move err {:?}", g, dark, e))?;
+                validate_action(&before, &st, mv.from, mv.to, false)
+                    .map_err(|e| format!("G{} dark={} ev={:?} {}", g, dark, ev, e))?;
             }
         }
     }

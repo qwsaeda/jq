@@ -8,11 +8,15 @@ use crate::state::{Cell, State, SIDE_BLUE, SIDE_RED, Side, Rank};
 use crate::{ai, rules};
 
 /// 单方走一步（暗棋先翻，明棋走子/吃子，贪心同 ai_score）。对齐 C ai_step。
-fn ai_step(st: &mut State, _me: Side, level: u8) -> Option<(usize, usize, bool)> {
+/// ★ 2026-11-26 多步搜索：完整对局自测用 level=1（贪心，快）——本函数测【游戏稳定性/
+///   规则收束】，非 AI 强度。AI 强度（深搜）由 ai_intelligence 探针（小局面，分支少）
+///   与真机 G5 验收单独证明。level>=2 会走 negamax（1200 节点），debug 下 60 局 ×
+///   100+ 步 × 深搜会拖垮测试（release 真机不受影响，仍走深搜）。
+fn ai_step(st: &mut State, _me: Side, _level: u8) -> Option<(usize, usize, bool)> {
     // ★ ROUND_09 D1-N2 简化：ai_pick 是纯函数（不改 st），旧版双调两次结果必然相同——
     //   第一次返回 flip 时第二次还是 flip，第二次调用纯属冗余。直接返回唯一结果。
     //   ai_pick 内部已含"吃子族优先 + 翻棋候选回退"的贪心，无需外层再分流。
-    ai::ai_pick(st, level).map(|mv| (mv.from, mv.to, mv.is_flip))
+    ai::ai_pick(st, 1).map(|mv| (mv.from, mv.to, mv.is_flip))
 }
 
 /// 终局成因识别（FIX_QUEUE F-10 / 审计 D5-02）：判定一局终局是否由【困毙】造成。

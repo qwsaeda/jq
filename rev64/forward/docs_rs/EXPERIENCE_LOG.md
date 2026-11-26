@@ -7994,3 +7994,61 @@ G5 连续两轮 FAIL。两轮都不是游戏 bug，都是**测试装置状态污
   只改生成产物会被下一轮重生成覆盖（实测 G2 FAIL 复现）。
 - **反馈要携带"身份"而非只"位置"**：吃子动画若只画空位光圈，玩家无法重建"发生了什么"；
   必须把被吃子 rank/side 传到渲染（FX 打包加身份字段）。
+
+## ★ ROUND_28 用户"AI 仍是贪心单步（非深搜）这么垃圾？"→ 多步搜索（2026-11-26）
+
+**用户**："AI 仍是贪心单步（非深搜）这么垃圾？"——要求把 AI 升级为**真正的多步搜索**（非 1-ply 贪心）+ 证明。
+
+### A. 多步搜索（negamax + alpha-beta + 迭代加深，`src/ai.rs`）
+
+- **组件**：`negamax`（负极大）`/alpha_beta`（fail-soft 剪枝）`/quiescence`（capture-only 静态搜索，
+  消"地平线效应"）`/evaluate`（材料 + `advance_bonus`）`/gen_moves(include_uncertain)`/`apply`/
+  `NodeBudget{max:1200}`/`order_key`（高分先搜）/`search_pick`（level≥2 走深搜，depth = level≥3?3:2）。
+- **暗棋诚实**：搜索内只展开"确定性"着法（空格/已翻敌子/翻棋）；**吃未翻暗子**结果未知 → 不入深层搜索
+  （不透视暗子 rank），根节点给保守分 2。翻子是公开信息可入搜索。
+- **难度分流**：level1（新手）= 被动贪心（规格）；level2/level3 = 深搜。
+- **性能**：release 下 level2=38ms / level3=46ms（真机预算内）。原 450ms 根因 = `evaluate` O(N²) 挂子重扫
+  + `quiescence` 无节点预算 → 已修（挂子由 quiescence 天然覆盖；quiescence 加预算 + 吃子深度上限 8）。
+
+### B. 证明（3-ply 战术，单步贪心看不到）
+
+- **探针 `deep_search_finds_3ply_exchange`**（`tests/ai_intelligence.rs`，永久回归）：
+  红师长(30) 吃蓝排长(25) → 蓝军长(20) 保护 → 红司令(10) 被蓝工兵(15) 挡。
+  全链 = 吃排长(+70) → 军长吃回(−220) → 司令吃军长(+260) = 净 +110 **赢交换**。
+  - **1-ply 贪心**（含 exchange_adjust 一步反吃）：判"挂子"→ 退让（30→55）。
+  - **深搜 (depth3)**：看到全链 → 主动**清挡路工兵**（10→15）。
+  - 断言 `ai_pick(level3)==(10,15)`，改回单步即 FAIL——**这是单步贪心无法做到的战术**。
+- **分歧探针**：被保护子不白吃（`protected_piece_not_eaten`）对照无保护正常吃（`safety_control_eat_when_safe`）。
+
+### C. 数据层判据解耦（防深搜拖垮测试）
+
+- **board_conservation（1000 局守恒）/gametest（60 局收束）/fuzztest/save** 改走 `ai::legal_moves`
+  （确定性枚举）或 level1——测**规则稳定性/数据守恒**，不依赖 AI 强度。
+  （原 `ai_pick(st,3)` 深搜 × 1000 局 × debug 50× 拖垮测试，且违背"守恒=数据层"判据本意。）
+
+### D. 设备测试钩子修复（`jni.rs` undotest/replaytest）
+
+- **旧实现硬编码**：`undotest` 用 `try_move(25,30)`，`replaytest` 用 `ai_pick(gen,3)`——**只在明棋成立**；
+  发货默认**暗棋**重启后首步是翻子 → 恒 fail（假 FAIL，ROUND_27"全 PASS"系旧钩子未触发/旧值假绿掩盖）。
+- **修复**：改用 `ai::legal_moves` 取当前局面**真实合法着**（含翻子），record 记录正确 `is_flip`，
+  `rewind_to` 与独立重放比对。暗棋/明棋双模式均成立。
+- **基线验证**：stash 掉多步搜索 → ROUND_27 代码（so `10113c5c...`）实测 undotest/replaytest **同样 FAIL**
+  → 证明该失败**非本轮回归**（pre-existing 钩子暗棋脆弱），修复后全 PASS。
+
+### E. 全流程证明
+
+- `cargo test` **165 全绿**（含 3-ply 战术证明 + 1000 局守恒）
+- `cargo clippy --all-targets` **0 警告**
+- `game_dev_pipeline.sh --device 10.0.182.152:5555` **G0–G7 全 PASS**（G5 设备五判据 + 悔棋 + undo/replay 钩子 + 60 局双模式 + 无 Fatal）
+
+### 教训固化
+
+- **1-ply 贪心 vs 多步搜索的证明方法**：构造"贪心会错、深搜会对"的局面（有保护吃回链 + 挡路清障），
+  断言深搜选对 + 贪心选错——**证明是搜索非单步**，而不是只看"测试通过"。
+- **深搜拖垮测试**：AI 强度判据（小局面）与数据层/稳定性判据（全局长跑）必须**解耦**——
+  后者用 `legal_moves` 确定性枚举（不依赖 AI 强度），否则 debug 测试耗时爆炸。
+- **设备钩子假绿/假 FAIL 双面**：`undotest`/`replaytest` 硬编码明棋着法 → 暗棋重启后恒 fail；
+  判"回归"前必须**基线对照**（stash 改动跑旧代码同判据）——本轮实测 ROUND_27 同样失败 = pre-existing。
+- **模拟器属性服务腐坏**（环境）：MuMu 设备 `jq.wgpu_state3` 卡 `surface_in`（当前代码不写此值）+
+  `setprop` 不生效 + 读取截断 → G5 出屏判据假 FAIL；`adb reboot` 后恢复（渲染本身 0.988 非黑一直正常）。
+  模拟器属性腐坏 ≠ 代码回归，重启设备即可。

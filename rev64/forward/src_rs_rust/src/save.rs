@@ -328,7 +328,7 @@ mod tests {
         let mut gen = init.clone();
         let mut seq: Vec<(usize, usize)> = Vec::new();
         for _ in 0..4 {
-            if let Some(mv) = crate::ai::ai_pick(&gen, 3) {
+            if let Some(mv) = crate::ai::ai_pick(&gen, 1) {
                 if mv.is_flip { break; }
                 if crate::rules::try_move(&mut gen, mv.from, mv.to).is_ok() {
                     seq.push((mv.from, mv.to));

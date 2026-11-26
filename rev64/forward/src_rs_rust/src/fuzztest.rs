@@ -34,11 +34,12 @@ mod tests {
                 assert!(st.turn.is_valid(), "turn 域（Side enum 类型安全）");
                 // Winner enum 类型安全已保证域合法（原 matches! 列全变体=恒真断言，已删）
                 assert!(st.cells.iter().all(|c| c.rank <= Rank(24)), "rank 存储域 [0,24]");
-                // 随机走子（ai_pick 优先，否则随机合法）
+                // 随机走子（ai_pick 优先，否则随机合法）——★ 深搜改 level1（快）：
+                // fuzz 测【数据层/域不变量】，非 AI 强度；深搜会拖慢 debug。
                 let mv = if rng.next().is_multiple_of(4) {
                     random_move(&mut rng, &st)
                 } else {
-                    ai::ai_pick(&st, 3).map(|m| (m.from, m.to, m.is_flip))
+                    ai::ai_pick(&st, 1).map(|m| (m.from, m.to, m.is_flip))
                 };
                 if let Some((f, t, is_flip)) = mv {
                     if is_flip { let _ = rules::flip(&mut st, f); }

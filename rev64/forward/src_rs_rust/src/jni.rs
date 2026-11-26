@@ -519,39 +519,63 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
                 if draw_ok && repeat_ok && guard_ok { "ok" } else { "fail" });
         }
         // ③ 悔棋钩子：jq.undotest=1 → 走子前快照 → 走子 → undo_restore → 验证回退
+        // ★ 2026-11-26 修复（用户 AI 改造连带发现）：旧实现硬编码 try_move(25,30)——只在
+        //   明棋/已翻状态下合法；发货默认【暗棋】重启后 cell25 未翻 → 恒 fail（假 FAIL）。
+        //   改为用 ai::legal_moves 取【当前局面真实合法着法】（含翻棋），走子/翻子→undo_restore
+        //   →验证回退。暗棋/明棋双模式均成立。
         if crate::log::hook_triggered("undotest") {
             with_lock(|st, _u, _c| {
-                let snap = st.clone();
                 let mut probe = st.clone();
-                let ev = crate::rules::try_move(&mut probe, 25, 30);
-                probe.undo_restore(&snap);
-                let ok = ev.is_ok()
-                    && probe.cells.iter().zip(snap.cells.iter()).all(|(a,b)| a.rank==b.rank && a.side==b.side && a.revealed==b.revealed)
-                    && probe.turn == snap.turn;
+                let moves = crate::ai::legal_moves(&probe);
+                let ok = if let Some(mv) = moves.first() {
+                    let snap = probe.clone();
+                    let applied = if mv.is_flip {
+                        crate::rules::flip(&mut probe, mv.from)
+                    } else {
+                        crate::rules::try_move(&mut probe, mv.from, mv.to).is_ok()
+                    };
+                    if !applied { false } else {
+                        probe.undo_restore(&snap);
+                        probe.cells.iter().zip(snap.cells.iter()).all(|(a,b)| a.rank==b.rank && a.side==b.side && a.revealed==b.revealed)
+                            && probe.turn == snap.turn
+                    }
+                } else { false };
                 crate::log::setprop("jq.undotest_res", if ok { "ok" } else { "fail" });
             });
             
         }
         // ④ 复盘钩子：jq.replaytest=1 → 记录序列 → rewind → 与独立重放比对
+        // ★ 2026-11-26 修复（同上）：旧实现 ai_pick(gen,3) 只在明棋生成走子序列；暗棋首步是
+        //   翻子 → seq 空 → k=0 恒 fail。改为 legal_moves 取真实合法着（含翻子），record 记录
+        //   正确 is_flip，rewind_to 与独立重放比对。暗棋/明棋双模式均成立。
         if crate::log::hook_triggered("replaytest") {
             with_lock(|st, _u, _c| {
                 let mut rp = crate::save::Replay::new(st);
                 let mut gen = st.clone();
-                let mut seq = Vec::new();
+                let mut seq: Vec<(usize, usize, bool)> = Vec::new();
                 for _ in 0..4 {
-                    if let Some(mv) = crate::ai::ai_pick(&gen, 3) {
-                        if mv.is_flip { break; }
-                        if crate::rules::try_move(&mut gen, mv.from, mv.to).is_ok() { seq.push((mv.from, mv.to)); }
+                    let moves = crate::ai::legal_moves(&gen);
+                    if moves.is_empty() { break; }
+                    let mv = moves[0];
+                    if mv.is_flip {
+                        if crate::rules::flip(&mut gen, mv.from) { seq.push((mv.from, mv.to, true)); }
                         else { break; }
-                    } else { break; }
+                    } else {
+                        if crate::rules::try_move(&mut gen, mv.from, mv.to).is_ok() { seq.push((mv.from, mv.to, false)); }
+                        else { break; }
+                    }
                 }
                 let k = seq.len() / 2;
-                for &(f,t) in &seq { rp.record(f, t, false); }
+                for &(f,t,fl) in &seq { rp.record(f, t, fl); }
                 let mut ref_st = st.clone();
-                for &(f,t) in &seq[..k] { let _ = crate::rules::try_move(&mut ref_st, f, t); }
+                for &(f,t,fl) in &seq[..k] {
+                    if fl { let _ = crate::rules::flip(&mut ref_st, f); }
+                    else { let _ = crate::rules::try_move(&mut ref_st, f, t); }
+                }
                 let mut got = st.clone();
                 let ok = k >= 1 && rp.rewind_to(&mut got, k)
-                    && got.cells.iter().zip(ref_st.cells.iter()).all(|(a,b)| a.rank==b.rank && a.side==b.side && a.revealed==b.revealed);
+                    && got.cells.iter().zip(ref_st.cells.iter()).all(|(a,b)| a.rank==b.rank && a.side==b.side && a.revealed==b.revealed)
+                    && got.turn == ref_st.turn;
                 crate::log::setprop("jq.replaytest_res", if ok { "ok" } else { "fail" });
             });
             

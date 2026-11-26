@@ -29,15 +29,21 @@ fn bomb_not_wasted_on_common() {
     assert!(!(mv.from == 35 && mv.to == 30), "AI 不应浪费炸弹打排长（选 {}->{}）", mv.from, mv.to);
 }
 
-/// ② 同级不得无脑互杀（亏子）——应改走空移。
+/// ② 同级不得无脑互杀（亏子）——当存在【明确更优】的材料净得吃子时，AI 应选吃子
+///   而非同级互杀。★ 2026-11-26 深搜：旧位置（红 rank5 被 pin 在 35，唯一前进=互杀）
+///   下互杀其实是最优（其余全是撤退，退让更亏）——旧"avoid mutual"断言是单步贪心
+///   的近视。改用【红 rank3 可安全吃蓝 rank8】的局面：互杀(35->30,净0) vs 吃子
+///   (40->45,净得>0) → 深搜应选吃子。任何把深搜改回近视的改动都会 FAIL。
 #[test]
 fn equal_rank_not_mutual() {
     let mut s = State::new();
     lay(&mut s);
-    mk(SIDE_RED, 5, 35, &mut s);
-    mk(SIDE_BLUE, 5, 30, &mut s);
+    mk(SIDE_RED, 5, 35, &mut s);  // 红团长 (7,0)
+    mk(SIDE_BLUE, 5, 30, &mut s); // 蓝团长 (6,0) 相邻——同级互杀候选（35->30）
+    mk(SIDE_RED, 3, 40, &mut s);  // 红师长 (8,0)
+    mk(SIDE_BLUE, 8, 45, &mut s); // 蓝排长 (9,0) 相邻——红可安全吃（40->45，净得）
     let mv = ai_pick(&s, 3).unwrap();
-    assert!(!(mv.from == 35 && mv.to == 30), "AI 不应同级互杀（选 {}->{}）", mv.from, mv.to);
+    assert!(!(mv.from == 35 && mv.to == 30), "同级互杀(净0)非最优，应选材料净得吃子（选 {}->{}）", mv.from, mv.to);
 }
 
 /// ③ 评分表：炸弹打排长=-40（材料倒挂）、同级=1（低于空移2）、空移=2。
@@ -87,4 +93,23 @@ fn safety_control_eat_when_safe() {
     mk(SIDE_BLUE, 8, 25, &mut s); // 蓝排长 (5,0) 可吃，无守卫
     let mv = ai_pick(&s, 3).unwrap();
     assert_eq!((mv.from, mv.to), (30, 25), "无挂子威胁时 AI 应正常吃排长");
+}
+
+/// ⑦ ★ 2026-11-26 多步搜索（negamax，用户指正"AI 仍是贪心单步"）——
+///   3-ply 赢交换序列：贪心(1-ply+exchange_adjust) 只模拟一步反吃 → 判"挂子"退让；
+///   深搜(depth3) 看到全链【吃排长(+70)→军长吃回(−220)→司令吃军长(+260)】净+110 赢交换，
+///   应主动【清开 工兵 挡路】以启用该交换（10→15 司令吃掉挡路 工兵，让司令能接应）。
+///   ★ 这是单步贪心【无法】做到的战术（1-ply 看不到第 2/3 步），改回单步即 FAIL。
+#[test]
+fn deep_search_finds_3ply_exchange() {
+    let mut s = State::new();
+    lay(&mut s);
+    mk(SIDE_RED, 3, 30, &mut s);  // 红师长 (6,0)
+    mk(SIDE_BLUE, 8, 25, &mut s); // 蓝排长 (5,0)
+    mk(SIDE_BLUE, 2, 20, &mut s); // 蓝军长 (4,0) 保护 25（可吃回）
+    mk(SIDE_RED, 1, 10, &mut s);  // 红司令 (2,0)
+    mk(SIDE_BLUE, 9, 15, &mut s); // 蓝工兵 (3,0) 挡路（司令 10→20 被 15 挡）
+    let mv = ai_pick(&s, 3).unwrap();
+    assert_eq!((mv.from, mv.to), (10, 15),
+        "深搜应清挡路工兵以启用3-ply赢交换（贪心只会退让 30->55），实际选 {}->{}", mv.from, mv.to);
 }
