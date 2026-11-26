@@ -341,7 +341,8 @@ pub fn ai_score(src_rank: i32, dst_rank: i32, dst_revealed: bool) -> Option<i32>
 // 看不到"我走子后对方能吃我"的挂子。用户明确要求非单步。
 //
 // 实现：negamax + alpha-beta 剪枝 + 迭代加深 + 静态评估（材料 + 推进 + 挂子惩罚）。
-//   - depth=2（level2）/ depth=3（level3）；level1（新手）保持被动贪心（规格难度分流）。
+//   - depth=2（level2）/ depth=4（level3，ROUND_31 从 3 提到 4 看穿缓慢陷阱）；
+//     level1（新手）保持被动贪心（规格难度分流）。
 //   - 暗棋诚实：搜索内只展开"确定性"着法（空格/已翻敌子/翻棋）；"吃未翻暗子"结果
 //     未知，不入深层搜索（不透视），根节点给保守分（ai_score 暗棋档=2）。翻棋是
 //     确定性公开信息（翻后双方可见），可入搜索。
@@ -361,7 +362,7 @@ const MAX_NODES: usize = 1_200;
 /// 迭代加深根搜索：对 st.turn（AI 方）选最优着法。
 /// level>=2 走深搜；返回 None 仅当无任何合法着法（调用方判困毙兜底）。
 fn search_pick(st: &State, level: u8) -> Option<Move> {
-    let max_depth = if level >= 3 { 3 } else { 2 };
+    let max_depth = if level >= 3 { 4 } else { 2 };
     let mut budget = NodeBudget::new(MAX_NODES);
     let mut best_move: Option<Move> = None;
     // 迭代加深：浅层先出可下着法（预算紧时也保证有合法着），深层细化。
@@ -501,7 +502,7 @@ fn winner_of(s: crate::state::Side) -> crate::state::Winner {
     }
 }
 
-/// 静态评估（从 st.turn 视角）：材料 + 推进（接近敌旗行）。
+/// 静态评估（从 st.turn 视角）：材料 + 推进（接近敌旗行）+ 行营安全奖励。
 /// ★ 挂子惩罚不在此做——quiescence 已把"对方吃回"的吃子链扩展到叶（消除地平线效应），
 ///   静态评估若再 O(N²) 扫挂子既冗余又拖慢（每节点 3600 can_move，1600 节点 → 秒级）。
 fn evaluate(st: &State) -> i32 {

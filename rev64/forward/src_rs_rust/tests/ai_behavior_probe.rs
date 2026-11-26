@@ -83,6 +83,7 @@ fn probe_worker_eats_mine() {
     let can = junqi_rs::rules::can_move(&s, 25, 20);
     assert!(can, "工兵应可挖雷");
     let mv3 = ai::ai_pick(&s, 3).unwrap();
+    println!("PROBE worker_eats_mine: ai_pick(level3) = {:?}（期望吃 25->20）", mv3);
     assert_eq!((mv3.from, mv3.to), (25, 20), "工兵应挖雷");
 }
 
@@ -148,11 +149,10 @@ fn probe_camp_only_safe_escape() {
 
 #[test]
 fn probe_camp_risky_advance_declined() {
-    // ★ 地平线效应记录：RED 团长@37 受 BLUE 旅长@36 威胁；前进 22=(4,2) 是【一步陷阱】
-    //   （BLUE 师长@17=(3,2) 相邻可吃 22 的团长）；行营 42 是安全退路。
-    //   depth3 搜索能看见"一步陷阱"（22 会被 17 立刻吃回），故 AI 不选 22（断言 mv.to != 22）。
-    //   但"缓慢陷阱"（27 会被 17 绕后两吃）受地平线限制，AI 可能选 27 —— 已知局限，
-    //   记录当前行为，不作通过判据（见 AI_INTELLIGENCE_IMPROVEMENT.md 地平线段）。
+    // ★ 地平线效应修复判据（depth3 FAIL → depth4 PASS）：RED 团长@37 受 BLUE 旅长@36 威胁；
+    //   前进 22 是一步陷阱（17 可吃回）；前进 27 是缓慢陷阱（17→22 后绕后两吃）。
+    //   depth3 看不到第二步威胁 → 冒进 27；depth4 看得见 → 退入行营 38/42 安全岛。
+    //   改回 depth3（max_depth=3）本探针即 FAIL，证明搜索确实加深。
     let mut s = State::new();
     s.mode = MODE_LAY;
     s.cells[37] = cell(5, SIDE_RED, true);   // RED 团长 (7,2)
@@ -162,6 +162,10 @@ fn probe_camp_risky_advance_declined() {
     s.cells[55] = cell(8, SIDE_BLUE, true);  // BLUE 排长 (11,0) 防困毙
     s.turn = SIDE_RED;
     let mv = ai::ai_pick(&s, 3).unwrap();
+    println!("PROBE camp_risky_adv(level4): ai_pick(level3) = {:?}（depth4 应退行营，不冒进陷阱）", mv);
     assert!(mv.from == 37, "团长应响应威胁（移动 37）");
-    assert!(mv.to != 22, "depth3 应避开一步陷阱 22（17 可吃回）");
+    assert!(
+        junqi_rs::board::is_camp((mv.to / 5) as i32, (mv.to % 5) as i32),
+        "depth4 应看穿缓慢陷阱，退入行营安全岛（38/42），不冒进 22/27"
+    );
 }
