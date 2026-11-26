@@ -13,10 +13,17 @@
 # 判据: 日志出现 "flagtest：... ev=3 Junqi.Flag" / "minetest：... ev=5 Junqi.Move" + 进程存活
 set -u
 DEV=${DEV:-10.0.182.146:5555}
+# ★ ROUND_71 D10-01 P1 根治：原文全文硬编码旧【逆向】包名（37 处）→ 该脚本被
+#   mumu_regress.sh / mumu_fulltest.sh 调用，正向链路跑的是正向 app → 探的是
+#   错的 app，判据恒假红。修：包名/组件提为可配置变量，默认正向包名；
+#   旧逆向包名仍可用 --pkg 显式指定。
+PKG=${PKG:-com.qwsaeda.junqirs}
+ACT=${ACT:-$PKG/com.qwsaeda.App}
 KIND=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --dev) DEV="$2"; shift 2;;
+    --pkg) PKG="$2"; ACT="$PKG/com.qwsaeda.App"; shift 2;;
     --*) echo "未知参数: $1"; exit 2;;
     *) KIND="$1"; shift;;
   esac
@@ -55,7 +62,7 @@ wait_log() {
 fresh_log() {
   local pat=$1
   local pid line lp
-  pid=$(adb -s $DEV shell pidof com.cnvcs.junqirs 2>/dev/null | tr -d '\r' | tr ',' ' ' | head -1 | tr -d ' ')
+  pid=$(adb -s $DEV shell pidof "$PKG" 2>/dev/null | tr -d '\r' | tr ',' ' ' | head -1 | tr -d ' ')
   line=$(adb -s $DEV logcat -d 2>/dev/null | grep -iE "$pat" | tail -1)
   [ -z "$line" ] && return 1
   lp=$(echo "$line" | awk '{print $4}')
@@ -70,7 +77,7 @@ fresh_log() {
 wait_proc() {
   local maxw=${1:-20} i=0
   while [ "$i" -lt "$maxw" ]; do
-    if [ -n "$(adb -s $DEV shell pidof com.cnvcs.junqirs 2>/dev/null | tr -d '\r')" ]; then return 0; fi
+    if [ -n "$(adb -s $DEV shell pidof "$PKG" 2>/dev/null | tr -d '\r')" ]; then return 0; fi
     sleep 1; i=$((i+1))
   done
   return 1
@@ -84,10 +91,10 @@ case "$KIND" in
   restart)
     # 游戏内重开：先 flagtest 走 FLAG（stage=OVER）→ setprop restartgame → OnUpdate 重开（stage=PLAY）
     log "=== restart 事件测试（flagtest→OVER→restartgame→重开）==="
-    adb -s $DEV shell am force-stop com.cnvcs.junqirs >/dev/null 2>&1; sleep 3
+    adb -s $DEV shell am force-stop "$PKG" >/dev/null 2>&1; sleep 3
     adb -s $DEV logcat -c
     adb -s $DEV shell setprop jq.flagtest 1
-    adb -s $DEV shell am start -n com.cnvcs.junqirs/com.cnvcs.App >/dev/null 2>&1
+    adb -s $DEV shell am start -n "$ACT" >/dev/null 2>&1
     wait_proc 20 || { log "★ 进程未启动（20s 超时）"; exit 1; }
     sleep 3   # 让首帧/OnUpdate 链起稳
     adb -s $DEV shell setprop jq.restartgame 1
@@ -99,8 +106,8 @@ case "$KIND" in
     else
       log "★ 游戏内重开未出现"; exit 1
     fi
-    if adb -s $DEV shell pidof com.cnvcs.junqirs >/dev/null 2>&1; then
-      log "✓ 进程存活 $(adb -s $DEV shell pidof com.cnvcs.junqirs)"
+    if adb -s $DEV shell pidof "$PKG" >/dev/null 2>&1; then
+      log "✓ 进程存活 $(adb -s $DEV shell pidof "$PKG")"
     else
       log "★ 进程死了"; exit 1
     fi
@@ -110,10 +117,10 @@ case "$KIND" in
     # 蓝牙连接自动开局：setprop jq.btconn 1 → OnCreate spawn 后台线程模拟 BtSpp 回调
     # btState("host_connected") → runOnUiThread → App$BtStart → OnEvent menu 1 → 两人对局
     log "=== btconn 连接自动开局测试（setprop jq.btconn 1 → 模拟 host_connected）==="
-    adb -s $DEV shell am force-stop com.cnvcs.junqirs >/dev/null 2>&1; sleep 3
+    adb -s $DEV shell am force-stop "$PKG" >/dev/null 2>&1; sleep 3
     adb -s $DEV logcat -c
     adb -s $DEV shell setprop jq.btconn 1
-    adb -s $DEV shell am start -n com.cnvcs.junqirs/com.cnvcs.App >/dev/null 2>&1
+    adb -s $DEV shell am start -n "$ACT" >/dev/null 2>&1
     wait_proc 20 || { log "★ 进程未启动（20s 超时）"; exit 1; }
     wait_log "OnEvent menu 开局 mode=1" 25 || true   /* 轮询到判据 */
     sleep 3   # 让首帧/OnUpdate 链起稳
@@ -122,7 +129,7 @@ case "$KIND" in
     # ★ AUD-1000-ALL A12-D7-F12-009（P1 已修）：btconn/restart 判据 grep 加 PID 新鲜度
     #   （fresh_log，B07-003 7 项范式）——旧版裸 grep logcat -d 全量（logcat -c 非 root
     #   时历史残留 → 旧进程判据行误判 PASS）。修：判据行须含当前 PID。
-    BT_PID=$(adb -s $DEV shell pidof com.cnvcs.junqirs | tr -d '\r')
+    BT_PID=$(adb -s $DEV shell pidof "$PKG" | tr -d '\r')
     if adb -s $DEV logcat -d 2>/dev/null | grep -E "OnEvent menu 开局 mode=1" | grep -q "${BT_PID:-__pid__}"; then
       log "✓ 连接后两人对局自动开局（mode=1 蓝先手）"
     else
@@ -136,8 +143,8 @@ case "$KIND" in
        || adb -s $DEV logcat -d -s junqi_rs:E 2>/dev/null | grep -q "ClassNotFound"; then
       log "★ 崩溃"; exit 1
     fi
-    if adb -s $DEV shell pidof com.cnvcs.junqirs >/dev/null 2>&1; then
-      log "✓ 进程存活 $(adb -s $DEV shell pidof com.cnvcs.junqirs)"
+    if adb -s $DEV shell pidof "$PKG" >/dev/null 2>&1; then
+      log "✓ 进程存活 $(adb -s $DEV shell pidof "$PKG")"
     else
       log "★ 进程死了"; exit 1
     fi
@@ -147,9 +154,9 @@ case "$KIND" in
     # 和棋：重启确保 OnUpdate 活跃（MuMu GLThread attach flaky 停帧 → property 不消费）
     # → setprop jq.drawtest 1 → jq_on_draw（winner=2）
     log "=== draw 事件测试（重启 → setprop jq.drawtest 1 → jq_on_draw winner=2）==="
-    adb -s $DEV shell am force-stop com.cnvcs.junqirs >/dev/null 2>&1
+    adb -s $DEV shell am force-stop "$PKG" >/dev/null 2>&1
     sleep 2
-    adb -s $DEV shell am start -n com.cnvcs.junqirs/com.cnvcs.App >/dev/null 2>&1
+    adb -s $DEV shell am start -n "$ACT" >/dev/null 2>&1
     wait_proc 20 || { log "★ 进程未启动（20s 超时）"; exit 1; }
     sleep 3   # 让首帧/OnUpdate 链起稳
     adb -s $DEV logcat -c
@@ -167,8 +174,8 @@ case "$KIND" in
     else
       log "★ draw 音效未出现"; exit 1
     fi
-    if adb -s $DEV shell pidof com.cnvcs.junqirs >/dev/null 2>&1; then
-      log "✓ 进程存活 $(adb -s $DEV shell pidof com.cnvcs.junqirs)"
+    if adb -s $DEV shell pidof "$PKG" >/dev/null 2>&1; then
+      log "✓ 进程存活 $(adb -s $DEV shell pidof "$PKG")"
     else
       log "★ 进程死了"; exit 1
     fi
@@ -177,9 +184,9 @@ case "$KIND" in
   resign)
     # 认输：重启确保 OnUpdate 活跃（同 draw 理由）→ setprop jq.resigntest 1 → on_event resign（对方胜）
     log "=== resign 事件测试（重启 → setprop jq.resigntest 1 → on_event resign 对方胜）==="
-    adb -s $DEV shell am force-stop com.cnvcs.junqirs >/dev/null 2>&1
+    adb -s $DEV shell am force-stop "$PKG" >/dev/null 2>&1
     sleep 2
-    adb -s $DEV shell am start -n com.cnvcs.junqirs/com.cnvcs.App >/dev/null 2>&1
+    adb -s $DEV shell am start -n "$ACT" >/dev/null 2>&1
     wait_proc 20 || { log "★ 进程未启动（20s 超时）"; exit 1; }
     sleep 3   # 让首帧/OnUpdate 链起稳
     adb -s $DEV logcat -c
@@ -197,8 +204,8 @@ case "$KIND" in
     else
       log "★ resign 音效未出现"; exit 1
     fi
-    if adb -s $DEV shell pidof com.cnvcs.junqirs >/dev/null 2>&1; then
-      log "✓ 进程存活 $(adb -s $DEV shell pidof com.cnvcs.junqirs)"
+    if adb -s $DEV shell pidof "$PKG" >/dev/null 2>&1; then
+      log "✓ 进程存活 $(adb -s $DEV shell pidof "$PKG")"
     else
       log "★ 进程死了"; exit 1
     fi
@@ -208,9 +215,9 @@ case "$KIND" in
     # 困毙：重启确保 OnUpdate 活跃（GLThread surface attach flaky 停帧 → property 不消费）
     # → setprop jq.stalematetest 1 → jq_on_stalemate（无子可动方负）
     log "=== stalemate 事件测试（重启 → setprop jq.stalematetest 1 → jq_on_stalemate winner=1-turn）==="
-    adb -s $DEV shell am force-stop com.cnvcs.junqirs >/dev/null 2>&1
+    adb -s $DEV shell am force-stop "$PKG" >/dev/null 2>&1
     sleep 2
-    adb -s $DEV shell am start -n com.cnvcs.junqirs/com.cnvcs.App >/dev/null 2>&1
+    adb -s $DEV shell am start -n "$ACT" >/dev/null 2>&1
     wait_proc 20 || { log "★ 进程未启动（20s 超时）"; exit 1; }
     sleep 3   # 让首帧/OnUpdate 链起稳
     adb -s $DEV logcat -c
@@ -228,8 +235,8 @@ case "$KIND" in
     else
       log "★ stalemate 音效未出现"; exit 1
     fi
-    if adb -s $DEV shell pidof com.cnvcs.junqirs >/dev/null 2>&1; then
-      log "✓ 进程存活 $(adb -s $DEV shell pidof com.cnvcs.junqirs)"
+    if adb -s $DEV shell pidof "$PKG" >/dev/null 2>&1; then
+      log "✓ 进程存活 $(adb -s $DEV shell pidof "$PKG")"
     else
       log "★ 进程死了"; exit 1
     fi
@@ -239,9 +246,9 @@ case "$KIND" in
     # UI 关闭音效：重启确保 OnUpdate 活跃（GLThread surface attach flaky 会停帧 → OnUpdate 不跑
     # property 不消费）→ setprop jq.closetest 1 → sfx close
     log "=== close 音效测试（重启 → setprop jq.closetest 1 → sfx close）==="
-    adb -s $DEV shell am force-stop com.cnvcs.junqirs >/dev/null 2>&1
+    adb -s $DEV shell am force-stop "$PKG" >/dev/null 2>&1
     sleep 2
-    adb -s $DEV shell am start -n com.cnvcs.junqirs/com.cnvcs.App >/dev/null 2>&1
+    adb -s $DEV shell am start -n "$ACT" >/dev/null 2>&1
     wait_proc 20 || { log "★ 进程未启动（20s 超时）"; exit 1; }
     sleep 3   # 让首帧/OnUpdate 链起稳
     adb -s $DEV logcat -c
@@ -252,8 +259,8 @@ case "$KIND" in
     else
       log "★ close 音效未出现"; exit 1
     fi
-    if adb -s $DEV shell pidof com.cnvcs.junqirs >/dev/null 2>&1; then
-      log "✓ 进程存活 $(adb -s $DEV shell pidof com.cnvcs.junqirs)"
+    if adb -s $DEV shell pidof "$PKG" >/dev/null 2>&1; then
+      log "✓ 进程存活 $(adb -s $DEV shell pidof "$PKG")"
     else
       log "★ 进程死了"; exit 1
     fi
@@ -262,9 +269,9 @@ case "$KIND" in
   pop)
     # UI 弹窗音效：重启确保 OnUpdate 活跃（同 close 理由）→ setprop jq.poptest 1 → sfx pop
     log "=== pop 音效测试（重启 → setprop jq.poptest 1 → sfx pop）==="
-    adb -s $DEV shell am force-stop com.cnvcs.junqirs >/dev/null 2>&1
+    adb -s $DEV shell am force-stop "$PKG" >/dev/null 2>&1
     sleep 2
-    adb -s $DEV shell am start -n com.cnvcs.junqirs/com.cnvcs.App >/dev/null 2>&1
+    adb -s $DEV shell am start -n "$ACT" >/dev/null 2>&1
     wait_proc 20 || { log "★ 进程未启动（20s 超时）"; exit 1; }
     sleep 3   # 让首帧/OnUpdate 链起稳
     adb -s $DEV logcat -c
@@ -275,8 +282,8 @@ case "$KIND" in
     else
       log "★ pop 音效未出现"; exit 1
     fi
-    if adb -s $DEV shell pidof com.cnvcs.junqirs >/dev/null 2>&1; then
-      log "✓ 进程存活 $(adb -s $DEV shell pidof com.cnvcs.junqirs)"
+    if adb -s $DEV shell pidof "$PKG" >/dev/null 2>&1; then
+      log "✓ 进程存活 $(adb -s $DEV shell pidof "$PKG")"
     else
       log "★ 进程死了"; exit 1
     fi
@@ -305,7 +312,7 @@ esac
 case "$PROP" in
   jq.flagtest|jq.minetest|jq.movetest)
     log "=== $KIND 事件测试（setprop $PROP 1 → logcat -c → am start，OnCreate 钩子）==="
-    adb -s $DEV shell am force-stop com.cnvcs.junqirs >/dev/null 2>&1; sleep 3
+    adb -s $DEV shell am force-stop "$PKG" >/dev/null 2>&1; sleep 3
     adb -s $DEV shell setprop $PROP 0; sleep 1
     # ★ AUD-1000-ALL A12-F12-002/012（P2 已修）：setprop 1 后 getprop 轮询确认=1
     #   （property service 写入有延迟窗口，旧版直接 am start 时 OnCreate 可能读到 0
@@ -317,13 +324,13 @@ case "$PROP" in
       sleep 0.2
     done
     adb -s $DEV logcat -c
-    adb -s $DEV shell am start -n com.cnvcs.junqirs/com.cnvcs.App >/dev/null 2>&1
+    adb -s $DEV shell am start -n "$ACT" >/dev/null 2>&1
     wait_proc 20 || { log "★ 进程未启动（20s 超时）"; exit 1; }
     ;;
   *)
     log "=== $KIND 事件测试（am start → logcat -c → setprop $PROP 1，OnUpdate 轮询钩子）==="
-    adb -s $DEV shell am force-stop com.cnvcs.junqirs >/dev/null 2>&1; sleep 3
-    adb -s $DEV shell am start -n com.cnvcs.junqirs/com.cnvcs.App >/dev/null 2>&1
+    adb -s $DEV shell am force-stop "$PKG" >/dev/null 2>&1; sleep 3
+    adb -s $DEV shell am start -n "$ACT" >/dev/null 2>&1
     wait_proc 20 || { log "★ 进程未启动（20s 超时）"; exit 1; }
     sleep 2   # 让首帧/OnUpdate 链起稳
     adb -s $DEV logcat -c
@@ -349,8 +356,8 @@ if fresh_log "$SFX"; then
 else
   log "★ $KIND 音效未出现"; exit 1
 fi
-if adb -s $DEV shell pidof com.cnvcs.junqirs >/dev/null 2>&1; then
-  log "✓ 进程存活 $(adb -s $DEV shell pidof com.cnvcs.junqirs)"
+if adb -s $DEV shell pidof "$PKG" >/dev/null 2>&1; then
+  log "✓ 进程存活 $(adb -s $DEV shell pidof "$PKG")"
 else
   log "★ 进程死了"; exit 1
 fi

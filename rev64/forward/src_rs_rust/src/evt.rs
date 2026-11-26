@@ -240,17 +240,30 @@ pub fn sfx_for_code(code: Ev) -> &'static str {
 }
 
 /// 原版事件名字符串→WAV 名（73 名表映射，终局类归并）
+///
+/// ★ ROUND_97 D5-01 P1 补齐：原实现只覆盖 9 个游戏事件名，漏 3 个原版真值名
+///   ——`Junqi.Start`（开局音）/ `Junqi.Select`（选子音）与 UI 音 `close`/`pop`。
+///   原版 data/config/sound.xml：Junqi SoundSet 12 项（start/flip/select/move/eat/
+///   flag/dead/bomb/win/lose/draw/over）+ Ui SoundSet 3 项（Click 资源缺失→pop 替代/
+///   close/pop）。assets/wav 已内嵌 14 WAV（data_junqi_start / data_junqi_select /
+///   data_ui_close / data_ui_pop），此前无生产可达调用点 = 内嵌不播。
 pub fn sfx_for_name(name: &str) -> &'static str {
     match name {
+        "Junqi.Start" => "start",
         "Junqi.Move" => "move",
         "Junqi.Eat" => "eat",
         "Junqi.Bomb" => "bomb",
         "Junqi.Flag" => "flag",
         "Junqi.Dead" => "dead",
         "Junqi.Flip" => "flip",
+        "Junqi.Select" => "select",
         "Junqi.Win" | "Junqi.RedWin" | "Junqi.BlueWin" => "win",
         "Junqi.Lose" | "Junqi.Resign" | "Junqi.ResignConfirm" => "lose",
         "Junqi.Draw" | "Junqi.GameOver" | "Junqi.Over" => "draw",
+        // UI SoundSet（datah_001 声音设置 3 控件：静音/按键音/音量）
+        //   Click 原版资源缺失 → 按既有纪律用 pop 替代（见 sfx.rs wav_bytes）
+        "Ui.Close" | "close" => "ui_close",
+        "Ui.Pop" | "pop" => "ui_pop",
         _ => "move", // 原版默认
     }
 }

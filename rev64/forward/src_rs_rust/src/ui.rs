@@ -137,10 +137,27 @@ impl Ui {
     pub fn begin_popup(&mut self, st: &State) {
         self.mode_snap = st.mode;
         self.cfg_snap = st.cfg;
-        self.screen_snap = self.screen; // 记录进入弹窗前的原屏
-        self.sound_snap = self.sound_on; // 独立音效态快照（不再用 cfg[0] 伪装）
-        self.btn_sound_snap = self.btn_sound_on; // RJNI-004 三控件快照对称
-        self.volume_snap = self.volume;
+        // ★ ROUND_90 D9-01 P1 根治：嵌套弹窗（IngameMenu→Stats→Replay）若每次都
+        //   覆写 screen_snap，最终 BACK 只回上一层（Replay→Stats），且 cfg_snap 等
+        //   会话快照被内层（历史态）污染 → 取消后规则开关静默回滚。
+        //   修：只在【栈底】（当前屏非覆盖性弹屏）记录原屏；嵌套时保留最初的 screen_snap。
+        //   覆盖性屏态 = 打开时不应作为"返回目标"的弹窗/子屏（Stats/Replay/GameSet/
+        //   Settings/ExitConfirm/Difficulty/NewGame/IngameMenu 自身）。
+        let covering = matches!(self.screen,
+            Screen::IngameMenu | Screen::Difficulty | Screen::NewGame |
+            Screen::GameSet | Screen::Settings | Screen::ExitConfirm |
+            Screen::Replay | Screen::Stats);
+        if !covering {
+            self.screen_snap = self.screen; // 仅栈底记录原屏
+        }
+        // 会话 cfg/sound 快照：嵌套时同样只在栈底记录，防内层历史态覆写
+        if !covering {
+            self.sound_snap = self.sound_on;
+            self.btn_sound_snap = self.btn_sound_on;
+            self.volume_snap = self.volume;
+            self.mode_snap = st.mode;
+            self.cfg_snap = st.cfg;
+        }
     }
 
     /// 取消弹窗（恢复快照 + 回主菜单，规格 §10 面板外=取消语义）
@@ -481,6 +498,35 @@ mod tests {
         ui.set_pending(Some(13));
         ui.newgame_confirm(&mut st);
         assert_eq!(ui.pending(), None, "两人新局必须清缓冲");
+    }
+
+    // ★ ROUND_90 D9-01 P1 回归：嵌套弹窗（Game→IngameMenu→Stats→Replay）的
+    //   screen_snap 必须保留【栈底 Game】，不可被内层 begin_popup 覆写成 Stats。
+    //   否则 Replay→BACK 只回 Stats，且 cfg_snap 取历史态 → 规则开关静默回滚。
+    #[test]
+    fn nested_popup_keeps_bottom_screen_snap() {
+        let mut st = State::new();
+        let mut ui = Ui::new();
+        ui.set_screen(Screen::Game);
+        st.cfg = [1, 1, 1, 1, 1];
+        ui.begin_popup(&st); // 栈底：Game
+        assert_eq!(ui.screen_snap, Screen::Game);
+
+        // 第一层弹窗
+        ui.set_screen(Screen::IngameMenu);
+        ui.begin_popup(&st); // 嵌套：当前 IngameMenu 是 covering → 不覆写
+        assert_eq!(ui.screen_snap, Screen::Game, "嵌套不可覆写栈底原屏");
+
+        // 第二层弹窗（Stats→Replay）
+        ui.set_screen(Screen::Stats);
+        ui.begin_popup(&st);
+        assert_eq!(ui.screen_snap, Screen::Game, "深层嵌套仍须保留 Game");
+
+        // 取消回到栈底
+        st.cfg = [0, 0, 0, 0, 0]; // 内层期间"假改"
+        ui.cancel_popup(&mut st);
+        assert_eq!(ui.screen, Screen::Game, "BACK 应回栈底 Game 而非 Stats");
+        assert_eq!(st.cfg, [1, 1, 1, 1, 1], "cfg 快照未被内层历史态污染");
     }
 
     // ★ 2026-11-25 架构不变量回归：选中态只在 Game 屏有效，任何屏态切换都清空。

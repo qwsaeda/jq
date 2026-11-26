@@ -52,7 +52,7 @@
 | 判据 | 状态 | 实锤 |
 |---|---|---|
 | ① 装得上 | ✅ | 装机 Success + so 对账 PASS（Rust so d2934742） |
-| ② 进主界面（出屏） | 🔲 **58.8% 非黑（< C 基准 98%+）** | Rust so 真正接管（4.2MB wgpu so e36a73a，pid 3726 无崩）；截图与 C so 完全一致=画面由 Java SurfaceView 默认绘制，wgpu render pass 未实现→游戏内容未出屏 |
+| ② 进主界面（出屏） | ✅（★ 2026-11-26 更新） | wgpu GPU 管线真出屏：`jq.gpu_state=render_ok` + `jq.render_size=900x1600`；设备截图非黑 98.6% / 99726 色，对照 `orig_game_real.png` 平均差 9.21。<br>（历史态 2026-11-19：曾 58.8% 非黑 = wgpu render pass 未实现，已由 render/gpu.rs 真管线修复，此处保留演进记录） |
 | ③ 下一局 | 🔲 | 出屏未达成，走子前置未通 |
 | ④ 正常退出 | ✅ | force-stop 0 崩溃 |
 | ⑤ 重进不崩 | ✅ | 重启 pid 2705 存活 |
@@ -140,7 +140,8 @@
 - **P0 A7**（状态分裂）：统一 G_STATE 权威态（删 G_BOARD），OnTouch/OnTimer/渲染快照均从同一 State 操作 → 人机对战 AI 应着链接通
 - **P0 A8**（触摸态机）：OnTouch 按 ui.screen 分发 + 选中态纳入锁管理（替代 static mut SEL）+ 同格翻棋/异格走子 + 玩家落子后 AI 应着 + 事件计数
 - **P1 A2**：暗棋大本营安全岛加 cfg4 门控（cfg4=0 退明棋语义）
-- **P1 A3/A1**（规格笔误）：§5.2"困毙不排军旗"——ROUND_03 D3-03 核实：原版 `0x30320` **仅排地雷、军旗保持可翻**（RRULE-002 历史裁定 F1 忠实不改，见 `510413bd`），`rules.rs:478 cn != RANK_MINE` 正确；文档旧表述"排旗+雷"与代码相反，此处更正为**仅排地雷**。§0 pieces_left"吃子递减"→已改"全量重算"（对齐 C R7-A）。
+- **P1 A3/A1**（规格笔误）：§5.2"困毙不排军旗"——ROUND_03 D3-03 核实：**仅排地雷、军旗保持可翻**（RRULE-002 历史裁定 F1 忠实不改，见 `510413bd`），`rules.rs:478 cn != RANK_MINE` 正确；文档旧表述"排旗+雷"与代码相反，此处更正为**仅排地雷**。§0 pieces_left"吃子递减"→已改"全量重算"（对齐 C R7-A）。
+  （溯源注：早期结论来自原版只读数据段抽取；现依据 = 原版解包规则文本 `rulelay/ruleflip.txt` + SPEC_HUMAN_PLAY §5.2，源码注释已不再以段地址为决策依据）
 - **P1 A4**：Replay::rewind_to 实现逐条重放前 cur 步 + 失败恢复快照（原仅还原骨架）
 - **P1 A6**：新增 init_from_layout_30 通用装载（明棋 +0xc/revealed1 / 暗棋 0xFF/raw/revealed0）+ 测试
 - **P1 A9**：Ui 加 screen_snap/sound_on 独立字段，cancel_popup 返回原屏 + 音效双轨回滚

@@ -17,6 +17,11 @@ set -eu
 DECRS=/tmp/opencode/jq_apk/dec_rs
 TREE=${1:-$DECRS}
 
+# ★ ROUND_58 D2-01 P1 根治：补丁目标文件缺失 = P0/P1 守卫【静默缺失】，
+#   旧实现只在 else 分支 echo "✗ ... 不存在" 而【不置退出码】→ 脚本末尾仍
+#   echo "✓ 完成" 并 exit 0 → rebuild_rust_apk.sh 拿到 rc=0 继续打包 → 交付物
+#   缺 P0 守卫而全程无报错（CODE_STYLE §9 第3型 静默降级）。
+#   修：缺失即 exit 1（文件缺失是打包前置不满足，不是"跳过"）。
 GLVIEW="$TREE/smali/com/qwsaeda/GLView.smali"
 MANIFEST="$TREE/AndroidManifest.xml"
 
@@ -50,7 +55,8 @@ print("  ✓ surfaceDestroyed 空守卫已补")
 PYEOF
   fi
 else
-  echo "  ✗ $GLVIEW 不存在"
+  echo "  ✗ $GLVIEW 不存在（补丁目标缺失 = P0/P1 守卫静默缺失，终止打包）" >&2
+  exit 1
 fi
 
 # 2. manifest 删除 enableOnBackInvokedCallback
@@ -68,7 +74,8 @@ PYEOF
     echo "  ✓ $MANIFEST 无 predictive back（跳过）"
   fi
 else
-  echo "  ✗ $MANIFEST 不存在"
+  echo "  ✗ $MANIFEST 不存在（补丁目标缺失 = P0/P1 守卫静默缺失，终止打包）" >&2
+  exit 1
 fi
 
 # 3. s_native_ok 12 处空守卫（AUDIT_DEEP_39 P2）：
@@ -125,7 +132,8 @@ print('  ✓ s_native_ok 早退守卫已补 %d 处' % fixed)
 PYEOF
   fi
 else
-  echo "  ✗ $APP 不存在"
+  echo "  ✗ $APP 不存在（补丁目标缺失 = P0/P1 守卫静默缺失，终止打包）" >&2
+  exit 1
 fi
 
 echo "✓ patch_rust_app_guards 完成"

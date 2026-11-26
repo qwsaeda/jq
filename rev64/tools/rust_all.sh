@@ -138,6 +138,11 @@ if [ "$DEVICE" = 1 ]; then
   log "=== [5] 设备侧：installed so 哈希 + 无 Fatal + 能玩功能判据 ==="
   # ★ ROUND_01 D3-01：设备地址单一真值源 device.env（未设 DEV 时用默认回归设备）
   [ -f "$WS/rev64/tools/device.env" ] && . "$WS/rev64/tools/device.env"
+  # ★ ROUND_46 D10-03 P1 根治：真机分流依赖 device.env 提供 DEV_REAL；
+  #   若 env 缺失/被裁剪，`${DEV_REAL:-}` 为空 → 任何 DEV 都不等于空 → 全部走
+  #   属性判据路线 → 真机（拒写 jq.* 属性）必假 FAIL。修：内联真机默认地址兜底，
+  #   不依赖 env 文件存在（env 显式值仍优先）。
+  DEV_REAL=${DEV_REAL:-10.0.190.183:5555}
   DEV=${DEV:-${DEV_DEFAULT:-10.0.182.152:5555}}
   # adb 瞬断自愈：MuMu/houdini 下 adb 偶发 offline（脚本跑一半掉线→属性假绿根源）
   adb_ensure(){ local o=$(timeout 5 adb -s "$DEV" shell "echo ok" 2>/dev/null | tr -d '\r');
@@ -336,7 +341,15 @@ print(len(cols))
     done
     for h in loadsave undotest replaytest; do
       RV=""; for hn in 1 2 3 4 5 6; do RV=$(adb -s "$DEV" shell getprop jq.${h}_res 2>/dev/null | tr -d '\r'); [ -n "$RV" ] && [ "$RV" != "NONE" ] && break; sleep 1; done
-      [ -n "$RV" ] && [ "$RV" != "NONE" ] && log "PASS 钩子 $h 链路活着 ($RV)" || { log "FAIL 钩子 $h 无结果属性"; fail=1; }
+      # ★ ROUND_71 D2-04 P1 根治：旧判据只要求"结果非 NONE"，钩子写 "fail" 也判 PASS
+      #   （真失败不可检出 = 判据恒真，CODE_STYLE §9 第2型）。三个钩子的属性值域是
+      #   ok/fail 二值（jni.rs:508/532/553 setprop if ok {"ok"} else {"fail"}）
+      #   → 判据必须是【等于 ok】，fail/其他一律 FAIL。
+      if [ "$RV" = "ok" ]; then
+        log "PASS 钩子 $h=ok"
+      else
+        log "FAIL 钩子 $h 结果=${RV:-<空>}（要求 ok）"; fail=1
+      fi
     done
     # ★ RTEST-008 修复：旧逻辑 F=$(logcat|grep -c) 不查 logcat rc——设备中途掉线时
     #   logcat 报错、grep -c 输出 0 → F=0 → 假"PASS 无 Fatal"（静默降级，CODE_STYLE §9 第3型）。

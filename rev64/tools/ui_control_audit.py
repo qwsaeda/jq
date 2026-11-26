@@ -199,6 +199,10 @@ def main():
             if m:
                 print(f"   ✗ 空实现：{os.path.basename(f)}:{i}  `let _ = {m.group(1)};`"
                       f"（控件画了但内容丢弃）")
+                # ★ ROUND_59/93 D2-01 P1 根治：命中必须计入 diff_count。
+                #   旧实现只 print 不计数 → 命中仍「差异总数=0」rc=0 = 判据恒真假绿
+                #   （CODE_STYLE §9 第2型）。
+                diff_count += 1
     # 2) 逆向依据引用（正向 crate 不该拿逆向产物做决策依据）
     rev_pat = re.compile(r"inc:\d|0x[0-9a-f]{5,}|game_logic\.c|jq_rs_rules|C 版|C 基准|原版 inc|"
                          r"render\.c:\d|REVERSE_LOG|32 位翻译体")
@@ -207,6 +211,7 @@ def main():
         for i, line in enumerate(text.split("\n"), 1):
             if rev_pat.search(line) and line.strip().startswith("//"):
                 print(f"   ✗ 逆向依据：{os.path.basename(f)}:{i}  {line.strip()[:90]}")
+                diff_count += 1  # ★ 同上：命中必须计数，否则本扫描恒绿
     # 3) 自烘焙字体图集（自创文字来源；应为 0 或仅用于原版确实无字的界面）
     for f in sorted(glob.glob(os.path.join(ROOT, "rev64/tools/make_*_atlas.py"))):
         print(f"   ! 自烘焙字体图集：{os.path.basename(f)}（自创文字来源）")

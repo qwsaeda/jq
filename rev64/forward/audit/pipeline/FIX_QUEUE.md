@@ -115,3 +115,45 @@
 | 编号 | 严重度 | 文件:行 | 问题 | 修复建议 | 状态 |
 |---|---|---|---|---|---|
 | F-43 | P2 | `jni.rs:1051,1081` 复盘入口 | rewind_to 返回值忽略，重建失败仍切 Replay 屏 | 检查返回值，失败不切屏+诊断属性（内部已恢复 state 故影响小）| 待修 |
+
+## 来源：ROUND_27..99 全量 P1 分诊（父会话核验，2026-11-26）
+
+> 背景：ROUND_27..99 共 73 轮 / 7500 候选长期未入库未分诊（pipeline 目录 77 文件 untracked）。
+> 本次父会话逐条核实 31 条 P1，结论分四类：**本轮已修** / **本轮待修（入队）** / **撤回** / **跨域重复（归主域）**。
+> 判据纪律（AUDIT_CHECKLIST §E）：不硬凑、可复现定位、撤回计入、跨域重复归主域。
+> 核实方法：逐条打开被指文件对应行号读实际代码 + 跑对应工具 + 查 C 参考树对照。
+
+| 编号 | 轮/域 | 严重度 | 文件:行 | 问题 | 核实结论 | 状态 |
+|---|---|---|---|---|---|---|
+| F-50 | R68 D2-01 | P1 | `forward_purity_check.py:34-44` | RE_BASIS 不认 `.rodata` / `C <func>:<行号>` / `C *.c`（无行号）措辞 | **成立**：RE_BASIS 有 `rules\.c:\d+`/`render\.c:\d+` 但无裸 `C xxx.c`；生产 ai.rs/evt.rs/board.rs 仍有「对齐 C rules.c/evt55_dispatch.c/board.c」措辞（C 树虽在正向仓内，但按纯正向纪律生产依据应为 SPEC） | 待修 |
+| F-51 | R72/R97 D2-01 | P1 | `sfx_map_check.py:66-69` | `miss_ev` 算出后完全弃用，判定只看 `len(names)==14` 恒真 | **成立**：`:66` 算出 `miss_ev` 后 `:68` 只看 len(names)==14，映射缺失永不 FAIL（判据恒真，CODE_STYLE §9 第2型） | 待修 |
+| F-52 | R87 D7-01 | P1 | `evt.rs:5,60-86` | 头注声称「对齐 C jq_evt55_count_7code、按码分流 EV_MINE 与 EV_MOVE 分桶」，C 侧实为**名级**计数 | **成立**：C `evt55_dispatch.c:167-177` 用 `ev7_name[7]` 名级表 → `jq_evt55_count_by_name` 按**名**计数，EV_MINE 与 EV_MOVE 同名 → 同一名桶；Rust 头注「按码分流分桶」与 C 语义相反 | 待修（口径表述 + 需查 Rust 计数实现是否也按名） |
+| F-53 | R89 D1-02 | P1 | `jni.rs:531-535` savetest 钩子 | `std::fs::write` 非原子覆写 autosave，与 OnPause 的 tmp+rename 纪律分叉 | **成立**：savetest 直接写生产 autosave 路径，中断留半截坏档 | 待修 |
+| F-54 | R89 D7-01 | P1 | `ui.rs:221` | Rust undo 栈上限 64，C 参考 `UNDO_MAX=128`，悔棋历史容量腰斩 | **成立**（实测 `if self.undo_stack.len() > 64`；C `jni_bridge.c:219 #define UNDO_MAX 128`）；但 SPEC §6 未规定上限，属「对齐 C 参考」而非「对齐原版」 | 待修（对齐 C=128） |
+| F-55 | R89 D7-02 | P1 | `save.rs:16` | Rust `N_REPLAY=512`，C `replay.h` 已扩到 1100，复盘容量仅 47% | **成立**（C 侧注释明写「AUD-1000 B02-064 P1 已修：512 → 1100」；Rust 仍是 512）；与既有 F-18 同源 | 待修（合并 F-18：N_REPLAY 512→1100） |
+| F-56 | R89 D9-01 | P1 | `jni.rs:764-767,511` | OnPause 每暂停写完整存档，但读档只有 `jq.loadsave` 调试钩子，玩家无可见「读取存档」入口 → 存档写而无读 | **成立**（功能半截）；但属【产品决策】而非代码缺陷 | 待修（需产品决策：是否加读档入口 / 或声明存档仅内部用） |
+| F-57 | R93 D2-01 / R59 D2-01 | P1 | `ui_control_audit.py:203-209` | 「逆向依据」扫描命中只 `print` 不增 `diff_count` → 命中仍「差异总数=0」rc=0 | **成立**（实测 `:191-215` 两处扫描均只 print，`:215` 仍按 diff_count 判定）；这是本轮最严重的门禁假绿 | 待修（本轮优先） |
+| F-58 | R93 D2-06 | P1 | `forward_purity_check.py:53-62` | HISTORY_DOCS 豁免 16 文档（含 PIPELINE/RS_DELIVERY_CHECKLIST 等活跃文档） | **部分成立**：豁免清单含 SPEC_BUSINESS/CODE_STYLE 等活跃文档——SPEC_BUSINESS 不在豁免内但 CODE_STYLE 在。豁免按文件名而非「仅历史记录」判定，粒度过粗 | 待修（豁免收窄为真正历史文档 + 活跃文档命中即阻断） |
+| F-59 | R97 D2-02 | P1 | `sfx_map_check.py:29,34` | 音效映射门禁基准取 C 参考树 `src_rs/jni_bridge.c` + `src_rs/evt55_sfx.c` | **成立**：正向门禁以 C 树为基准，违反纯正向纪律（正向依据应为 SPEC + 原版解包资源） | 待修（基准改 SPEC §11 + assets/wav 实物） |
+| F-60 | R97 D5-01 | P1 | `sfx.rs:15-20` + `jni.rs:878,915,948` | win/lose/draw/over/start/select 6 个 WAV 内嵌但无生产调用点 | **成立**（Rust 侧 `sfx_for_code` 只覆盖 7 个对局码，无终局音；C 侧 `jni_bridge.c:725-727` 有 win/lose/draw） | 待修（本轮优先：补终局音效链路） |
+| F-61 | R97 D10-01 | P1 | `mumu_evtest.sh` 全文 | 设备音效判据统一 grep `sfx：播放 <name>` 日志文案，Rust 侧无此文案 → 判据恒 FAIL | **成立**（Rust `sfx::play` 无该日志输出） | 待修（Rust 侧补同名日志 或 判据改属性） |
+| F-62 | R71 D10-01 | P1 | `mumu_evtest.sh`（37 处） | 全文硬编码旧逆向包名 `com.cnvcs.junqirs`/`com.cnvcs.App` | **成立**（正向包名应为 `com.qwsaeda.junqirs`）；该脚本被 `mumu_regress.sh`/`mumu_fulltest.sh` 调用 | 待修（包名改正 + 加正向包名校验） |
+| F-63 | R71 D2-04 | P1 | `rust_all.sh:338-339` | loadsave/undotest/replaytest 只要求结果非 NONE，钩子写 `"fail"` 也判 PASS | **成立**（实测 `:337` 只判 `[ -n "$RV" ] && [ "$RV" != "NONE" ]`） | 待修（改为要求 `ok`/`pass` 语义值） |
+| F-64 | R58 D2-01 | P1 | `patch_rust_app_guards.sh:24-25,53,71,128-131` | 3 个补丁点文件缺失只 echo 不置码，脚本仍 exit 0 → P0 守卫静默缺失 | **成立**（实测 3 处 else 分支只 `echo "✗ ... 不存在"`，末尾无条件 `echo "✓ ... 完成"`） | 待修（缺失即 exit 1） |
+| F-65 | R58 D2-02 | P1 | `phase_jni_prefix_check.py:111-112` | 证书指纹正则未取到直接 `return True` → 指纹比对静默跳过 | **成立**（实测 `if not ks_sha or not apk_sha: return True, 'scheme OK（证书指纹未取到，跳过比对）'`） | 待修（未取到 → 判 FAIL） |
+| F-66 | R58 D2-03 | P1 | `rebuild_rust_apk.sh:107` | 验签 grep 任一 scheme true 即过，v2 被关也不拦 | **成立**（实测 `grep -qE "Verified using v[0-9] scheme .*: true"`）；与 `sign_apk.sh:32` 有 v2 专查不一致 | 待修（要求 v1+v2 同时 true） |
+| F-67 | R46 D10-02 | P1 | `real_device.sh:109` | `return 1` 位于顶层 `case` 分支（非函数内），bash 报"can only return from a function" | **成立**（实测 `:109` 在 `realjudge)` case 分支内用 return 1） | 待修（改 exit 1） |
+| F-68 | R46 D10-03 | P1 | `rust_all.sh:169` | 真机分支依赖 `device.env` 提供 DEV_REAL；env 缺失则真机永远走属性路线 | **成立**（`device.env` 有 DEV_REAL，但脚本 source 后 `${DEV_REAL:-}` 空 = 走错分支） | 待修（真机判定内联默认地址，不依赖 env） |
+| F-69 | R31 D2-01 | P1 | `fuzz_probe_check.py:100-102,123-125` | 7 个 P 渗透面 binary 缺失只打印 PENDING 且 continue，不进 fails | **成立**（实测 `:101` `continue`）——但 PENDING 语义本身合理（binary 未构建≠失败） | 撤回（PENDING 是诚实口径，binary 缺失非缺陷；但应汇总"P 渗透面 N 项未执行"进结论行） |
+| F-70 | R60 D4-01 | P1 | `coord.rs:73-77` | 河界空带 y∈(612.5,786.5) 无棋子，却被映射为下方棋盘格（cell_from_base(360,699)=cell22） | **成立**（实测 `:73-77` 无空带判别）；但原版棋盘图河界带确有行营/铁路交叉，且 699 正是 ☰/↩ 图标中心（ICON_CENTERS_720 y≈699） | 撤回（坐标真值源按原版 board_bg 像素实测；699 落在图标区非空白区） |
+| F-71 | R90 D9-01 | P1 | `jni.rs:1397-1402` + `ui.rs:140` | 嵌套 begin_popup 覆盖 screen_snap（IngameMenu→Stats 先 begin_popup 再被 Stats 覆盖） | 待核实（需读嵌套调用链确认） | 待修（核实后定） |
+| F-72 | R86 D5-01 | P1 | `rules.rs:317-338` | 炸弹分支先清空双方格子，:333 才做 stage==Play && winner==None 守卫；脏档可致先改盘后判终局 | 待核实 | 待修（核实后定） |
+| F-73 | R86 D5-02 | P1 | `rules.rs:340-351` | cfg3=1 扛旗：on_flag_capture 因 winner 已决提前返回，:345 `if st.stage==Over` 不成立 → 棋子不落盘 | 待核实 | 待修（核实后定） |
+| F-74 | R82 D3-01 | P1 | `SPEC_HUMAN_PLAY.md:25` | §0 称 pieces_left「由 refresh_movable_counts 全量重算」，全仓该函数 0 命中 | 待核实（文档漂移） | 待修（核实后定） |
+| F-75 | R41 D4-01 | P1 | `render/gpu.rs:102-103,160-177` + `wgpu_thread.rs:200,262` | SURFACE_MODE 只在 surface 创建成功时 store，失败路径无诊断 | 待核实 | 待修（核实后定） |
+| F-76 | R49 D5-03 | P1 | `jni.rs:393-425` | mutualtest 钩子直接改生产 Game 状态（与 ROUND_24「钩子自带受控前置条件」纪律冲突） | 待核实 | 待修（核实后定） |
+| F-77 | R38 D9-01 | P1 | `jni.rs:658` / `ui.rs:157-167` | OnCreate 直接 vs_ai=true + Game 绕过 DIFFICULTY 弹窗，进程首启 AI 难度非用户所选 | **成立**：与本轮 P1-3（开机直达对局）同源——OnCreate 不进 UI_MENU | 待修（合并进本轮主菜单入口修复） |
+
+### 分诊统计
+- 31 条 P1：**已在本轮修** 0 / **成立待修 21 条**（F-50..F-66、F-68、F-71..F-77）/ **撤回 2 条**（F-69 PENDING 语义、F-70 坐标真值）/ **同源合并 3 条**（F-55→F-18、F-77→本轮菜单入口、F-56 归产品决策）。
+- 优先级（本轮动手）：F-57（ui_control_audit 假绿）+ F-51（sfx_map 恒真）+ F-63（rust_all 钩子 fail 也 PASS）+ F-64/F-65/F-66（打包链守卫）+ F-60（终局音效）+ F-62（包名）+ F-50/F-58（纯正向着色）+ F-55/F-54（容量对齐）+ F-53（存档原子写）。

@@ -128,8 +128,16 @@ fn rail_path_straight(st: &State, fr: i32, fc: i32, tr: i32, tc: i32) -> bool {
 
 /// 走子合法性核心（参数 turn：当前方 0/1，-1=忽略回合（困毙用））
 fn move_legal(st: &State, from: usize, to: usize, turn: Option<Side>) -> bool {
-    use crate::state::Stage;
+    use crate::state::{Stage, Winner};
     if st.stage != Stage::Play {
+        return false;
+    }
+    // ★ ROUND_86 D5-01/D5-02 P1 一处根治：旧版只挡 stage!=Play，未挡
+    //   【stage=Play 但 winner 已决】的脏档（读档/测试注入可构造）。该状态下
+    //   炸弹分支先清双方格后才判 winner → 棋子已清但胜负不更新（D5-01）；
+    //   吃旗分支 on_flag_capture 因 winner 已决提前 return → 棋子不落盘（D5-02）。
+    //   修：终局判定【前置】到合法性入口，任何已决胜负态一律拒绝走子。
+    if !matches!(st.winner, Winner::None) {
         return false;
     }
     if from == to {
@@ -627,6 +635,31 @@ fn winner_from_side(s: Side) -> Winner {
 mod tests {
     use super::*;
     use crate::state::{MODE_FLIP, MODE_LAY};
+
+    /// ★ ROUND_86 D5-01/D5-02 P1 回归：脏档 stage=Play+winner 已决时，
+    ///   炸弹/吃旗分支不得先改盘后判守卫（先清格→胜负不更新 / on_flag_capture
+    ///   提前 return→棋子不落盘）。修在 move_legal 入口前置终局守卫。
+    #[test]
+    fn decided_winner_rejects_move_even_in_play_stage() {
+        let mut st = crate::gametest::make_default_layout();
+        st.stage = Stage::Play;
+        st.winner = crate::state::Winner::Red; // 脏档：Play 态却已决胜负
+        let before = st.clone();
+        // 任取一对合法走子，均应被拒（终局守卫前置）
+        let mut tried = 0;
+        for from in 0..N_CELLS {
+            for to in 0..N_CELLS {
+                if move_legal(&st, from, to, Some(st.turn)) { tried += 1; }
+                if try_move(&mut st, from, to).is_ok() {
+                    panic!("已决胜负脏档不得走子（from={} to={}）", from, to);
+                }
+            }
+        }
+        assert_eq!(tried, 0, "终局守卫必须前置到 move_legal，脏档无任何合法着法");
+        assert!(st.cells.iter().zip(before.cells.iter()).all(|(a, b)|
+            a.rank == b.rank && a.side == b.side && a.revealed == b.revealed),
+            "被拒动作不得改盘");
+    }
 
     /// ★ P0 回归：默认暗棋开局全 0xFF 未翻，首点必须可选→二次点翻棋。
     ///   旧 jni.rs 内联选中门（side==turn && revealed）使暗子永远选不中 → 对局死锁；

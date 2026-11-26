@@ -18,6 +18,34 @@ fn ai_due_reached(now: u64, due: u64) -> bool {
     due != 0 && now >= due
 }
 
+/// ★ ROUND_99 D5-01：棋子守恒看门狗的【纯判定】（提到 crate 根，桌面可测）。
+///   返回越界类型或 None。原实现把判定埋在 android-only 模块内，桌面 setprop 是
+///   no-op → 看门狗自身假 FAIL（-2 合法同归被误报）在桌面零判据。
+///   阈值：-2 是炸弹同归/同级互杀的合法上界（board_conservation.rs 已逐动作证明），
+///   超过 -2 仍是真数据丢失，必检出。
+#[cfg(any(target_os = "android", test))] // 桌面非测试构建无调用者 → dead_code 门禁
+#[inline]
+fn inv_violation(before: &crate::state::State, after: &crate::state::State) -> Option<&'static str> {
+    let prev = &before.cells;
+    let now = &after.cells;
+    let cell_eq = |a: &crate::state::Cell, b: &crate::state::Cell| {
+        a.rank == b.rank && a.side == b.side && a.revealed == b.revealed
+    };
+    let changed: Vec<usize> = (0..crate::board::N_CELLS)
+        .filter(|&i| !cell_eq(&prev[i], &now[i]))
+        .collect();
+    let over = changed.len() > 3;
+    let relabel = changed.iter().any(|&i|
+        prev[i].revealed && !now[i].revealed && !now[i].is_empty());
+    let p_n = prev.iter().filter(|c| !c.is_empty()).count();
+    let n_n = now.iter().filter(|c| !c.is_empty()).count();
+    let vanish = p_n > n_n + 2;
+    if over { Some("over3") }
+    else if relabel { Some("relabel") }
+    else if vanish { Some("vanish") }
+    else { None }
+}
+
 #[cfg(target_os = "android")]
 mod android_impl {
     use std::sync::Mutex;
@@ -275,20 +303,9 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
             .filter(|&i| !cell_eq(&prev[i], &now[i]))
             .collect();
         // 合法动作的改动上限：吃子 3 格（from/to/victim 三格互不相同）
-        let over = changed.len() > 3;
-        // 已翻开的子不得变回背面（用户实锤的"消失"签名：格子仍持有棋子、rank 不变而 revealed 1→0）。
-        // ★ 排除"棋子走掉留下空格"：移动后源格是 Cell::empty()（rank=0），不是丢标签。
-        let relabel: Vec<usize> = changed
-            .iter()
-            .filter(|&&i| prev[i].revealed && !now[i].revealed && !now[i].is_empty())
-            .copied()
-            .collect();
-        // 格子数守恒：一步最多 -1（吃子/送死），不得凭空减少
-        let p_n = prev.iter().filter(|c| !c.is_empty()).count();
-        let n_n = now.iter().filter(|c| !c.is_empty()).count();
-        let vanish = p_n > n_n + 1;
-
-        if over || !relabel.is_empty() || vanish {
+        // 判定逻辑见 inv_violation()（含 ROUND_99 D5-01 的 -2 守恒阈值修正），
+        // 此处只负责报告，不再重复判定，避免两处阈值漂移。
+        if let Some(kind) = super::inv_violation(before, after) {
             // 每进程最多报 8 条，防刷屏淹没真信号
             static INV_REPORTS: std::sync::atomic::AtomicU32 =
                 std::sync::atomic::AtomicU32::new(0);
@@ -301,11 +318,12 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
                     prev[i].rank.0, prev[i].side, prev[i].revealed,
                     now[i].rank.0, now[i].side, now[i].revealed))
                 .collect();
+            let p_n = prev.iter().filter(|c| !c.is_empty()).count();
+            let n_n = now.iter().filter(|c| !c.is_empty()).count();
             let _ = crate::log::info(&format!(
-                "INV ★ {} {} 越界：改动{}格 变回背面{:?} 棋子数 {}->{} 明细 {}",
-                who, act, changed.len(), relabel, p_n, n_n, det.join(" ")));
-            crate::log::setprop("jq.inv_fail",
-                if over { "over3" } else if !relabel.is_empty() { "relabel" } else { "vanish" });
+                "INV ★ {} {} 越界({})：改动{}格 棋子数 {}->{} 明细 {}",
+                who, act, kind, changed.len(), p_n, n_n, det.join(" ")));
+            crate::log::setprop("jq.inv_fail", kind);
         }
     }
 
@@ -430,19 +448,24 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
         if mseq > 0 && mseq != mdone && mseq != MUTUAL_SEQ.load(std::sync::atomic::Ordering::Relaxed) {
             MUTUAL_SEQ.store(mseq, std::sync::atomic::Ordering::Relaxed);
             crate::log::setprop("jq.mutualtest_done", &mseq.to_string());
+            // ★ ROUND_49 D5-03 P1 根治：旧实现直接在【生产 st】上改 mode/cells/turn 再
+            //   try_move → 测试钩子把玩家对局改成 mode=0 + 双格清空（实测曾污染 E2E
+            //   "单击即翻"前提）。对齐 ROUND_24「钩子自带受控前置条件、不碰生产局状态」
+            //   纪律：所有改动在 clone probe 上进行，生产 state 只读。
             let res = with_lock(|st, _u, _c| {
-                st.mode = crate::state::MODE_LAY;
-                st.cells[25] = Cell { rank: crate::state::Rank(5),
+                let mut probe = st.clone();
+                probe.mode = crate::state::MODE_LAY;
+                probe.cells[25] = Cell { rank: crate::state::Rank(5),
                     side: crate::state::SIDE_BLUE, revealed: true };
-                st.cells[30] = Cell { rank: crate::state::Rank(5),
+                probe.cells[30] = Cell { rank: crate::state::Rank(5),
                     side: crate::state::SIDE_RED, revealed: true };
-                st.turn = crate::state::SIDE_BLUE;
-                let before = st.clone(); // ★ 2026-11-26 record_move_fx 需动作前快照（被吃子身份）
-                match crate::rules::try_move(st, 25, 30) {
+                probe.turn = crate::state::SIDE_BLUE;
+                let before = probe.clone(); // record_move_fx 需动作前快照（被吃子身份）
+                match crate::rules::try_move(&mut probe, 25, 30) {
                     Ok(ev) => {
-                        record_move_fx(&before, st, 25, 30, ev);
+                        record_move_fx(&before, &probe, 25, 30, ev);
                         format!("ok ev={:?} from_empty={} to_empty={}", ev,
-                            st.cells[25].is_empty(), st.cells[30].is_empty())
+                            probe.cells[25].is_empty(), probe.cells[30].is_empty())
                     }
                     Err(e) => format!("err={:?}", e),
                 }
@@ -1680,6 +1703,48 @@ pub(crate) use android_impl::set_render_size;
 #[cfg(not(target_os = "android"))]
 #[allow(dead_code)]
 pub(crate) fn set_render_size(_w: u32, _h: u32) {}
+
+#[cfg(test)]
+mod inv_conservation_tests {
+    use super::inv_violation;
+    use crate::state::{Cell, Rank, State, SIDE_BLUE, SIDE_RED};
+
+    fn st_with_two() -> State {
+        let mut st = State::new();
+        st.cells[25] = Cell { rank: Rank(5), side: SIDE_BLUE, revealed: true };
+        st.cells[30] = Cell { rank: Rank(5), side: SIDE_RED, revealed: true };
+        st
+    }
+
+    /// ★ ROUND_99 D5-01 P2 回归：合法同归（双格清空 -2）不得被看门狗误报 vanish。
+    #[test]
+    fn mutual_destruction_minus_two_is_not_violation() {
+        let before = st_with_two();
+        let mut after = before.clone();
+        after.cells[25] = Cell::empty();
+        after.cells[30] = Cell::empty();
+        let p = before.cells.iter().filter(|c| !c.is_empty()).count();
+        let n = after.cells.iter().filter(|c| !c.is_empty()).count();
+        assert_eq!(p - n, 2, "前置：合法 -2");
+        assert_eq!(inv_violation(&before, &after), None, "-2 是同归/互杀合法上界，不得假 FAIL");
+    }
+
+    /// 超过 -2（凭空丢 3 子）必须仍被检出，防阈值放宽掩盖真丢失。
+    #[test]
+    fn more_than_minus_two_still_detected() {
+        let mut before = st_with_two();
+        before.cells[0] = Cell { rank: Rank(3), side: SIDE_BLUE, revealed: true };
+        before.cells[5] = Cell { rank: Rank(4), side: SIDE_BLUE, revealed: true };
+        let mut after = before.clone();
+        after.cells[25] = Cell::empty();
+        after.cells[30] = Cell::empty();
+        after.cells[0] = Cell::empty(); // 第三方额外消失 → 共 -3
+        let p = before.cells.iter().filter(|c| !c.is_empty()).count();
+        let n = after.cells.iter().filter(|c| !c.is_empty()).count();
+        assert_eq!(p - n, 3, "前置：真 -3 数据丢失");
+        assert_eq!(inv_violation(&before, &after), Some("vanish"), "-3 必须检出");
+    }
+}
 
 #[cfg(test)]
 mod ai_reply_timing_tests {

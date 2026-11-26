@@ -41,6 +41,14 @@ RE_BASIS = re.compile(
     r"|game_logic\.c[:：]|jq_rs_rules\.[ch]|jq_rodata_plain|C\s*基准"
     r"|32\s*位翻译体\s*R-\d|原版\s*inc:\d|render\.c:\d+|ui_menu\.c:\d+"
     r"|rules\.c:\d+|main\.c\s*50\s*子|REVERSE_LOG|C\s*版\s*B01-")
+# ★ ROUND_68/93 D2-01 P1：补两类旧正则漏掉的逆向依据措辞
+#   - 原版段名 .rodata（原版 so 只读数据段 = 逆向产物；正向依据应为 spak_res 解包的
+#     datah XML / rulelay 文本，而非"原版 .rodata 真值"）
+#   - 正向 C 参考树的具体行号引用（jni_bridge.c:2707-2811 / layout.c:63-90）——
+#     行号级耦合会随 C 树改动漂移，属脆弱的"以兄弟实现行号为依据"
+#   两者对【源码】属来源溯源注释（保留可追溯性）→ 计为【溯源警告】不阻断；
+#   对【活跃规格文档】命中即阻断（拿逆向/兄弟实现行号当开发依据）。
+RE_TRACE = re.compile(r"\.rodata|[a-z_]+(?:\.c|\.h)[:：]\d{2,}")
 # ③ 空实现
 EMPTY_IMPL = re.compile(r"^\s*let _ = \w+;\s*$")
 
@@ -50,10 +58,16 @@ def scan():
     # ★ ROUND_17 P1-2：只有【历史记录类】文档豁免逆向溯源措辞；活跃规格文档
     #   （SPEC_* / GAME_DEV_GUIDELINE / UI_AUTONOMOUS_DESIGN / INDEX_FORWARD / CODE_STYLE）
     #   绝不能含"依据 0x… 反汇编"——否则是拿逆向当开发依据，必须阻断。
+    # ★ ROUND_93 D2-06 P1 收窄：旧清单把 RS_DELIVERY_CHECKLIST / AUDIT_CHECKLIST /
+    #   RUST_IDIOM_REFACTOR 等【活跃规范文档】也判为历史记录 → 它们含逆向依据注释
+    #   也不阻断 = 门禁假绿。历史记录仅保留真正"记录来源/演变"的文档；活跃规范
+    #   （SPEC_* / CODE_STYLE / GAME_DEV_GUIDELINE / INDEX_FORWARD / RS_DELIVERY_CHECKLIST）
+    #   一律不豁免，命中即阻断（与本文件顶部 §设计意图一致）。
     HISTORY_DOCS = {
         "EXPERIENCE_LOG.md", "ASSET_PROVENANCE.md", "BUSINESS_COVERAGE_MATRIX.md",
         "BUSINESS_RISK_LEDGER.md", "PIPELINE.md", "UI_COMPARE.md", "R-route_reversal.md",
-        "AUDIT_CHECKLIST.md", "RS_DELIVERY_CHECKLIST.md", "RUST_IDIOM_REFACTOR.md",
+        "AUDIT_LAYOUT_ALIGN.md",  # 审计台账：记录原版资源真值来源，非活跃开发基准
+        "AUDIT_CHECKLIST.md", "RUST_IDIOM_REFACTOR.md",
         "FUZZ_PENETRATION.md", "RUST_ANYTHING_POC.md", "FRIDA_DEVICE_PROBE.md",
         "REVERSE_ARTICLE_NOTES.md", "AUDIT_BUTTONS.md", "UI_SELF_DRAWN_AUDIT.md",
     }
@@ -79,6 +93,21 @@ def scan():
                         continue
                     kind = "历史记录（文档，不阻断）" if is_history_doc(f) else "逆向产物当决策依据"
                     hits.append((rel, i, kind, line.strip()[:100]))
+                elif RE_TRACE.search(line):
+                    # ★ ROUND_68/93：.rodata 段名 / 兄弟 C 树行号引用。
+                    #   关键区分——【拿它当决策依据】才违规；【记录原版资源真值来源】
+                    #   是可追溯性，不违规（AGENTS：原版 spak_res 解包资源是合法第一手依据；
+                    #   原版 .rodata 数据本质是打包前的原版资源，文档记其真值属溯源）。
+                    #   判据：同句含"以…为依据/基准/唯一真值/驱动实现/按此实现" → 阻断；
+                    #   否则（"记录/来源/实测/原版真值/…区"等）→ 溯源警告不阻断。
+                    decision = re.search(
+                        r"以.{0,20}(为依据|作依据|为基准|为唯一真值|作基准)"
+                        r"|驱动.{0,10}实现|据.{0,10}(实现|判定|否决)"
+                        r"|唯一事实源", line)
+                    if decision and base == DOCS and not is_history_doc(f):
+                        hits.append((rel, i, "活跃文档的逆向/行号依据", line.strip()[:100]))
+                    else:
+                        hits.append((rel, i, "溯源记录（不阻断）", line.strip()[:100]))
                 elif base == RUST and EMPTY_IMPL.match(line):
                     hits.append((rel, i, "空实现（控件画了内容丢弃）", line.strip()[:100]))
     return hits
@@ -86,11 +115,18 @@ def scan():
 
 def main():
     hits = scan()
-    # 只有代码的逆向依据 + 逆向路径引用 + 空实现阻断；文档历史记录仅警告
-    blocking = [h for h in hits if not h[2].startswith("历史记录")]
-    history = [h for h in hits if h[2].startswith("历史记录")]
+    # 只有代码的逆向依据 + 逆向路径引用 + 空实现 + 【活跃文档】逆向依据阻断；
+    # 历史文档记录 + 源码溯源注释（.rodata 段名 / 兄弟 C 树行号）仅警告。
+    blocking = [h for h in hits if not (h[2].startswith("历史记录")
+                                        or h[2].startswith("溯源记录"))]
+    history = [h for h in hits if h[2].startswith("历史记录")
+               or h[2].startswith("溯源记录")]
     if history:
-        print(f"! 文档历史溯源记录 {len(history)} 处（仅记录来源，非开发依据，不阻断）")
+        print(f"! 溯源记录（文档历史 / 源码来源注释，非开发依据，不阻断）{len(history)} 处")
+        for rel, ln, kind, txt in history[:12]:
+            print(f"     · {rel}:{ln}  {txt[:80]}")
+        if len(history) > 12:
+            print(f"     · … 另 {len(history)-12} 处")
     if not blocking:
         print("✓ 正向纯净度 PASS：正向代码无逆向依赖/逆向依据/空实现")
         return 0

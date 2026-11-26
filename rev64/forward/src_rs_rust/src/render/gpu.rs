@@ -194,11 +194,19 @@ impl GpuRenderer {
                 }
                 None => {
                     setprop("jq.gpu_surface", "surface_fail");
+                    // ★ ROUND_41 D4-01 P1 根治：旧实现只在 surface 创建成功时 store(true)，
+                    //   失败/降级路径保留上一局的旧值 → 跨 Activity 重建时 SURFACE_MODE 残留 true，
+                    //   `window` 字段用旧 ANativeWindow 指针（已销毁）→ UAF。
+                    //   修：每次 renderer 构造时【显式】写当前模式（成功=true，失败=false）。
+                    SURFACE_MODE.store(false, std::sync::atomic::Ordering::Release);
                     let (d, q) = create_wgpu_device()?;
                     (None, None, d, q, wgpu::TextureFormat::Rgba8Unorm)
                 }
             }
         } else {
+            // ★ ROUND_41 D4-01：无 surface（未 opt-in / win 为空）同样显式清零，
+            //   防上一局残留 true 导致 window 用已销毁 ANativeWindow 指针（UAF）。
+            SURFACE_MODE.store(false, std::sync::atomic::Ordering::Release);
             let (d, q) = create_wgpu_device()?;
             (None, None, d, q, wgpu::TextureFormat::Rgba8Unorm)
         };

@@ -109,7 +109,11 @@ def check_signature(apk):
     ks_sha = re.search(r'SHA256:\s*([0-9A-F:]{40,})', ks.stdout)
     apk_sha = re.search(r'SHA-256 digest:\s*([0-9a-f]{40,})', out)
     if not ks_sha or not apk_sha:
-        return True, 'scheme OK（证书指纹未取到，跳过比对）'
+        # ★ ROUND_58 D2-02 P1 根治：旧实现【取不到指纹就 return True】= 指纹比对
+        #   静默跳过 → 换成任意证书的 APK 也判 PASS（判据恒真，CODE_STYLE §9 第2型）。
+        #   修：取不到指纹 = 无法证明同一证书 → 判 FAIL（要求可复核）。
+        return False, ('证书指纹未取到，无法证明与 keystore 同一证书'
+                       '（keystore=%s apk=%s）' % (bool(ks_sha), bool(apk_sha)))
     norm = lambda s: s.replace(':', '').lower()
     if norm(ks_sha.group(1)) != norm(apk_sha.group(1)):
         return False, '证书指纹不匹配 keystore（APK=%s KS=%s）' % (apk_sha.group(1), ks_sha.group(1))

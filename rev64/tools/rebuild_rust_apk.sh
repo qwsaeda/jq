@@ -107,6 +107,16 @@ mv -f "$ALIGNED" "$OUTAPK"
 if ! apksigner verify --verbose "$OUTAPK" 2>&1 | grep -qE "Verified using v[0-9] scheme .*: true"; then
     log "★ 验签失败"; apksigner verify --verbose "$OUTAPK" 2>&1 | head -6; exit 1;
 fi
+# ★ ROUND_58 D2-03 P1 根治：旧判据只 grep【任一】scheme true 即过 → v2 被关也放行
+#   （对齐 AGENTS「重打包三件套」红线：v1+v2 双签，缺一不可）。
+#   修：分别断言 v1 与 v2 两行均为 true，缺任一即 FAIL。
+VERIFY_OUT=$(apksigner verify --verbose "$OUTAPK" 2>&1)
+for sch in v1 v2; do
+    if ! echo "$VERIFY_OUT" | grep -qE "Verified using $sch scheme .*: true"; then
+        log "★ 验签失败：$sch scheme 未验证通过（要求 v1+v2 双签）"
+        echo "$VERIFY_OUT" | head -8; exit 1;
+    fi
+done
 log "APK：$OUTAPK（$(du -h "$OUTAPK" | cut -f1)）+ 双签验证 PASS"
 
 # [5/6] 装机（设备可达时；--no-install 或设备不可达跳过）

@@ -106,7 +106,11 @@ PY
     $A shell am start -n "$PKG/com.qwsaeda.App" >/dev/null 2>&1
     sleep 10
     PID=$($A shell pidof "$PKG" | tr -d '\r')
-    [ -n "$PID" ] && log "PASS 进程存活 pid=$PID" || { log "FAIL 进程未存活"; return 1 2>/dev/null; }
+    # ★ ROUND_46 D10-02 P1 根治：此处在顶层 case 分支（:47 case "$CMD"），不在函数内，
+    #   `return 1` 触发 bash "can only `return` from a function or sourced script"
+    #   → 失败分支退出码被吞（return 失败后继续往下跑）→ "FAIL 进程未存活" 仍可能判 PASS。
+    #   修：顶层直接用 exit 1。
+    [ -n "$PID" ] && log "PASS 进程存活 pid=$PID" || { log "FAIL 进程未存活"; exit 1; }
     # 截图像素（直接 adb shell + python，不落临时文件依赖）
     $A shell screencap -p /sdcard/jq_rj.png >/dev/null 2>&1
     $A pull /sdcard/jq_rj.png /tmp/jq_rj.png >/dev/null 2>&1

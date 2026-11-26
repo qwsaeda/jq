@@ -22,7 +22,7 @@
 | `moves_since_eat` | i32 | ≥0 | 连续无吃子步数（和棋 70 阈值） |
 | `total_moves` | i32 | ≥0 | 总步数（和棋 1000 阈值） |
 | `mines_cleared[2]` | i32 | ≥0 | 暗棋工兵挖雷计数 [蓝,红] |
-| `pieces_left[2]` | i32 | ≥0 | 各方可动子数缓存（**增量扣减已废弃，由 refresh_movable_counts 全量重算**，对齐 C R7-A；Rust 当前不增量维护属对齐行为） |
+| `pieces_left[2]` | i32 | ≥0 | 各方剩余子数（开局 [25,25]；**Rust 当前不增量维护**，仅初值 + 终局判定参考；旧稿所称 `refresh_movable_counts` 全量重算函数在正向 crate 中【不存在】，系文档漂移，ROUND_82 D3-01 已更正） |
 
 **rank 编码还原**（`rank_of(cell)`）：
 - `rank ≤ 12`：原值
