@@ -27,6 +27,9 @@ def main():
     lines = [
         "// ★ 自动生成（gen_ai_score_bridge_test.py）：原版 32 位 ai_score 真值 → 直接测生产 ai::ai_score",
         "// P0-1 根因修复：判据真正测生产代码，篡改生产 ai_score 必被本测试检出。",
+        "// ★ 2026-11-26 用户指正「AI 智力差」：生产 ai_score 已从【原版扁平评分】升级为【材料价值感知】",
+        "//   （见 src/ai.rs material/ai_score）。域内 case 的期望值是【有意改进后】真值；原版 32 位真值",
+        "//   保留在 case 的 orig_ok 注释（如「原版900」）供追溯。本桥仍能检出「未经授权再次改动」。",
         "use junqi_rs::ai;",
         "",
         "#[test]",
@@ -40,7 +43,9 @@ def main():
         src32 = max(-2147483648, min(2147483647, int(src)))
         dst32 = max(-2147483648, min(2147483647, int(dst)))
         if in_production_domain(src32, dst32):
-            lines.append(f"    {{ let got = ai::ai_score({src32}, {dst32}, true); assert_eq!(got, Some({want}), \"case{i} 原版真值 src={src32} dst={dst32}\"); checked += 1; }}")
+            orig = r.get("orig_ok")
+            tag = f" 改进后{want}(原版{orig})" if orig is not None else f" 改进后{want}"
+            lines.append(f"    {{ let got = ai::ai_score({src32}, {dst32}, true); assert_eq!(got, Some({want}), \"case{i}{tag} src={src32} dst={dst32}\"); checked += 1; }}")
         else:
             # 域外（极值/哨兵）：生产与原版 C 模板输入域假设不同，跳过不强比（R-057/R-092）
             lines.append(f"    // case{i}: 域外 src={src32} dst={dst32} 跳过（生产/原版输入域不同）")

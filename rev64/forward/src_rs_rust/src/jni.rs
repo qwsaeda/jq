@@ -173,6 +173,8 @@ mod android_impl {
     }
     static G_FX_CAPTURE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(FX_NONE);
     static G_FX_MUTUAL_FROM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(FX_NONE);
+    /// ★ 2026-11-26 被吃子揭示身份（低 16 位 cell / 中 8 位 rank / 高 8 位 side_raw）
+    pub(crate) static G_FX_CAPTURE_PIECE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0xFFFF_FFFF);
     static G_FX_FLIP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(FX_NONE);
     static G_FX_AI_FLIP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(FX_NONE);
     #[inline]
@@ -217,16 +219,34 @@ mod android_impl {
     fn fx_ai_flip(cell: usize) {
         G_FX_AI_FLIP.store(pack_fx(cell, fx_now_ms()), std::sync::atomic::Ordering::Release);
     }
+    /// ★ 2026-11-26 被吃子揭示打点（治"无故棋子消失"观感）：吃子动画期间把被吃子【正面】
+    ///   画出渐缩。rank/side 是被吃子身份（side_raw：0=蓝/1=红，被吃子必为攻击方对家）。
+    #[inline]
+    fn fx_capture_piece(cell: usize, rank: u8, side_raw: u8) {
+        let v = ((cell as u64) << 16) | ((rank as u64) << 8) | (side_raw as u64);
+        G_FX_CAPTURE_PIECE.store(v, std::sync::atomic::Ordering::Release);
+    }
 
     /// 走子成功后统一的反馈打点——玩家步 / AI 步 / 测试钩子共用同一真值，杜绝某条路径漏判。
     /// 规则依据见 `Ev::is_capture()`：只有消灭棋子的四类动作画吃子环；
     /// 其中炸弹同归与同级互杀会让【落点也为空】，此时起点格一起亮 = 双方同归于尽。
+    /// ★ 2026-11-26：`before` 为动作前快照（调用方有），据此读被吃子身份做揭示。
     #[inline]
-    fn record_move_fx(st: &State, from: usize, to: usize, ev: crate::state::Ev) {
+    pub(crate) fn record_move_fx(before: &State, st: &State, from: usize, to: usize, ev: crate::state::Ev) {
         if ev.is_capture() {
             fx_capture(to);
             if st.cells[to].is_empty() {
                 fx_mutual_from(from);
+            }
+            // ★ 被吃子揭示：防守方（before.cells[to]）被消灭时（Eat/Bomb/Flag，非 Dead——
+            //   Dead 时防守方存活），若它原本是背面（暗棋未翻），揭示它正面。
+            //   被吃子必为攻击方（before.cells[from].side）对家。
+            if matches!(ev, crate::state::Ev::Eat | crate::state::Ev::Bomb | crate::state::Ev::Flag) {
+                let victim = &before.cells[to];
+                if !victim.is_empty() && !victim.revealed {
+                    let attacker_side = before.cells[from].side;
+                    fx_capture_piece(to, crate::state::rank_of(victim).0, attacker_side.opposite().to_raw());
+                }
             }
         }
     }
@@ -417,9 +437,10 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
                 st.cells[30] = Cell { rank: crate::state::Rank(5),
                     side: crate::state::SIDE_RED, revealed: true };
                 st.turn = crate::state::SIDE_BLUE;
+                let before = st.clone(); // ★ 2026-11-26 record_move_fx 需动作前快照（被吃子身份）
                 match crate::rules::try_move(st, 25, 30) {
                     Ok(ev) => {
-                        record_move_fx(st, 25, 30, ev);
+                        record_move_fx(&before, st, 25, 30, ev);
                         format!("ok ev={:?} from_empty={} to_empty={}", ev,
                             st.cells[25].is_empty(), st.cells[30].is_empty())
                     }
@@ -620,6 +641,10 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
             ai_flip_cell: { let (c, _m) = unpack_fx(G_FX_AI_FLIP.load(std::sync::atomic::Ordering::Acquire)); c },
             ai_flip_ms: { let (_c, m) = unpack_fx(G_FX_AI_FLIP.load(std::sync::atomic::Ordering::Acquire)); m },
             pending_cell: with_lock(|_st, u, _c| u.pending()),
+            // ★ 2026-11-26 被吃子揭示（治"无故棋子消失"观感）：读 G_FX_CAPTURE_PIECE 身份
+            capture_piece_cell: { let v = G_FX_CAPTURE_PIECE.load(std::sync::atomic::Ordering::Acquire); if v == 0xFFFF_FFFF { None } else { Some((v >> 16) as usize) } },
+            capture_piece_rank: { let v = G_FX_CAPTURE_PIECE.load(std::sync::atomic::Ordering::Acquire); ((v >> 8) & 0xFF) as u8 },
+            capture_piece_side: { let v = G_FX_CAPTURE_PIECE.load(std::sync::atomic::Ordering::Acquire); (v & 0xFF) as u8 },
             sound_on,
             btn_sound_on,
             volume,
@@ -830,7 +855,7 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
                     cnt.record(ev);
                     g.rp.record(mv.from, mv.to, false); // ★ F2 AI 走子步
                     // ★ 只在真吃子时打点（旧版每次走子都打 → 空移也画吃子环，用户误读为棋子消失）
-                    record_move_fx(st, mv.from, mv.to, ev);
+                    record_move_fx(&before, st, mv.from, mv.to, ev);
                     ev_out = Some(ev);
                     inv_check(&before, st, "ai", "move");
                 }
@@ -890,7 +915,7 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
                     Ok(e) => {
                         cnt.record(e); g.rp.record(from, cell, false);
                         // ★ 只在真吃子时打点（旧版每次走子都打 → 空移也画吃子环，用户误读为棋子消失）
-                        record_move_fx(st, from, cell, e);
+                        record_move_fx(&before, st, from, cell, e);
                         G_MOVES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                         crate::log::setprop("jq.move", &format!("{:?}", e));
                         crate::log::info(&format!("AI_RHYTHM player ms={}", fx_now_ms()));

@@ -1,5 +1,8 @@
 // ★ 自动生成（gen_ai_score_bridge_test.py）：原版 32 位 ai_score 真值 → 直接测生产 ai::ai_score
 // P0-1 根因修复：判据真正测生产代码，篡改生产 ai_score 必被本测试检出。
+// ★ 2026-11-26 用户指正「AI 智力差」：生产 ai_score 已从【原版扁平评分】升级为【材料价值感知】
+//   （见 src/ai.rs material/ai_score）。域内 case 的期望值是【有意改进后】真值；原版 32 位真值
+//   保留在 case 的 orig_ok 注释（如「原版900」）供追溯。本桥仍能检出「未经授权再次改动」。
 use junqi_rs::ai;
 
 #[test]
@@ -50,10 +53,10 @@ fn ai_score_matches_original_recorded_cases() {
     fork += 1;
     // case21: 域外 src=-100 dst=-1 跳过（生产/原版输入域不同）
     fork += 1;
-    { let got = ai::ai_score(2, 2, true); assert_eq!(got, Some(900), "case22 原版真值 src=2 dst=2"); checked += 1; }
+    { let got = ai::ai_score(2, 2, true); assert_eq!(got, Some(1), "case22 改进后1(原版900) src=2 dst=2"); checked += 1; }
     // case23: 域外 src=255 dst=42 跳过（生产/原版输入域不同）
     fork += 1;
-    { let got = ai::ai_score(1, 7, true); assert_eq!(got, Some(1000), "case24 原版真值 src=1 dst=7"); checked += 1; }
+    { let got = ai::ai_score(1, 7, true); assert_eq!(got, Some(80), "case24 改进后80(原版1000) src=1 dst=7"); checked += 1; }
     // case25: 域外 src=2 dst=42 跳过（生产/原版输入域不同）
     fork += 1;
     // case26: 域外 src=42 dst=42 跳过（生产/原版输入域不同）
@@ -96,7 +99,7 @@ fn ai_score_matches_original_recorded_cases() {
     fork += 1;
     // case45: 域外 src=-2147483648 dst=0 跳过（生产/原版输入域不同）
     fork += 1;
-    { let got = ai::ai_score(1, 1, true); assert_eq!(got, Some(900), "case46 原版真值 src=1 dst=1"); checked += 1; }
+    { let got = ai::ai_score(1, 1, true); assert_eq!(got, Some(1), "case46 改进后1(原版900) src=1 dst=1"); checked += 1; }
     // case47: 域外 src=42 dst=-1 跳过（生产/原版输入域不同）
     fork += 1;
     // case48: 域外 src=255 dst=-1 跳过（生产/原版输入域不同）
@@ -121,7 +124,7 @@ fn ai_score_matches_original_recorded_cases() {
     fork += 1;
     // case58: 域外 src=-2147483648 dst=-2147483648 跳过（生产/原版输入域不同）
     fork += 1;
-    { let got = ai::ai_score(7, 2, true); assert_eq!(got, Some(1), "case59 原版真值 src=7 dst=2"); checked += 1; }
+    { let got = ai::ai_score(7, 2, true); assert_eq!(got, Some(-300), "case59 改进后-300(原版1) src=7 dst=2"); checked += 1; }
     // case60: 域外 src=42 dst=100 跳过（生产/原版输入域不同）
     fork += 1;
     // case61: 域外 src=-100 dst=1 跳过（生产/原版输入域不同）
@@ -142,7 +145,7 @@ fn ai_score_matches_original_recorded_cases() {
     fork += 1;
     // case69: 域外 src=7 dst=-100 跳过（生产/原版输入域不同）
     fork += 1;
-    { let got = ai::ai_score(7, 7, true); assert_eq!(got, Some(900), "case70 原版真值 src=7 dst=7"); checked += 1; }
+    { let got = ai::ai_score(7, 7, true); assert_eq!(got, Some(1), "case70 改进后1(原版900) src=7 dst=7"); checked += 1; }
     // case71: 域外 src=0 dst=1 跳过（生产/原版输入域不同）
     fork += 1;
     // case72: 域外 src=100 dst=2147483647 跳过（生产/原版输入域不同）
@@ -161,7 +164,7 @@ fn ai_score_matches_original_recorded_cases() {
     fork += 1;
     // case79: 域外 src=-2147483648 dst=7 跳过（生产/原版输入域不同）
     fork += 1;
-    { let got = ai::ai_score(2, 7, true); assert_eq!(got, Some(1000), "case80 原版真值 src=2 dst=7"); checked += 1; }
+    { let got = ai::ai_score(2, 7, true); assert_eq!(got, Some(96), "case80 改进后96(原版1000) src=2 dst=7"); checked += 1; }
     // case81: 域外 src=2147483647 dst=-2147483648 跳过（生产/原版输入域不同）
     fork += 1;
     // case82: 域外 src=2147483647 dst=-100 跳过（生产/原版输入域不同）
@@ -204,7 +207,7 @@ fn ai_score_matches_original_recorded_cases() {
     fork += 1;
     // case101: 域外 src=42 dst=0 跳过（生产/原版输入域不同）
     fork += 1;
-    { let got = ai::ai_score(7, 1, true); assert_eq!(got, Some(1), "case102 原版真值 src=7 dst=1"); checked += 1; }
+    { let got = ai::ai_score(7, 1, true); assert_eq!(got, Some(-300), "case102 改进后-300(原版1) src=7 dst=1"); checked += 1; }
     // case103: 域外 src=-100 dst=0 跳过（生产/原版输入域不同）
     fork += 1;
     // case104: 域外 src=2147483647 dst=1 跳过（生产/原版输入域不同）
@@ -219,7 +222,7 @@ fn ai_score_matches_original_recorded_cases() {
     fork += 1;
     // case109: 域外 src=100 dst=7 跳过（生产/原版输入域不同）
     fork += 1;
-    { let got = ai::ai_score(1, 2, true); assert_eq!(got, Some(1000), "case110 原版真值 src=1 dst=2"); checked += 1; }
+    { let got = ai::ai_score(1, 2, true); assert_eq!(got, Some(240), "case110 改进后240(原版1000) src=1 dst=2"); checked += 1; }
     // case111: 域外 src=2147483647 dst=42 跳过（生产/原版输入域不同）
     fork += 1;
     // case112: 域外 src=100 dst=255 跳过（生产/原版输入域不同）
@@ -230,11 +233,11 @@ fn ai_score_matches_original_recorded_cases() {
     fork += 1;
     // case115: 域外 src=100 dst=-100 跳过（生产/原版输入域不同）
     fork += 1;
-    { let got = ai::ai_score(1, 0, true); assert_eq!(got, Some(2), "case116 原版真值 src=1 dst=0"); checked += 1; }
-    { let got = ai::ai_score(2, 1, true); assert_eq!(got, Some(1), "case117 原版真值 src=2 dst=1"); checked += 1; }
+    { let got = ai::ai_score(1, 0, true); assert_eq!(got, Some(2), "case116 改进后2 src=1 dst=0"); checked += 1; }
+    { let got = ai::ai_score(2, 1, true); assert_eq!(got, Some(-300), "case117 改进后-300(原版1) src=2 dst=1"); checked += 1; }
     // case118: 域外 src=2 dst=-2147483648 跳过（生产/原版输入域不同）
     fork += 1;
-    { let got = ai::ai_score(7, 0, true); assert_eq!(got, Some(2), "case119 原版真值 src=7 dst=0"); checked += 1; }
+    { let got = ai::ai_score(7, 0, true); assert_eq!(got, Some(2), "case119 改进后2 src=7 dst=0"); checked += 1; }
     // case120: 域外 src=2147483647 dst=7 跳过（生产/原版输入域不同）
     fork += 1;
     // case121: 域外 src=100 dst=-1 跳过（生产/原版输入域不同）
@@ -255,7 +258,7 @@ fn ai_score_matches_original_recorded_cases() {
     fork += 1;
     // case129: 域外 src=-100 dst=7 跳过（生产/原版输入域不同）
     fork += 1;
-    { let got = ai::ai_score(2, 0, true); assert_eq!(got, Some(2), "case130 原版真值 src=2 dst=0"); checked += 1; }
+    { let got = ai::ai_score(2, 0, true); assert_eq!(got, Some(2), "case130 改进后2 src=2 dst=0"); checked += 1; }
     // case131: 域外 src=255 dst=0 跳过（生产/原版输入域不同）
     fork += 1;
     // case132: 域外 src=2147483647 dst=100 跳过（生产/原版输入域不同）

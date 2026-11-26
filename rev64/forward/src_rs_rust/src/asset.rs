@@ -99,6 +99,13 @@ pub struct UiFx {
     /// ★ 被缓冲的玩家输入格（AI 回合内点击，等我方回合执行）。
     ///   画成选中框 = "这次点击已登记，轮到我方就执行"，杜绝"点了没反应"。
     pub pending_cell: Option<usize>,
+    /// ★ 2026-11-26 被吃子揭示（治"无故棋子消失"观感）：当被吃子原本是背面（暗棋未翻），
+    ///   吃子动画期间把它【正面】画出渐隐，让玩家看到自己吃掉了什么（旧版背面直接消失，
+    ///   玩家不知道发生了啥 = 误读为"棋子凭空消失"）。capture_piece_cell 与 FX_CAPTURE 的
+    ///   cell 配对；rank/side 是被吃子正面身份。
+    pub capture_piece_cell: Option<usize>,
+    pub capture_piece_rank: u8,
+    pub capture_piece_side: u8,
     /// ★ 声音设置面板三控件状态（datah_001 Sound/BtnSound/Volume）——渲染据此画开关状态+滑块位置
     pub sound_on: bool,
     pub btn_sound_on: bool,
@@ -122,6 +129,14 @@ static FX_MUTUAL_FROM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU
 static FX_FLIP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(FX_NONE);
 static FX_AI_FLIP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(FX_NONE);
 static FX_PENDING: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+/// ★ 2026-11-26 被吃子揭示身份：低 16 位 cell，中 8 位 rank，高 8 位 side(raw)。
+///   与 FX_CAPTURE 同帧写入（cell 配对），渲染在吃子动画期间画被吃子正面渐隐。
+///   0xFFFF_FFFF = 无（cell=-1 哨兵）。
+#[inline]
+fn pack_capture_piece(cell: usize, rank: u8, side: u8) -> u64 {
+    ((cell as u64) << 16) | ((rank as u64) << 8) | (side as u64)
+}
+static FX_CAPTURE_PIECE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0xFFFF_FFFF);
 /// ★ 声音设置三控件状态（datah_001）：总静音开关 / 按键声音开关 / 音量 0-100
 static FX_SOUND_ON: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
 static FX_BTN_SOUND_ON: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
@@ -137,6 +152,9 @@ pub fn set_ui_fx(fx: UiFx) {
     FX_FLIP.store(pack_fx(fx.flip_cell, fx.flip_ms), Relaxed);
     FX_AI_FLIP.store(pack_fx(fx.ai_flip_cell, fx.ai_flip_ms), Relaxed);
     FX_PENDING.store(fx.pending_cell.map(|v| v as i32).unwrap_or(-1), Relaxed);
+    FX_CAPTURE_PIECE.store(
+        fx.capture_piece_cell.map(|c| pack_capture_piece(c, fx.capture_piece_rank, fx.capture_piece_side)).unwrap_or(0xFFFF_FFFF),
+        Relaxed);
     FX_SOUND_ON.store(if fx.sound_on { 1 } else { 0 }, Relaxed);
     FX_BTN_SOUND_ON.store(if fx.btn_sound_on { 1 } else { 0 }, Relaxed);
     FX_VOLUME.store(fx.volume.min(100), Relaxed);
@@ -174,6 +192,16 @@ fn ui_anim(cell: usize, packed: &std::sync::atomic::AtomicU64) -> Option<f32> {
     const WINDOW_MS: u32 = 320;
     if dt >= WINDOW_MS { return None; }
     Some(1.0 - dt as f32 / WINDOW_MS as f32)
+}
+
+/// 当前吃子动画窗口内，指定格是否有被吃子揭示（治"无故棋子消失"观感）。
+/// 返回被吃子正面 (rank, side_raw)；仅当 FX_CAPTURE_PIECE 的 cell 与本格配对时返回。
+#[inline]
+fn capture_piece_at(cell: usize) -> Option<(u8, u8)> {
+    let v = FX_CAPTURE_PIECE.load(std::sync::atomic::Ordering::Relaxed);
+    if v == 0xFFFF_FFFF { return None; }
+    if ((v >> 16) as usize) != cell { return None; }
+    Some((((v >> 8) & 0xFF) as u8, (v & 0xFF) as u8))
 }
 
 /// 绘制目标抽象：CPU 像素合成器 / GPU quad 收集器都实现它。
@@ -656,6 +684,23 @@ mod imp {
                             t.fill(ex0, ey0 + eh - e, ew, e, glow);
                             t.fill(ex0, ey0, e, eh, glow);
                             t.fill(ex0 + ew - e, ey0, e, eh, glow);
+                            // ★ 2026-11-26 被吃子揭示（治"无故棋子消失"观感）：把被吃子【正面】
+                            //   画出渐缩——暗棋下被吃的背面子不再"凭空消失"，玩家能看到自己
+                            //   吃掉的是 rank 几（旧版背面直接消失 → 不知发生啥 = 误读为 bug）。
+                            //   由大到小渐缩（收尾消失），正面身份来自 FX_CAPTURE_PIECE。
+                            if let Some((vrank, vside)) = super::capture_piece_at(cell_idx) {
+                                let vbase: [u8; 3] = if vside == 1 { [222, 132, 51] } else { [82, 137, 179] };
+                                let vr = (vrank as usize).saturating_sub(1).min(11);
+                                let vsc = vr % 4;
+                                let vsub = vr / 4;
+                                let vsr = if vside == 1 { vsub } else { 3 + vsub };
+                                let vcell_w = (aw / 4) as usize;
+                                let vcell_h = (ah / 7) as usize;
+                                let shrink = 0.45 + 0.55 * a; // 由大到小渐缩
+                                let vpw = ((pw as f32) * shrink).max(2.0) as usize;
+                                let vph = ((ph as f32) * shrink).max(2.0) as usize;
+                                t.piece(false, vsc, vsr, vcell_w, vcell_h, vcell_h, cx, cy, vpw, vph, vbase);
+                            }
                         }
                         // ★ 同归起点格（2026-11-25"连长凭空消失"根治）：
                         //   炸弹同归 / 同级互杀时两格全空，起点格也要亮，
@@ -1139,6 +1184,25 @@ mod ui_fx_tests {
         assert_eq!((p2 >> 32) as u32, 5, "ms 回绕低 32 位保真");
     }
 
+    // ★ 2026-11-26 被吃子揭示（治"无故棋子消失"观感）打包/读回回归：
+    //   pack_capture_piece(cell,rank,side) → capture_piece_at(cell) 必须还原 (rank,side)，
+    //   且仅 cell 配对时返回；无关格返回 None；0xFFFF_FFFF（无）返回 None。
+    #[test]
+    fn pack_capture_piece_roundtrip() {
+        let packed = pack_capture_piece(30, 8, 0); // cell30 排长 蓝
+        FX_CAPTURE_PIECE.store(packed, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(capture_piece_at(30), Some((8, 0)), "cell30 揭示 (rank8,side蓝)");
+        assert_eq!(capture_piece_at(29), None, "无关格不揭示");
+        assert_eq!(capture_piece_at(31), None, "无关格不揭示");
+        // 无揭示（0xFFFF_FFFF）→ None
+        FX_CAPTURE_PIECE.store(0xFFFF_FFFF, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(capture_piece_at(30), None, "无揭示 → None");
+        // 红方 side=1 保真
+        FX_CAPTURE_PIECE.store(pack_capture_piece(55, 3, 1), std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(capture_piece_at(55), Some((3, 1)), "cell55 揭示 (rank3,side红)");
+        FX_CAPTURE_PIECE.store(0xFFFF_FFFF, std::sync::atomic::Ordering::Relaxed);
+    }
+
     fn compose_with(fx: UiFx) -> Vec<u8> {
         set_ui_fx(fx);
         let st = crate::gametest::make_flip_layout();
@@ -1170,6 +1234,7 @@ mod ui_fx_tests {
         let fx = UiFx { capture_cell: Some(0), capture_ms: now, flip_cell: Some(1), flip_ms: now, sel: None,
                         ai_flip_cell: None, ai_flip_ms: 0, pending_cell: None,
                         mutual_from_cell: None, mutual_from_ms: 0,
+                        capture_piece_cell: None, capture_piece_rank: 0, capture_piece_side: 0,
                         sound_on: true, btn_sound_on: true, volume: 100 };
         let anim = compose_with(fx);
         let diff = base.iter().zip(anim.iter()).filter(|(a, b)| a != b).count();

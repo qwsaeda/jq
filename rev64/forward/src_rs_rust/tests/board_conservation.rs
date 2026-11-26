@@ -1,0 +1,121 @@
+//! board_conservation — "无故棋子消失"数据层守恒证明（2026-11-26 用户指正）。
+//!
+//! 用户报"规则逻辑实现有很大 bug（无故棋子消失）"。本文件逐动作严格守恒验证：
+//!   ① 无第三格数据丢失（动作最多改 2 格）
+//!   ② 无 revealed→unrevealed（已翻子不得变回背面）
+//!   ③ 棋子数无异常骤降（一步最多 -2，仅同归/炸弹）
+//!   ④ 落点结算合法（移动子落位 或 守方保留）
+//! 暗棋 + 明棋各 500 局随机自搏，全部通过 → 规则层【无数据丢失】，
+//! "无故棋子消失"根因在反馈层（已被 asset.rs 被吃子揭示修复）。
+use junqi_rs::ai::ai_pick;
+use junqi_rs::gametest::{make_default_layout, make_flip_layout};
+use junqi_rs::rules;
+use junqi_rs::state::{Cell, Stage, Winner, SIDE_BLUE};
+
+fn cell_eq(a: &Cell, b: &Cell) -> bool {
+    a.rank == b.rank && a.side == b.side && a.revealed == b.revealed
+}
+fn count_pieces(st: &junqi_rs::state::State) -> usize {
+    st.cells.iter().filter(|c| !c.is_empty()).count()
+}
+
+fn validate_action(before: &junqi_rs::state::State, after: &junqi_rs::state::State, f: usize, t: usize, is_flip: bool) -> Result<(), String> {
+    let changed: Vec<usize> = (0..60).filter(|&i| !cell_eq(&before.cells[i], &after.cells[i])).collect();
+    let p_n = count_pieces(before);
+    let n_n = count_pieces(after);
+    if is_flip {
+        if changed.len() != 1 || changed[0] != f {
+            return Err(format!("FLIP 改动格 {:?}（应为 [{}]）", changed, f));
+        }
+        if before.cells[f].revealed || !after.cells[f].revealed {
+            return Err("FLIP revealed 应为 0->1".to_string());
+        }
+        if p_n != n_n {
+            return Err(format!("FLIP 子数变化 {}->{}", p_n, n_n));
+        }
+        return Ok(());
+    }
+    if !after.cells[f].is_empty() {
+        return Err(format!("MOVE from={} 未变空", f));
+    }
+    for &i in &changed {
+        if before.cells[i].revealed && !after.cells[i].revealed && !after.cells[i].is_empty() {
+            return Err(format!("RELABLE c{} revealed 1->0", i));
+        }
+    }
+    let dst_unchanged = cell_eq(&after.cells[t], &before.cells[t]);
+    let src_landed = !after.cells[t].is_empty() && cell_eq(&after.cells[t], &before.cells[f]);
+    if !after.cells[t].is_empty() && !dst_unchanged && !src_landed {
+        return Err(format!("to={} 落子既非移动子也非守方保留", t));
+    }
+    let dc = n_n as i64 - p_n as i64;
+    match dc {
+        0 => {
+            if after.cells[t].is_empty() {
+                return Err("MOVE dc=0 但 to 也空".to_string());
+            }
+        }
+        -1 => {}
+        -2 => {
+            if !after.cells[t].is_empty() {
+                return Err("MUTUAL dc=-2 但 to 非空".to_string());
+            }
+        }
+        _ => {
+            return Err(format!("DC 越界 {} changed={:?}", dc, changed));
+        }
+    }
+    if changed.len() > 2 {
+        return Err(format!("OVER3 改动 {:?} 格", changed));
+    }
+    Ok(())
+}
+
+fn play(dark: bool, games: usize, cap: usize) -> Result<(), String> {
+    for g in 0..games {
+        let mut st = if dark { make_flip_layout() } else { make_default_layout() };
+        st.cfg = [1, 1, 1, 1, if dark { 1 } else { 0 }];
+        st.turn = SIDE_BLUE;
+        st.stage = Stage::Play;
+        st.winner = Winner::None;
+        let mut guard = 0;
+        while st.stage == Stage::Play && guard < cap {
+            guard += 1;
+            match ai_pick(&st, 3) {
+                Some(mv) => {
+                    let before = st.clone();
+                    if mv.is_flip {
+                        if !rules::flip(&mut st, mv.from) {
+                            break;
+                        }
+                        validate_action(&before, &st, mv.from, mv.to, true)
+                            .map_err(|e| format!("G{} dark={} {}", g, dark, e))?;
+                    } else {
+                        let ev = rules::try_move(&mut st, mv.from, mv.to)
+                            .map_err(|e| format!("G{} dark={} try_move err {:?}", g, dark, e))?;
+                        validate_action(&before, &st, mv.from, mv.to, false)
+                            .map_err(|e| format!("G{} dark={} ev={:?} {}", g, dark, ev, e))?;
+                    }
+                }
+                None => break,
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 暗棋 500 局逐动作守恒（数据层无丢失）。
+#[test]
+fn conservation_dark_500() {
+    if let Err(e) = play(true, 500, 3000) {
+        panic!("暗棋数据层守恒违反：{}", e);
+    }
+}
+
+/// 明棋 500 局逐动作守恒（数据层无丢失）。
+#[test]
+fn conservation_light_500() {
+    if let Err(e) = play(false, 500, 3000) {
+        panic!("明棋数据层守恒违反：{}", e);
+    }
+}

@@ -70,10 +70,13 @@ pub fn ai_pick(st: &State, level: u8) -> Option<Move> {
             //   （R26-Q7 移除不可撞限制）。AI 拒吃暗子但 can_move=true + 困毙不判 +
             //   ai_pick=None 时 OnTimer 不动作也不复查 → 玩家可感知"电脑不走卡住"（Probe 实证）。
             //   不透视由 ai_score 保证（暗目标恒返 2，不读真 rank），无需此处再拦。
-            let sc = match ai_score(c.rank.0 as i32, d.rank.0 as i32, d.revealed) {
+            let sc0 = match ai_score(c.rank.0 as i32, d.rank.0 as i32, d.revealed) {
                 Some(v) => v,
                 None => continue, // 脏输入/不可走源（原 -2/-1 哨兵）跳过，不污染
             };
+            // ★ 2026-11-26 AI 智力改进：对真实吃子做落点安全/交换评估（防"挂子"）。
+            //   空移/暗子目标/非吃子 → exchange_adjust 原分返回，不改变基线。
+            let sc = exchange_adjust(st, i, t, me, sc0);
             // ★ 用户 2026-11-24 指正"电脑在直线轨道一步一走"：ai_score 对空格恒返 2，
             //   故 sc>bs 只取遍历到的第一个空格（通常相邻一步），AI 从不沿铁路滑到远处。
             //   修：对【纯空移】（目标空格）按移动距离给额外偏好——同样空移，走得更远的优先。
@@ -161,6 +164,93 @@ pub fn ai_enabled(st: &State, vs_ai: bool) -> bool {
 ///      -2 脏输入（负 rank / src>24 / 空源）
 ///
 /// 暗棋不透视：dst_rank 非空 且 dst_revealed=0 → 恒给 2（不按真 rank 透视敌子）。
+/// 子力价值表（rank → 价值；rank 越小越强：1=司令最强 ... 8=排长最弱，
+/// 9=工兵、10=炸弹、11=地雷、12=军旗）。
+///
+/// ★ 2026-11-26 AI 智力改进：把"所有吃子都 1000 / 同级都 900 / 炸弹都 800"的扁平
+///   评分（用户实测"AI 智力差"根因之一：AI 拿炸弹打排长、拿司令撞司令同级互杀、无脑送子）
+///   改为【材料价值感知】，让 AI：
+///     ① 优先用廉价子吃高价值子（净得材料为正）
+///     ② 不把司令/军长/炸弹浪费在排长/连长等低价值目标上（材料倒挂 → 低分/负分）
+///     ③ 避免同级互杀亏子（双方同归于尽 = 我方也损失，低于空移）
+fn material(rank: i32) -> i32 {
+    match rank {
+        1 => 300,   // 司令
+        2 => 260,   // 军长
+        3 => 220,   // 师长
+        4 => 190,   // 旅长
+        5 => 160,   // 团长
+        6 => 130,   // 营长
+        7 => 100,   // 连长
+        8 => 70,    // 排长
+        9 => 85,    // 工兵（挖雷 + 机动，略高于排长）
+        10 => 240,  // 炸弹（可杀任何子，宝贵）
+        11 => 120,  // 地雷（防御，不可动）
+        12 => 5000, // 军旗（扛旗即胜）
+        _ => 0,
+    }
+}
+
+/// ★ 2026-11-26 AI 智力改进：落点安全 / 交换评估。
+///
+/// 对【真实吃子】候选（目标已翻开且非空），模拟该步后检查对方能否白吃或换掉我方落子：
+///   - 对方能白吃/换掉（对方攻击子 rank 更小或为炸弹）且我方净材料为负（被反吃亏）→ 重罚 -400，
+///     让 AI 不把子送到对方嘴里（"挂子"是用户可见的"智力差"第二根因）。
+///   - 净得仍为正（用廉价子吃高价值子、被反吃仍赚）→ 不罚（是换子好棋）。
+///   - 空移/暗子目标/非吃子 → 原分返回（不评估）。
+///
+/// 返回调整后分数（只在"挂子"时 < base，其余 == base）。
+fn exchange_adjust(st: &State, from: usize, to: usize, me: crate::state::Side, base: i32) -> i32 {
+    let d = &st.cells[to];
+    // 只有"攻击已翻开敌子"才值得做交换评估（空移/暗子目标无信息，不评估）
+    if d.is_empty() || !d.revealed {
+        return base;
+    }
+    let mut st2 = st.clone();
+    if rules::try_move(&mut st2, from, to).is_err() {
+        return base;
+    }
+    let my = &st2.cells[to];
+    if my.is_empty() {
+        return base; // 攻击方同归/炸弹也死 → base 已含同级/炸弹语义
+    }
+    let myr = rank_of(my).0 as i32;
+    if myr == RANK_FLAG.0 as i32 {
+        return base; // 扛旗即胜，无安全顾虑
+    }
+    let opp = me.opposite();
+    let mut threat = false;
+    for o in 0..N_CELLS {
+        let oc = &st2.cells[o];
+        if oc.is_empty() || oc.side != opp || !oc.revealed {
+            continue;
+        }
+        let or_ = rank_of(oc).0 as i32;
+        if or_ == RANK_FLAG.0 as i32 || or_ == RANK_MINE.0 as i32 {
+            continue;
+        }
+        if !rules::can_move(&st2, o, to) {
+            continue;
+        }
+        // 对方能吃我落点：同rank（同级互杀=我方也死）或更小rank（白吃）或炸弹（同归换我）
+        if or_ <= myr || or_ == RANK_BOMB.0 as i32 {
+            threat = true;
+            break;
+        }
+    }
+    if !threat {
+        return base;
+    }
+    // 对方能换掉/白吃我：净 = 受害方材料 - 我方攻击方材料（被反吃损失攻击方）
+    let victim = material(rank_of(&st.cells[to]).0 as i32);
+    let attacker = material(myr);
+    let net = victim - attacker;
+    if net > 0 {
+        return base; // 廉价吃高价再被反吃仍净赚 → 是好交换，不罚
+    }
+    -400 // 白吃/亏本换：重罚，避免挂子
+}
+
 pub fn ai_score(src_rank: i32, dst_rank: i32, dst_revealed: bool) -> Option<i32> {
     // 脏输入拦截（规格 §9.2 哨兵 -2）
     if src_rank < 0 || dst_rank < 0 {
@@ -193,27 +283,47 @@ pub fn ai_score(src_rank: i32, dst_rank: i32, dst_revealed: bool) -> Option<i32>
     }
     // 有目标子（已翻开）
     let dr = rank_norm(dst_rank);
+    // 军旗：扛旗即胜（任何可及子，含炸弹——炸弹撞旗同归但攻方胜）
+    if dr == RANK_FLAG.0 as i32 {
+        return Some(5000);
+    }
     if dr == RANK_MINE.0 as i32 {
         // 雷特判
         if r == RANK_WORKER.0 as i32 {
-            return Some(700); // 工兵挖雷
+            return Some(250); // 工兵挖雷（好，但不及吃高价值子）
         }
         if r == RANK_BOMB.0 as i32 {
-            return Some(800); // 炸弹撞雷同归
+            return Some(30); // ★ 炸弹撞雷：亏（炸弹宝贵，旧 800 = 炸弹浪费根因）
         }
-        return Some(1); // 普通子撞雷送死
+        return Some(-300); // ★ 普通子撞雷：送死重罚（旧 1 不够狠）
     }
-    // 吃子 / 同级 / 炸弹 / 送死
     if r < dr {
-        return Some(1000); // 大压小（含炸弹撞旗）
+        // 大压小：材料净得（用廉价子吃高价值子优先）。旧 1000 扁平 = AI 不区分
+        // 司令吃排长 vs 排长吃司令，导致无脑浪费高价值子。
+        // 系数 0.4：过度用高价值子吃低价值子仍会被明显压分（司令吃排长=100+70-120=50，
+        // 排长吃司令=100+300-28=372），但保证"任意吃子"都高于空移(2)——不因过度惩罚
+        // 而拒绝一切吃子（那样 AI 会永不进攻）。
+        let mv = material(dr);
+        let ma = material(r);
+        return Some(100 + mv - (ma * 4) / 10);
     }
     if r == dr {
-        return Some(900); // 同级互杀
+        // ★ 同级互杀：双方同归于尽 = 我方也损失（亏子）。旧 900 让 AI 无脑同级交换
+        //   （用户实测"AI 智力差"根因）。降到 1（低于空移 2），除非无空移/无更优否则避免。
+        return Some(1);
     }
     if r == RANK_BOMB.0 as i32 {
-        return Some(800); // 炸弹撞弱普通子
+        // ★ 炸弹撞弱普通子：材料感知炸弹纪律。目标价值 ≥ 炸弹价值*0.6 才值得用，
+        //   否则（炸弹打排长/连长）宁可不动（旧 800 = 炸弹浪费根因）。
+        let mv = material(dr);
+        let mb = material(r);
+        if mv >= (mb * 6) / 10 {
+            return Some(100 + mv - (mb * 4) / 10);
+        }
+        return Some(-40);
     }
-    Some(1) // 送死
+    // 送死（攻击方更弱）：重罚（旧 1 不够狠，AI 敢拿排长撞司令）
+    Some(-300)
 }
 
 #[cfg(test)]
@@ -224,14 +334,16 @@ mod tests {
     // 规格 §9.2 评分表全档（对照 C ai_selftest 期望值）
     #[test]
     fn score_table() {
-        // 明棋（revealed=true）
-        assert_eq!(ai_score(3, 8, true), Some(1000), "红 rank3 吃蓝 rank8");
-        assert_eq!(ai_score(6, 6, true), Some(900), "同级互杀");
-        assert_eq!(ai_score(RANK_BOMB.0 as i32, 1, true), Some(800), "炸弹撞普通子");
-        assert_eq!(ai_score(RANK_WORKER.0 as i32, RANK_MINE.0 as i32, true), Some(700), "工兵挖雷");
-        assert_eq!(ai_score(2, 1, true), Some(1), "rank2 撞 rank1 送死");
-        assert_eq!(ai_score(2, RANK_MINE.0 as i32, true), Some(1), "普通子撞雷送死");
-        assert_eq!(ai_score(RANK_BOMB.0 as i32, RANK_MINE.0 as i32, true), Some(800), "炸弹撞雷");
+        // 明棋（revealed=true）——★ 2026-11-26 材料价值感知评分（见 material/ai_score 注释）
+        // 师长(220)吃排长(70) = 100+70-88 = 82；同级=1；炸弹打司令(300)=100+300-96=304；
+        // 工兵挖雷=250；军长(260)撞司令(300)送死=-300；普通子撞雷=-300；炸弹撞雷=30；空移=2。
+        assert_eq!(ai_score(3, 8, true), Some(82), "师长吃排长（材料净得，非扁平1000）");
+        assert_eq!(ai_score(6, 6, true), Some(1), "同级互杀（亏子，低于空移2，避免无脑换）");
+        assert_eq!(ai_score(RANK_BOMB.0 as i32, 1, true), Some(304), "炸弹打司令（值得用）");
+        assert_eq!(ai_score(RANK_WORKER.0 as i32, RANK_MINE.0 as i32, true), Some(250), "工兵挖雷");
+        assert_eq!(ai_score(2, 1, true), Some(-300), "军长撞司令送死（重罚）");
+        assert_eq!(ai_score(2, RANK_MINE.0 as i32, true), Some(-300), "普通子撞雷送死（重罚）");
+        assert_eq!(ai_score(RANK_BOMB.0 as i32, RANK_MINE.0 as i32, true), Some(30), "炸弹撞雷（亏，炸弹纪律）");
         assert_eq!(ai_score(3, 0, true), Some(2), "空移");
         assert_eq!(ai_score(12, 0, true), None, "军旗源不可走");
         assert_eq!(ai_score(RANK_MINE.0 as i32, 0, true), None, "地雷源不可走");
@@ -239,8 +351,8 @@ mod tests {
         assert_eq!(ai_score(3, 8, false), Some(2), "暗棋未翻暗子不透视");
         assert_eq!(ai_score(6, 6, false), Some(2), "暗棋未翻同级不透视");
         assert_eq!(ai_score(RANK_BOMB.0 as i32, 8, false), Some(2), "暗棋未翻炸弹不透视");
-        // 炸弹撞旗（10 < 12 → 1000 吃子档）
-        assert_eq!(ai_score(RANK_BOMB.0 as i32, RANK_FLAG.0 as i32, true), Some(1000), "炸弹撞旗=大压小 1000");
+        // 炸弹撞旗（dr==FLAG → 5000 扛旗即胜档）
+        assert_eq!(ai_score(RANK_BOMB.0 as i32, RANK_FLAG.0 as i32, true), Some(5000), "炸弹撞旗=扛旗即胜 5000");
     }
 
     // 规格 §9.2 脏输入哨兵
@@ -258,15 +370,17 @@ mod tests {
         let mut s = State::new();
         s.mode = MODE_LAY;
         s.cfg[4] = 0; // 明棋
-        // AI=RED，蓝 rank1(强) 在 30，红 rank5(弱) 在 35，红可走 35→? 吃蓝 30
-        // 设蓝 30=rank1 revealed，红 35=rank5 revealed，30/35 同列相邻（(6,0)/(7,0)）
+        // AI=RED，蓝 rank1(司令,强) 在 30，红 rank5(团长) 在 35
+        // ★ 2026-11-26：红 rank5 撞蓝 rank1 = 送死 -300（旧 1），AI 应避免送死改走空移（2），
+        //   但起点仍 35（子从 35 出发）。此测试断言"AI 从 35 走子"（不再送死到 30）。
         s.cells[30] = Cell { rank: Rank(1), side: SIDE_BLUE, revealed: true };
         s.cells[35] = Cell { rank: Rank(5), side: SIDE_RED, revealed: true };
         s.turn = SIDE_RED;
         let mv = ai_pick(&s, 3).unwrap();
-        // 红 35(rank5) 吃蓝 30(rank1)：5>1 送死档 1；但若有更优（吃更强子）应优先
         assert_eq!(mv.from, 35, "AI 走红 35");
         assert!(!mv.is_flip);
+        // 送死（5>1）现在 -300 < 空移 2：AI 应选空移而非送死（智力改进）
+        assert!(s.cells[mv.to].is_empty(), "AI 不应送死到蓝司令，应走空移，to={}", mv.to);
     }
 
     // 规格 §9.3 ai_enabled 门控（非 AI 方/非 PLAY/vs_ai=0 不介入）

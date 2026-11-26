@@ -16,8 +16,9 @@ fn put(st: &mut State, row: usize, col: usize, rank: u8, side: junqi_rs::state::
 }
 
 // 分支①：贪心选最高分——两个可吃目标（弱敌 rank8 vs 强敌 rank1 编码红方 +0xc）
-// C: sc>bs 严格大于取先遇到的最高分。rank3 红(15) 吃 rank8 蓝 = 1000，吃 rank1 蓝 = 1000（都1000）
-// 用不同分：吃普通子(1000) vs 空移(2) → 必选吃子
+// ★ 2026-11-26 AI 智力改进：ai_score 改材料价值感知，吃子=100+material(受害)-material(攻击)*0.4。
+//   rank3 红(师长220) 吃 rank8 蓝(排长70) = 100+70-88 = 82。仍 > 空移(2) → 必选吃子。
+//   （旧扁平评分：吃子恒 1000，与空移 2 同判——本断言不变，语义由"1000 vs 2"变"82 vs 2"）
 #[test]
 fn c_greedy_prefers_eat_over_empty() {
     let mut s = State::new(); s.mode = MODE_LAY; s.cfg = [1,1,1,1,0]; clear(&mut s);
@@ -28,7 +29,7 @@ fn c_greedy_prefers_eat_over_empty() {
     assert_eq!(mv.to, cell_index(5,0), "贪心应吃蓝子而非空移");
 }
 
-// 分支②：level1 被动——sc>=2 取最小（空移 sc=2 < 吃子 sc=1000）
+// 分支②：level1 被动——sc>=2 取最小（空移 sc=2 < 吃子 sc=82+）
 // C: 新手区优先 ws（最小分），有空移格则选空移，不吃子
 #[test]
 fn c_level1_passive_prefers_empty_move() {
@@ -93,16 +94,16 @@ fn c_no_candidate_returns_none() {
 }
 
 // 分支⑦：用户"直线只能一步吃子"修复——同分真实吃子取更远目标（沿铁路滑到位）
-// 红强子 (5,2) 沿 row5 铁路：近敌 (5,3) rank1蓝 与 远敌 (5,0) rank1蓝 同为可吃(1000分)，
+// 红强子 (5,2) 沿 row5 铁路：近敌 (5,3) rank8蓝 与 远敌 (5,0) rank8蓝 同分（材料感知同为 82），
 // 中间 (5,1) 空。AI 应优先走到更远的 (5,0)（dist=2 > dist=1），而非就近吃 (5,3)。
 #[test]
 fn c_equal_score_eat_prefers_farther_target() {
     let mut s = State::new(); s.mode = MODE_LAY; s.cfg = [1,1,1,1,0]; clear(&mut s);
     put(&mut s, 5, 2, 3 + 0xc, SIDE_RED, true); // 红 rank3 在 (5,2)（铁路中线行）
-    put(&mut s, 5, 3, 8, SIDE_BLUE, true);       // 近敌 rank8 (5,3)（弱，可吃=1000）
+    put(&mut s, 5, 3, 8, SIDE_BLUE, true);       // 近敌 rank8 (5,3)（弱，可吃=82）
     put(&mut s, 5, 0, 8, SIDE_BLUE, true);       // 远敌 rank8 (5,0)，中间 (5,1) 空
     let mv = ai_pick(&s, 3).unwrap();
     assert_eq!(mv.from, cell_index(5,2));
-    // (5,0) 与 (5,3) 都 1000 分：加距离偏好后应取更远的 (5,0)
+    // (5,0) 与 (5,3) 都 82 分：加距离偏好后应取更远的 (5,0)
     assert_eq!(mv.to, cell_index(5,0), "同分吃子应取更远目标，避免一步一挪");
 }
