@@ -68,6 +68,9 @@ gate_G0(){
   done
   # ★ ROUND_17 P1-1：挂正向纯净度门禁（G0 是需求/设计冻结，正适合检查"文档/代码不依赖逆向"）
   python3 $TOOLS/forward_purity_check.py || { echo "正向纯净度 FAIL（逆向资料不得影响正向开发）"; ok=1; }
+  # ★ 2026-11-26：挂全仓逆向纯净度门禁（结构层：逆向产物/工具回流 + 悬空引用）。
+  #   forward_purity 只扫正向代码/文档，对 tools/ 根脚本/顶层逆向报告/已删工具的死调用不可见。
+  python3 $TOOLS/reverse_purity_check.py || { echo "全仓逆向纯净度 FAIL（逆向资料回流或悬空引用）"; ok=1; }
   return $ok
 }
 # G1 编译门禁（rust_all 的 [1][2][3]）
@@ -186,7 +189,7 @@ write_report(){
     echo "- G4 打包交付：rebuild_rust_apk（编译→注入→STORE→zipalign→双签→装机→对账）"
     echo "- G5 设备验收：MuMu 五判据（装/出屏/走子/退出/重进）"
     echo "- G6 对抗审计：生成下一轮任务书（子代理执行→台账→父会话核验→回路修复）"
-    echo "- G7 渗透：fuzz_all --quick（正向C + 32位翻译体 + dispatch）"
+    echo "- G7 渗透：fuzz_all --quick（正向渗透 A 段）"
     echo
     echo "## 回路（失败即触发）"
     echo "G1/G2/G3 FAIL → 定位修复 → 重跑该阶段；G4 FAIL → 查打包链；"

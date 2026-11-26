@@ -68,7 +68,7 @@ adb -s $DEV pull /data/local/tmp/verify.png $OUT/verify.png 2>&1 | tail -1
 echo
 echo "=== 判定 ==="
 if grep -q "UnsatisfiedLink\|failed to link" $OUT/logcat.txt; then
-  echo "FAIL —— dlopen 失败（链接问题；跑 link_audit.py 查）"
+  echo "FAIL —— dlopen 失败（链接问题；跑 so_link_check.py 查 UND 符号可解析性）"
   exit 2
 elif [ -z "${PID:-}" ]; then
   echo "FAIL —— 进程已死（查上面的崩溃日志）"

@@ -133,7 +133,8 @@ def main():
     lines.append(f"| src_rs/consistency_desktop.c BENCH_EXPECT | 9 | make benchcheck（双源需同步） |")
     lines.append(f"| src_rs/evverify.c | {evv_n} | make evverify |")
     lines.append(f"| src_rs/dark_align/*.c（chk 断言） | {total_asserts} | dark_align_regress.sh |")
-    lines.append(f"| src_rs/rule_probe_shared.inc（探针期望值在 diff 中） | {len(cases)} | rule_probe_compare.py |")
+    lines.append(f"| src_rs/rule_probe_shared.inc（探针期望值在 diff 中） | {len(cases)} | "
+                 f"src_rs_rust/tests/rule_probe_bridge.rs（Rust 正向）|")
     lines.append("| forward/docs_rs/UI_COMPARE.md（Δ 表） | 12 项 | layout_align_check.py --baseline |")
     lines.append("| rev64/dist/event_code_map.json / event_names_76.json | 73 | "
                  "event_names_alignment_check.py |")

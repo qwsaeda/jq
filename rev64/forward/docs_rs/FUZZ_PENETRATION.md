@@ -82,20 +82,8 @@ python3 rev64/tools/fuzz_probe_check.py --games 2000 --touch 100000 --events 200
 - `复盘 n=0` = 60 局钩子不逐条 ui_replay_record（批量统计口径，防 8460 条复盘栈爆炸；
   单局 3 步 movetest=1 仍走复盘 n=3 记录链）。
 
-**32 位翻译体装机 152 PENDING 根因实锤（2026-11-20，非 so 缺陷）**：
-- 32 位翻译体 apk（`phase_chain_arm32.apk`，包名 `com.cnvcs.junqi32`，so 段
-  `lib/armeabi/libjunqi.so` = 32 位 ARM）装机 152 **`INSTALL_FAILED_NO_MATCHING_ABIS`**。
-- 根因（设备属性实锤）：152 `ro.product.cpu.abilist` = **x86_64,arm64-v8a,x86（无
-  32 位 ARM abi，无 armeabi/armeabi-v7a 兼容层）** → 纯 32 位 ARM so 无转译通道
-  （`/data/secondary_arch/lib/arm` 空 = 无 32 位 houdini 转译器）。
-- **诚实边界（禁自欺）**：32 位真机验收基准 = **真 32 位 ARM 原生设备**（REAL_DEVICE_
-  ACCEPTANCE.md SOP）；MuMu x86_64 实例（146/152）对 32 位 ARM 翻译体 =
-  **装机不可行**（abi 不匹配，非 so 缺陷/非翻译体回归）。32 位翻译体"能跑"判据
-  在 MuMu 维持 PENDING（与 §124y-248~278 模拟器转译层故障史同档：环境约束非 so 缺陷），
-  32 位侧验收 = 静态 74 项 + 渗透轮 jqt_mem_fuzz 5 探针（桌面 ASan 0 崩溃）+ 真 32 位
-  设备冒烟（待）。
-- 旧口径"MuMu 10.0.182.146 32 位 so 全链实锤"系**历史环境史存档**（当时 146 实例
-  houdini 32 转译器在位）；当前 152 实例 abi 变更 → 32 位装机 PENDING（不外推历史 PASS）。
+> ★ 2026-11-26 纯正向整收：原「32 位双端装机 PENDING」段依赖已删除的 32 位产物/工具，
+> 整段移除并归档至 `REVERSE_HISTORY.md` 附录 D（仅供考古）。
 
 **诚实边界（152 真机实锤，非外推）**：
 - **EGL_BAD_ALLOC(0x3003) 周期 = 真机 GPU 资源约束（非 so 缺陷）**：surface attach 前
@@ -149,38 +137,9 @@ python3 rev64/tools/fuzz_probe_check.py --games 2000 --touch 100000 --events 200
   忠实行为（非缺陷）；`cell 6` 首点 `can_flip=0` 系选中态未触发翻棋判定（态机 SELECT 阶段），
   二点 `to=6` 才进翻棋分支（`jq_can_flip` 0xFF 未定色 + 当前回合门 = 蓝先手可翻，规则忠实）。
 
-## 2.7 32 位真地址空间探针（解引用版，2026-11-20 — 关闭 32/64 位语义差诚实边界）
-
-> `jqt_mem_fuzz32.c` + `setarch linux32`（真 32 位地址空间）→ 32 位语义成立 → **解引用全开**。
-
-**为什么需要**：x86_64 桌面版 jqt_mem.c 的 maps 解析 `sscanf("%lx")→(uint32_t)lo` 把 host
-48 位地址截断成 32 位 → 截断后 w 区可覆盖任意 32 位值（实测 min lo32=0x79a04000）→
-路由返回值解引用会撞 host 保留区 → x86_64 版**只能判"路由 0 崩溃"，不能解引用**
-（诚实边界）。真机 32 位 Android：地址空间本身 32 位 → lo 无截断 → 解引用语义成立。
-本探针用 `setarch linux32` + `gcc -m32` 复现真机语义 → **诚实边界关闭**。
-
-**实锤（3 seed 全 PASS，判据 5 项）**：
-```
-M1' 三路路由+解引用：100000 次，解引用 100000 次 0 崩溃（offset/影子区/真实区/零页四路全解引用）
-M3' 二分对称：偏移区 2000/2000 命中 + 高位未映射 0/2000 误命中（32 位语义严格成立）
-M4' GOT：18/18 命中 + 表外 0/100 误命中
-M5' rebuild：×50 幂等 + 10000 次路由解引用 0 崩溃
-```
-
-**探针环境适配（4 项，全为探针自身约束，非 jqt_mem.c 缺陷）**：
-1. **影子区必须恰好 JQT_MAP_HI=256MB**：`jqt_mem_addr` 影子区分支 = `base ≤ a < base+MAP_HI`
-   → 探针早前用 128MB 导致 `base+128MB..base+256MB` 被误判"影子区内"→ 解引用未映射页
-   SEGV = **探针自身缺陷**（破坏 jqt_mem.c 不变量），已修（恢复 256MB + 空闲洞探测落位）
-2. **ASan 低位保留区**：32 位 ASan 占 0x00000000-0x40000000（low-shadow rw / PROT_NONE
-   gap / high-shadow rw）→ 空洞探测从 0x40000000 起 + MAP_FIXED 落位
-3. **ASan 插桩伪影**：32 位探针**不插桩 ASan**（ASan shadow 区语义 + 堆红区误报）→
-   32 位探针核心价值 = 地址空间语义，非内存插桩
-4. **影子区末字节跨界读**：`shadow+MAP_HI-1` 的 4 字节读跨到 256MB 边界外 → 探针
-   mmap +4KB 余量（真机邻页通常另有一段映射可读）
-
-**诚实边界（仍存）**：32 位 Linux（glibc/jemalloc）≠ 32 位 Android（bionic/scudo），
-堆布局不同；但**地址空间宽度与截断语义相同**（本探针核心价值）。真机 32 位设备冒烟
-仍 PENDING（MuMu x86_64 无 32 位转译层，§2.5 abi 根因）。
+> ★ 2026-11-26 纯正向整收：原 §2.7「32 位真地址空间探针」与 §2.8.8「32 位 dispatch 表 fuzz」
+> 依赖已删除的逆向产物/工具，整段移除并归档至 `REVERSE_HISTORY.md` 附录 C（仅供考古）。
+> 正向渗透 = §1 的 5 变异器 + §2.8 的 P1/P2/P3/P5'/P6/P7/P8。
 
 ## 2.8 P1/P2 渗透面（2026-11-20 新增：空白面补齐）
 
@@ -248,7 +207,6 @@ M5' rebuild：×50 幂等 + 10000 次路由解引用 0 崩溃
 | ~~P6~~ | ~~存档文件损坏 fuzz（截断/字节翻转 on .sjg）~~ | 中 | ✅ **已做（§2.8.7）** |
 | ~~P7~~ | ~~复盘链 fuzz（replay.c）~~ | 中 | ✅ **已做（§2.8.7）** |
 | P8 | 多线程竞态（g_mutex/g_ui_lock/GL 线程，TSAN 重编） | 最高 | 可离线 ✅（需 TSAN 工具链） |
-| ~~P9~~ | ~~32 位 dispatch 表 2218 槽 fuzz~~ | 中高 | ✅ **已做（§2.8.8，实际 5463 槽）** |
 
 ### 2.8.4 P5'：JNI 入口参数 fuzz（`fuzz_jni.c`）——**为什么不用 unidbg**
 
@@ -379,28 +337,6 @@ TSAN 报 `data race at ui_state.c:46 in ui_screen_set`——`ui_screen_set` 持 
 定义 → 桩函数只在 platform_stub.c 保留一份（所有链接它的探针共用），fuzz_mt 的
 Makefile 同步补 platform_stub.c。**教训：共享 stub 函数单一来源，禁止探针各自定义**。
 
-**剩余**：P9（32 位 dispatch 表 2218 槽 fuzz，可离线）；P4 渲染 GL / P5 真机 JNI 需设备。
-
-### 2.8.8 P9：32 位 dispatch 表 fuzz（`vtable_dispatch_fuzz.py`）——**9/9 空白面全部做完**
-
-**覆盖**：`jqt_vtbl.c` 的 `jqt_vtbl_offs[5463]` + `jqt_vtbl_fns[5463]` 双表
-（★ 口径修正：AGENTS 历史写"2218 槽"，源码实测 **5463 槽** `jqt_vtbl_n=5463u`）。
-静态解析 + `jqt_blx_dispatch` 二分算法 1:1 模型（不编译 9 万行二进制文件）。
-
-**判据（实锤全 PASS）**：① 表结构（等长 5463 / 严格升序 / n 一致）② 5463/5463 槽
-二分 0 漏检（R23-P0-1 排序缺陷防复活）③ 10000 非表 off 0 假命中 ④ 1000 偶数 off
-Thumb 位清除命中 ⑤ fns/offs 名值 5463/5463 对应。
-
-**★ 抓到的诚实边界发现（未修，记录）**：6 个**奇数 off 槽**
-（`0x23461/0x23475/0x23489/0x2349d/0x9d43d/0x9d9e9`）被源码
-`off &= ~1u` 清 bit0 后**二分不可达**（表存奇数、查表键被清成偶数）。
-分析：其中 `0x9d43d→0x9d43c` 与表中已有值**冲突**，`0x23461` 清 bit0 破坏前序
-→ **不是简单笔误**，清 bit0 会破坏表结构/相邻序。按 AGENTS 红线（32 位翻译体
-忠实翻译，不轻易改表）**不强行修**，单列为"已知不可达槽，待专项"。
-探针判据 ④ 只对偶数 off 生效，奇数 off 如实打印为诚实边界（不判 FAIL）。
-
-**口径修正记录**：dispatch 表槽数历史口径 2218 → 源码实测 **5463**（`jqt_vtbl_n=5463u`
-+ offs/fns 双表均 5463）。AGENTS 历史"2218"系早期翻译体阶段快照，当前真值 5463。
 
 ## 2.9 ★ 真机黑盒证据归属澄清（2026-11-20，§119 纪律查到的口径）
 
@@ -468,11 +404,9 @@ Rust 版真机全链 PASS 仍由正向会话负责（其交付物 phase_rs_rust.
 > （当前 0 FAIL——首跑 3 seed 全 PASS，本表待命中填充）
 
 | 日期 | seed | 变异器 | 证据摘录 | 定位 | 修复 | 复跑 |
-| 2026-11-20 | — | 32 位装机 PENDING | `phase_chain_arm32.apk`（com.cnvcs.junqi32，lib/armeabi）装 152 → `INSTALL_FAILED_NO_MATCHING_ABIS res=-113` | 152 `ro.product.cpu.abilist`=x86_64,arm64-v8a,x86（无 32 位 ARM abi + `/data/secondary_arch/lib/arm` 空 = 无 32 位转译器） | 非 so 缺陷——32 位验收基准 = 真 32 位 ARM 设备（MuMu x86_64 实例对 32 位 ARM 翻译体装机不可行，环境约束）；32 位侧维持静态 74 + jqt_mem_fuzz 5 探针桌面 ASan 判据 + 真 32 位设备冒烟 PENDING | 152 设备属性实锤（abilist + secondary_arch 空） |
 |---|---|---|---|---|---|---|
 | 2026-11-20 | — | F5（首版契约误用） | "随机局 write 失败"误报（实为契约1 返 1 成功，首版判 `==0 成功`） | save.c:113 `return 1`（write 契约）+ fuzz_probe.c 首版 F5 `CHECK(jq_save_game_write(...) == 0)` 判据反 | 契约1 改 `==1 成功` + 随机合法域 200 局零漂移 + 脏枚举（winner=3/-5）单列拒读 + 越域格归零契约3 + 毒化 back 判据 | 3 seed 全 PASS（84ac5ff 全判据回归 + fuzz_probe_check 复跑） |
 | 2026-11-20 | — | F1/F2/F3 历史 | 首跑 3 seed 全 PASS（0 真崩溃 FAIL） | — | — | — |
-| 2026-11-20 | — | **32 位 M2/M3（flaky 判据误设）** | jqt_mem_fuzz M2"影子区+1MB 截断后 valid 必 1" + M3"区内命中率低"间歇 FAIL（10 连跑 1 次） | jqt_mem.c 桌面 32/64 位语义差：shadow 高位截断 <MAP_HI 撞真实表 w区 → mincore 路径（页未驻留合法 0，flaky 非缺陷） | M2 删"截断必 1"判据（改报告性）+ M3 区内判据改**纯偏移区**（a<MAP_HI 必 1，不涉 mincore） | 3 seed × 6 连跑 0 FAIL（jqt_mem_fuzz_check.sh PASS） |
 
 ## 5. 经验库（渗透轮专用，防复发）
 
@@ -488,18 +422,14 @@ Rust 版真机全链 PASS 仍由正向会话负责（其交付物 phase_rs_rust.
   ×1.25**（难度"新手翻棋" 495,528→619,660）。**两类基准勿混用**：手点前先查目标屏态
   几何基准（主菜单=900 直值 / 弹窗=720×1.25），`hit=-1` 先怀疑基准选错非坐标算错
 - **ASan 假绿防护**：`fuzz_probe_check.py` 即便 rc=0 也扫 `ERROR: AddressSanitizer`（ASan 默认 abort 非 0，但链接错误/静默降级场景 rc=0 也须扫 report 文本）
-- **探针不得破坏被测模块的不变量（32 位探针 4 坑固化）**：① `jqt_mem_addr` 影子区分支
   = `base ≤ a < base+JQT_MAP_HI` → 探针影子区必须**恰好 256MB**（早前用 128MB → 上半段被
-  误判"影子区内"→ 解引用未映射页 SEGV = 探针缺陷非被测缺陷）② 32 位 ASan 占低位 0-0x40000000
   → 影子区落位须空洞探测 + MAP_FIXED ③ ASan 插桩造伪影（shadow 区语义 + 堆红区）→
-  32 位探针**不插桩 ASan**（价值在地址空间语义）④ 影子区末字节 4 字节读跨界 → mmap +4KB
   余量。**教训：渗透探针先读被测模块的不变量（哪段地址区间算什么），再写变异器**——
   否则探针自身的 bug 会被误读成被测缺陷（本轮实锤 4 次误判）
 - **可复现判据**：同 seed 重跑 F1 行逐字比对（非"都 PASS 就行"）——随机路径可复现 = 修了才能证复跑不崩
 
 ## 5.5 ★ 对抗审计方法论增量（2026-11-22/23，黑白盒渗透回路实战沉淀）
 
-> 本轮对 32 位翻译体 + 正向 Rust 版做了大规模对抗审计（4 域并行子代理 × 2 轮，
 > 本轮新挖 25 + 33 = 58 条可复现真问题，全部落台账 `AUD_PENETRATION_2026_11_22.md` /
 > `AUD_RUST_2026_11_22.md`）。以下方法论增量为此前 §5 经验库未覆盖的，固化防复发。
 
@@ -530,7 +460,6 @@ Rust 版真机全链 PASS 仍由正向会话负责（其交付物 phase_rs_rust.
   连着三层假绿（旧 so / qwsaeda 前缀 so 打进 cnvcs 包 / 签名 verify 不绑证书身份），全部
   靠逐层下挖（apk 内 so md5 vs 源码 / JNI 前缀 / 证书 SHA256）才暴露。
 - **判据在新型设备状态会误判**：arm32_verify_all / hook_check 只看"设备可达" → 152 可达但
-  无 32 位 ABI（NO_MATCHING_ABIS）时白等 45s×N 并误报 FAIL。修：ABI 预检提前降级 PENDING。
 - **单一真源防副本漂移**：store_compressed.py 在仓库 / /tmp WORK 两副本，改仓库版不生效
   （WAV 仍 DEFLATE）；build_phases make_so_rs 重编覆盖 cnvcs 前缀 so → JNI 断裂回归。
   修：脚本引用仓库单一真源 + cnvcs so 写独立路径（不污染正向 so）。

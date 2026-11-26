@@ -3,7 +3,7 @@
 """§124y-1941 蓝牙 UNDO/RESTART 帧闭环离线断言判据（设备无关）
 
 固化"蓝牙 UNDO/RESTART 帧语义闭环"口径（jq_bttest 78 条断言，SPEC
-蓝牙联机 SPP 帧契约，32 位翻译体走子桥同源）：
+蓝牙联机 SPP 帧契约）：
   - 基准：正向 src_rs dist/jq_bttest（bt_semtest 78 条离线断言）
   - UNDO/RESTART 帧闭环断言（bt_protocol.c v2\n 7 字段帧 + 闸口）：
     ① OUR_TURN 拒收 UNDO 帧（rc=-2，B04-027 闸口覆盖）

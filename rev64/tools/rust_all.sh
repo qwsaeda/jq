@@ -86,13 +86,12 @@ else
 fi
 
 if [ "$QUICK" = 0 ]; then
-  # ★ 用户 2026-11-24 指令：只做正向开发，删除逆向资料。
-  #   rust_anything_check.py 以逆向侧 C 翻译体（rev64/reverse/src_jni_translated/jq_rs_rules.c）
-  #   为行为基准——属逆向驱动，已移除。正向行为对齐由下方纯正向判据覆盖：
+  # ★ 用户 2026-11-24/2026-11-26 指令：只做正向开发，逆向资料全删。
+  #   原「逆向侧 C 翻译体行为基准」判据属逆向驱动，已整段移除。正向行为对齐由下方纯正向判据覆盖：
   #   · rprobe.rs 23 case + rule_probe_bridge 11 case（依据=rulelay/ruleflip 原版规则文本 + SPEC）
   #   · ai_score_orig_bridge（[4a]，原版规则真值表测生产 ai_score）
   #   · ui_offline/ui_color/ui_icon_pos/ui_control_audit（[4d]，原版 datah/美术资源）
-  log "=== [4/4] rust_anything_check 已移除（逆向资料依赖；正向行为对齐见 [4a][4c][4d]）==="
+  log "=== [4/4] 逆向驱动行为基准判据已移除（正向行为对齐见 [4a][4c][4d]）==="
 fi
 
 # [4b] 行为对齐扩展：棋盘几何 950 case + 32/64 位规则双端（桌面 -m32）

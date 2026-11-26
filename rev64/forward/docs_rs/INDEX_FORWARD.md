@@ -1,7 +1,8 @@
 # 正向开发资料归整索引（主战场）
 
 > 定位：**正向开发是当前唯一目标**（AGENTS.md 2026-11-22）。主战场 = `rev64/forward/src_rs_rust/`（Rust 64 位）+ `com.qwsaeda.junqirs`（新军棋）。C 源码 `src_rs/` 只作参考。逆向资料已按用户指令全删（纯正向开发）。
-> 数据来自 2026-11-23 实盘扫描。
+> 数据来自 2026-11-23 实盘扫描（**2026-11-26 纯正向整收后更新**：逆向资料已全删，
+> 逆向历史索引 = `REVERSE_HISTORY.md`，全仓结构层门禁 = `rev64/tools/reverse_purity_check.py`）。
 
 ## 1. Rust 正向主源码 `rev64/forward/src_rs_rust/`（PRIMARY）
 Crate `junqi_rs` v1.0.0，cdylib+rlib；Android 依赖 jni0.21/wgpu30(gles)/pollster/raw-window-handle。
@@ -40,9 +41,9 @@ Crate `junqi_rs` v1.0.0，cdylib+rlib；Android 依赖 jni0.21/wgpu30(gles)/poll
 | **经验库** | `EXPERIENCE_LOG.md`(7483, 单一经验源) / `RUST_IDIOM_REFACTOR.md`(190) |
 | **对齐/UI** | `UI_COMPARE.md`(563) / `AUDIT_LAYOUT_ALIGN.md`(1353) / `UI_BUTTON_LEDGER.md`(203) / `UI_SELF_DRAWN_AUDIT.md`(155) / `BUSINESS_COVERAGE_MATRIX.md`(164) / `ASSET_PROVENANCE.md`(29) / `uicmp/`(25 PNG 原版对照) |
 | **渲染** | `WGPU_RENDER_DESIGN.md`(129) |
-| **审计纪律** | `AUDIT_CHECKLIST.md`(94, D1-D8 八域+纪律) / `AUDIT_BUTTONS.md`(67) / `BUSINESS_RISK_LEDGER.md`(76) / `FUZZ_PENETRATION.md`(548) |
+| **审计纪律** | `AUDIT_CHECKLIST.md`(94, D1-D8 八域+纪律) / `AUDIT_BUTTONS.md`(67) / `BUSINESS_RISK_LEDGER.md`(76) / `FUZZ_PENETRATION.md`(+`REVERSE_HISTORY.md` 归档段) |
 | **设备/工具** | `RS_DELIVERY_CHECKLIST.md`(181) |
-| **索引** | 本文件（纯正向；逆向资料已删除） |
+| **索引** | 本文件（纯正向；逆向资料已删除，历史索引见 `REVERSE_HISTORY.md`） |
 
 ## 4. 审计台账 `rev64/forward/audit/`（40 md / 12,214 行）
 - 根：`AUDIT_DEEP_39.md`(39 真问题) / `AUD_RUST_2026_11_22.md`(33) / `AUD_PENETRATION_2026_11_22.md`(25)
@@ -54,15 +55,17 @@ Crate `junqi_rs` v1.0.0，cdylib+rlib；Android 依赖 jni0.21/wgpu30(gles)/poll
 ## 5. 正向工具 `rev64/tools/`（约 60 个正向相关 / 共 216）
 | 类别 | 工具 |
 |---|---|
-| Rust 总入口/门禁 | `rust_all.sh`(305, 一键全量) / `rust_anything_check.py`(222) / `rust_geom_check.py`(241) / `rebuild_rust_apk.sh`(123) / `real_device.sh`(138) / `patch_rust_app_guards.sh`(129) |
-| 真值对齐 | `rule_probe_compare.py` / `rap_desktop_compare.sh` / `gen_ai_score_bridge_test.py` / `layout_align_check.py`(877) / `geometry_const_check.py` / `event_names_alignment_check.py` / `rules_fork_check.py` |
+| Rust 总入口/门禁 | `rust_all.sh`(一键全量) / `game_dev_pipeline.sh`(G0-G7 总入口) / `rebuild_rust_apk.sh` / `real_device.sh` / `patch_rust_app_guards.sh` |
+| **纯正向门禁** | `forward_purity_check.py`(代码/文档层) / **`reverse_purity_check.py`(全仓结构层：禁逆向产物·工具·依赖回流 + 禁悬空引用)** / `ui_control_audit.py` |
+| 真值对齐 | `gen_ai_score_bridge_test.py` / `layout_align_check.py` / `geometry_const_check.py` / `event_code_map_check.py` / `magic_number_audit.py` |
 | UI/像素判据 | `ui_static_cmp.py` / `ui_truth_verify.py` / `ui_pixel_diff.py` / `ui_icon_pos_check.py`(像素位置) / `ui_offline_check.py` / `ui_color_check.py` / `render_pixel_check.py` |
 | 蓝图生成 | 21 个 `make_*_atlas.py`（UI 文字图集烘焙）|
 | C src_rs 周期 | `rs_cycle.sh` / `rs_logic_align.sh` / `rs_ui_verify.sh` / `rebuild_rs_apk.sh` / `align_gate.sh` |
-| **审计流水线** | `adversarial_audit_pipeline.sh`（本轮新增，99 轮编排）|
+| **审计流水线** | `adversarial_audit_pipeline.sh`（100 轮编排）|
+| **工具清单** | `rev64/tools/TOOLS.md`（唯一权威清单，逆向专用工具已删）|
 
 ## 6. 交付物 `dist/`
-- `phase_rs_rust.apk`（27MB，md5 `b65c3fa8…`，包名 com.qwsaeda.junqirs，arm64 so `dff0cf2a…`，v1+v2+v3）
+- `phase_rs_rust.apk`（27MB，md5 `221bb1d7…`，包名 com.qwsaeda.junqirs，arm64 so `59df6eb7…`，v1+v2+v3）
 - phase0-3.apk（四阶段）、`MANIFEST.md`（57 行，哈希基准 + 真机五判据）
 
 ## 规模汇总

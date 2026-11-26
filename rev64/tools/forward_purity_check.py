@@ -70,6 +70,10 @@ def scan():
         "AUDIT_CHECKLIST.md", "RUST_IDIOM_REFACTOR.md",
         "FUZZ_PENETRATION.md", "RUST_ANYTHING_POC.md", "FRIDA_DEVICE_PROBE.md",
         "REVERSE_ARTICLE_NOTES.md", "AUDIT_BUTTONS.md", "UI_SELF_DRAWN_AUDIT.md",
+        # ★ 2026-11-26：REVERSE_HISTORY.md = 逆向历史索引 + 删除清单 + 原文存档，
+        #   按定义就是"逆向内容的历史存放处"，其内容不阻断（否则门禁自伤）。
+        #   反向约束由 reverse_purity_check.py（全仓结构层）承担。
+        "REVERSE_HISTORY.md",
     }
     def is_history_doc(path):
         bn = os.path.basename(path)
