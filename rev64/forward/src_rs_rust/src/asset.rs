@@ -107,16 +107,20 @@ pub struct UiFx {
 
 // 全局 UI 视觉反馈快照（渲染线程每帧从 jni::board_snapshot 设置，build_scene 读取）。
 // 用 atomic 而非改 build_scene 签名——避免波及 CPU/GPU 全部测试调用点。
+// ★ ROUND_26 D1-01：cell 与 ms 原分两个原子两次写/读 → 撕裂；打包成单 AtomicU64
+//   （低 32 位 cell，高 32 位 ms 低 32 位），写读皆单原子，同构 jni::pack_fx。
 static FX_SEL: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
-static FX_CAPTURE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
-static FX_CAPTURE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+const FX_NONE: u64 = 0xFFFF_FFFF; // cell=-1（无）
+#[inline]
+fn pack_fx(cell: Option<usize>, ms: u64) -> u64 {
+    let c = cell.map(|v| v as u64 & 0xFFFF_FFFF).unwrap_or(0xFFFF_FFFF);
+    ((ms & 0xFFFF_FFFF) << 32) | c
+}
+static FX_CAPTURE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(FX_NONE);
 /// 同归起点格反馈（与 FX_CAPTURE 同色，两格同亮 = 双方同归于尽）
-static FX_MUTUAL_FROM: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
-static FX_MUTUAL_FROM_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static FX_FLIP: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
-static FX_FLIP_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static FX_AI_FLIP: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
-static FX_AI_FLIP_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static FX_MUTUAL_FROM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(FX_NONE);
+static FX_FLIP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(FX_NONE);
+static FX_AI_FLIP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(FX_NONE);
 static FX_PENDING: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
 /// ★ 声音设置三控件状态（datah_001）：总静音开关 / 按键声音开关 / 音量 0-100
 static FX_SOUND_ON: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
@@ -127,14 +131,11 @@ static FX_VOLUME: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new
 pub fn set_ui_fx(fx: UiFx) {
     use std::sync::atomic::Ordering::Relaxed;
     FX_SEL.store(fx.sel.map(|v| v as i32).unwrap_or(-1), Relaxed);
-    FX_CAPTURE.store(fx.capture_cell.map(|v| v as i32).unwrap_or(-1), Relaxed);
-    FX_CAPTURE_MS.store(fx.capture_ms, Relaxed);
-    FX_MUTUAL_FROM.store(fx.mutual_from_cell.map(|v| v as i32).unwrap_or(-1), Relaxed);
-    FX_MUTUAL_FROM_MS.store(fx.mutual_from_ms, Relaxed);
-    FX_FLIP.store(fx.flip_cell.map(|v| v as i32).unwrap_or(-1), Relaxed);
-    FX_FLIP_MS.store(fx.flip_ms, Relaxed);
-    FX_AI_FLIP.store(fx.ai_flip_cell.map(|v| v as i32).unwrap_or(-1), Relaxed);
-    FX_AI_FLIP_MS.store(fx.ai_flip_ms, Relaxed);
+    // ★ ROUND_26 D1-01：单次打包写（cell+ms 配对原子），消除"新 cell 旧 ms"撕裂
+    FX_CAPTURE.store(pack_fx(fx.capture_cell, fx.capture_ms), Relaxed);
+    FX_MUTUAL_FROM.store(pack_fx(fx.mutual_from_cell, fx.mutual_from_ms), Relaxed);
+    FX_FLIP.store(pack_fx(fx.flip_cell, fx.flip_ms), Relaxed);
+    FX_AI_FLIP.store(pack_fx(fx.ai_flip_cell, fx.ai_flip_ms), Relaxed);
     FX_PENDING.store(fx.pending_cell.map(|v| v as i32).unwrap_or(-1), Relaxed);
     FX_SOUND_ON.store(if fx.sound_on { 1 } else { 0 }, Relaxed);
     FX_BTN_SOUND_ON.store(if fx.btn_sound_on { 1 } else { 0 }, Relaxed);
@@ -157,17 +158,20 @@ fn ui_pending() -> Option<usize> {
     let v = FX_PENDING.load(std::sync::atomic::Ordering::Relaxed);
     if v >= 0 { Some(v as usize) } else { None }
 }
-/// 动画强度 0.0..1.0（260ms 窗口内递减）；None=无动画
+/// 动画强度 0.0..1.0（320ms 窗口内递减）；None=无动画
+/// ★ ROUND_26 D1-01：cell 与 ms 打包在单个 AtomicU64，单次 load 拆配对（无撕裂）。
+///   ms 用低 32 位回绕差（窗口 320ms << 2^32ms≈49.7 天，wrapping 差正确）。
 #[inline]
-fn ui_anim(cell: usize, cell_atomic: &std::sync::atomic::AtomicI32, ms_atomic: &std::sync::atomic::AtomicU64) -> Option<f32> {
+fn ui_anim(cell: usize, packed: &std::sync::atomic::AtomicU64) -> Option<f32> {
     use std::sync::atomic::Ordering::Relaxed;
-    if cell_atomic.load(Relaxed) != cell as i32 { return None; }
-    let t = ms_atomic.load(Relaxed);
-    if t == 0 { return None; }
+    let v = packed.load(Relaxed);
+    let pc = (v & 0xFFFF_FFFF) as i32;
+    if pc != cell as i32 { return None; }
+    let t = (v >> 32) as u32; // ms 低 32 位
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64).unwrap_or(t);
-    let dt = now.saturating_sub(t);
-    const WINDOW_MS: u64 = 320;
+        .map(|d| d.as_millis() as u32).unwrap_or(t);
+    let dt = now.wrapping_sub(t);
+    const WINDOW_MS: u32 = 320;
     if dt >= WINDOW_MS { return None; }
     Some(1.0 - dt as f32 / WINDOW_MS as f32)
 }
@@ -642,7 +646,7 @@ mod imp {
                         let dx0 = (cx - pw as f32 * 0.5) as usize;
                         let dy0 = (cy - ph as f32 * 0.5) as usize;
                         // 吃子过渡（320ms）：被吃格画收缩橙光圈
-                        if let Some(a) = super::ui_anim(cell_idx, &super::FX_CAPTURE, &super::FX_CAPTURE_MS) {
+                        if let Some(a) = super::ui_anim(cell_idx, &super::FX_CAPTURE) {
                             let e = ((1.0 - a) * 14.0).max(2.0) as usize;
                             let glow = [255u8, 180, 60, (a * 255.0) as u8];
                             let pad = 6usize;
@@ -656,7 +660,7 @@ mod imp {
                         // ★ 同归起点格（2026-11-25"连长凭空消失"根治）：
                         //   炸弹同归 / 同级互杀时两格全空，起点格也要亮，
                         //   让"我的子没了"被看懂为"双方同归于尽"。与落点同色同时长。
-                        if let Some(a) = super::ui_anim(cell_idx, &super::FX_MUTUAL_FROM, &super::FX_MUTUAL_FROM_MS) {
+                        if let Some(a) = super::ui_anim(cell_idx, &super::FX_MUTUAL_FROM) {
                             let e = ((1.0 - a) * 14.0).max(2.0) as usize;
                             let glow = [255u8, 180, 60, (a * 255.0) as u8];
                             let pad = 6usize;
@@ -669,7 +673,7 @@ mod imp {
                         }
                         // 玩家翻棋过渡（320ms）：白闪渐隐（= 我方翻子）。画在棋子【外圈】，
                         //   否则被随后绘制的棋子完全盖住（旧实现动画在棋子下方→看不见）。
-                        if let Some(a) = super::ui_anim(cell_idx, &super::FX_FLIP, &super::FX_FLIP_MS) {
+                        if let Some(a) = super::ui_anim(cell_idx, &super::FX_FLIP) {
                             let e = ((1.0 - a) * 10.0).max(3.0) as usize;
                             let glow = [255u8, 255, 220, (a * 220.0) as u8];
                             let pad = 8usize;
@@ -682,7 +686,7 @@ mod imp {
                         }
                         // ★ AI 应着翻棋（320ms）：橙色脉冲外框（= 对方翻子，与玩家白框明确区分）
                         //   治"翻A亮B"观感：第二个亮起的格是橙色 = 电脑下的，不是玩家点击的延续。
-                        if let Some(a) = super::ui_anim(cell_idx, &super::FX_AI_FLIP, &super::FX_AI_FLIP_MS) {
+                        if let Some(a) = super::ui_anim(cell_idx, &super::FX_AI_FLIP) {
                             let e = ((1.0 - a) * 12.0).max(4.0) as usize;
                             let glow = [255u8, 130, 30, (a * 240.0) as u8];
                             let pad = 10usize;
@@ -1116,6 +1120,24 @@ mod icon_hit_tests {
 mod ui_fx_tests {
     use super::*;
     use crate::ui::Screen;
+
+    // ★ ROUND_26 D1-01 回归：pack_fx 单原子编解码配对（cell+ms 不撕裂、无位丢失）。
+    //   AtomicU64 单次 store/load 即原子配对——写读皆单原子，渲染线程不可能拿到"新 cell 旧 ms"。
+    #[test]
+    fn pack_fx_roundtrip_no_tear() {
+        // 有动画：cell 与 ms 低 32 位都保真
+        let p = pack_fx(Some(17), 1234567890123u64);
+        let cell = (p & 0xFFFF_FFFF) as i32;
+        let ms_low = (p >> 32) as u32;
+        assert_eq!(cell, 17, "cell 低 32 位保真");
+        assert_eq!(ms_low, (1234567890123u64 & 0xFFFF_FFFF) as u32, "ms 低 32 位保真");
+        // 无动画：cell=None → 0xFFFFFFFF（cell=-1 哨兵），ms 低 32 位仍存
+        let pn = pack_fx(None, 0);
+        assert_eq!((pn & 0xFFFF_FFFF) as i32, -1, "None → cell=-1 哨兵");
+        // 高 32 位是 ms 低 32 位（回绕差在 2^32ms≈49.7 天 > 窗口 320ms 内正确）
+        let p2 = pack_fx(Some(3), 0x1_0000_0005u64); // ms 低 32 位 = 5
+        assert_eq!((p2 >> 32) as u32, 5, "ms 回绕低 32 位保真");
+    }
 
     fn compose_with(fx: UiFx) -> Vec<u8> {
         set_ui_fx(fx);

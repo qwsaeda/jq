@@ -156,19 +156,25 @@ mod android_impl {
     // ★ 2026-11-25 架构级：选中态已从全局 G_SEL 移入 Ui::selected（自有字段），
     //   由 Ui::set_screen() 在每次屏态切换时统一清空——不再需要 10+ 处散落 clear_sel()。
     /// ★ 吃子/翻棋动画：最近一次事件的落点格 + 时间戳（ms），供渲染帧画过渡反馈。
-    ///   cell=-1 表示无；时间戳用 SystemTime 毫秒（动画窗口 260ms）。
-    static G_FX_CAPTURE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
-    static G_FX_CAPTURE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    /// 同归起点格反馈（炸弹同归 / 同级互杀，两格全空）
-    static G_FX_MUTUAL_FROM: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
-    static G_FX_MUTUAL_FROM_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    static G_FX_FLIP: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
-    static G_FX_FLIP_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    /// ★ 2026-11-25 用户"翻A亮B"真因根治：AI 应着翻棋与玩家翻棋此前共用 fx_flip 同一白闪，
-    ///   玩家看不出第二个亮起的格是【电脑下的】还是自己点的延续 → 观感"点A却亮B"。
-    ///   独立通道让 AI 翻棋用不同颜色（橙色脉冲），玩家一眼区分"我翻的 vs 电脑翻的"。
-    static G_FX_AI_FLIP: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
-    static G_FX_AI_FLIP_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    ///   cell=-1 表示无；时间戳用 SystemTime 毫秒（动画窗口 320ms）。
+    /// ★ ROUND_26 D1-01：cell 与 ms 原为两个独立原子分两次写/读 → 撕裂（渲染可拿"新 cell +
+    ///   旧 ms"的错配对）。同构 ROUND_15 G_RENDER_WH：打包成单 AtomicU64（低 32 位 cell，
+    ///   高 32 位 ms 低 32 位），写读皆单原子。ms 低 32 位回绕差在 2^32ms≈49.7 天 > 窗口 320ms 内正确。
+    const FX_NONE: u64 = 0xFFFF_FFFF; // cell=-1（无），ms 低 32 位 = 0
+    #[inline]
+    fn pack_fx(cell: usize, ms: u64) -> u64 {
+        ((ms & 0xFFFF_FFFF) << 32) | (cell as u64 & 0xFFFF_FFFF)
+    }
+    #[inline]
+    fn unpack_fx(v: u64) -> (Option<usize>, u64) {
+        let cell = (v & 0xFFFF_FFFF) as i32;
+        let ms = (v >> 32) as u32 as u64; // 低 32 位（ui_anim 用回绕差）
+        (if cell >= 0 { Some(cell as usize) } else { None }, ms)
+    }
+    static G_FX_CAPTURE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(FX_NONE);
+    static G_FX_MUTUAL_FROM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(FX_NONE);
+    static G_FX_FLIP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(FX_NONE);
+    static G_FX_AI_FLIP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(FX_NONE);
     #[inline]
     fn fx_now_ms() -> u64 {
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
@@ -193,26 +199,23 @@ mod android_impl {
     /// 吃子/走子动画打点（落点 cell）；翻棋动画打点（翻的格）
     #[inline]
     fn fx_capture(cell: usize) {
-        G_FX_CAPTURE.store(cell as i32, std::sync::atomic::Ordering::Release);
-        G_FX_CAPTURE_MS.store(fx_now_ms(), std::sync::atomic::Ordering::Release);
+        // ★ ROUND_26 D1-01：单次打包写（cell+ms 配对原子），消除"新 cell 旧 ms"撕裂
+        G_FX_CAPTURE.store(pack_fx(cell, fx_now_ms()), std::sync::atomic::Ordering::Release);
     }
     /// 同归起点格反馈：炸弹同归 / 同级互杀时，起点格与落点格一起清空。
     /// 判据由调用方给：吃子后落点格为空 ⟺ 同归（见 is_capture 注释与 rules.rs 逐分支）。
     #[inline]
     fn fx_mutual_from(cell: usize) {
-        G_FX_MUTUAL_FROM.store(cell as i32, std::sync::atomic::Ordering::Release);
-        G_FX_MUTUAL_FROM_MS.store(fx_now_ms(), std::sync::atomic::Ordering::Release);
+        G_FX_MUTUAL_FROM.store(pack_fx(cell, fx_now_ms()), std::sync::atomic::Ordering::Release);
     }
     #[inline]
     fn fx_flip(cell: usize) {
-        G_FX_FLIP.store(cell as i32, std::sync::atomic::Ordering::Release);
-        G_FX_FLIP_MS.store(fx_now_ms(), std::sync::atomic::Ordering::Release);
+        G_FX_FLIP.store(pack_fx(cell, fx_now_ms()), std::sync::atomic::Ordering::Release);
     }
     /// AI 翻棋专用动画打点（橙色脉冲，与玩家白闪区分）
     #[inline]
     fn fx_ai_flip(cell: usize) {
-        G_FX_AI_FLIP.store(cell as i32, std::sync::atomic::Ordering::Release);
-        G_FX_AI_FLIP_MS.store(fx_now_ms(), std::sync::atomic::Ordering::Release);
+        G_FX_AI_FLIP.store(pack_fx(cell, fx_now_ms()), std::sync::atomic::Ordering::Release);
     }
 
     /// 走子成功后统一的反馈打点——玩家步 / AI 步 / 测试钩子共用同一真值，杜绝某条路径漏判。
@@ -381,9 +384,10 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
                     st.turn.to_raw(),
                     if st.stage == crate::state::Stage::Play { "play" } else { "over" })];
                 // ★ 同归反馈诊断：落点格 / 同归起点格 是否打点（两格同时亮 = 双方同归于尽）
-                v.push(format!("FX capture={} mutual_from={}",
-                    G_FX_CAPTURE.load(std::sync::atomic::Ordering::Acquire),
-                    G_FX_MUTUAL_FROM.load(std::sync::atomic::Ordering::Acquire)));
+                //   ROUND_26 D1-01：G_FX_* 已打包，读时 unpack 显示 cell。
+                v.push(format!("FX capture={:?} mutual_from={:?}",
+                    unpack_fx(G_FX_CAPTURE.load(std::sync::atomic::Ordering::Acquire)).0,
+                    unpack_fx(G_FX_MUTUAL_FROM.load(std::sync::atomic::Ordering::Acquire)).0));
                 for i in 0..crate::board::N_CELLS {
                     let c = st.cells[i];
                     v.push(format!("BD {} {} {} r={} s={} rev={}", i,
@@ -606,26 +610,15 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
             (u.sound_on, u.btn_sound_on, u.volume, u.selected()));
         let fx = crate::asset::UiFx {
             sel,
-            capture_cell: {
-                let v = G_FX_CAPTURE.load(std::sync::atomic::Ordering::Acquire);
-                if v >= 0 { Some(v as usize) } else { None }
-            },
-            capture_ms: G_FX_CAPTURE_MS.load(std::sync::atomic::Ordering::Acquire),
-            mutual_from_cell: {
-                let v = G_FX_MUTUAL_FROM.load(std::sync::atomic::Ordering::Acquire);
-                if v >= 0 { Some(v as usize) } else { None }
-            },
-            mutual_from_ms: G_FX_MUTUAL_FROM_MS.load(std::sync::atomic::Ordering::Acquire),
-            flip_cell: {
-                let v = G_FX_FLIP.load(std::sync::atomic::Ordering::Acquire);
-                if v >= 0 { Some(v as usize) } else { None }
-            },
-            flip_ms: G_FX_FLIP_MS.load(std::sync::atomic::Ordering::Acquire),
-            ai_flip_cell: {
-                let v = G_FX_AI_FLIP.load(std::sync::atomic::Ordering::Acquire);
-                if v >= 0 { Some(v as usize) } else { None }
-            },
-            ai_flip_ms: G_FX_AI_FLIP_MS.load(std::sync::atomic::Ordering::Acquire),
+            // ★ ROUND_26 D1-01：单次打包读（unpack_fx），消除"新 cell 旧 ms"撕裂
+            capture_cell: { let (c, _m) = unpack_fx(G_FX_CAPTURE.load(std::sync::atomic::Ordering::Acquire)); c },
+            capture_ms: { let (_c, m) = unpack_fx(G_FX_CAPTURE.load(std::sync::atomic::Ordering::Acquire)); m },
+            mutual_from_cell: { let (c, _m) = unpack_fx(G_FX_MUTUAL_FROM.load(std::sync::atomic::Ordering::Acquire)); c },
+            mutual_from_ms: { let (_c, m) = unpack_fx(G_FX_MUTUAL_FROM.load(std::sync::atomic::Ordering::Acquire)); m },
+            flip_cell: { let (c, _m) = unpack_fx(G_FX_FLIP.load(std::sync::atomic::Ordering::Acquire)); c },
+            flip_ms: { let (_c, m) = unpack_fx(G_FX_FLIP.load(std::sync::atomic::Ordering::Acquire)); m },
+            ai_flip_cell: { let (c, _m) = unpack_fx(G_FX_AI_FLIP.load(std::sync::atomic::Ordering::Acquire)); c },
+            ai_flip_ms: { let (_c, m) = unpack_fx(G_FX_AI_FLIP.load(std::sync::atomic::Ordering::Acquire)); m },
             pending_cell: with_lock(|_st, u, _c| u.pending()),
             sound_on,
             btn_sound_on,
@@ -855,20 +848,21 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
     ///   ② 走子 = 两步选中态机（仅已翻明子）：首次点选中、二次点走子。
     ///   两路径在入口按 can_flip 一次性分派，互不串扰。
     fn apply_player_cell(env: *mut jni::sys::JNIEnv, cell: usize) -> jni::sys::jboolean {
-        let dark_flip_now = with_game(|g| {
-            g.state.mode == crate::state::MODE_FLIP
-                && !g.state.cells[cell].revealed
-                && rules::can_flip(&g.state, cell)
-        });
-
-        if dark_flip_now {
-            // ① 无状态翻棋：不碰选中态；成功即清任何历史残留（保险，防旧局脏选中态）。
-            let (acted, sound_on) = with_game(|g| {
-                let st = &mut g.state; let u = &mut g.ui; let cnt = &mut g.cnt;
-                if !rules::can_flip(st, cell) { return (false, false); }
+        // ★ ROUND_26 D1-03/04/05 结构级修复：旧版判定与执行分属两次顺序锁获取（dark_flip_now
+        //   锁1 / flip 锁2；take_selected 锁1 / try_move 锁2），渲染线程钩子可在两锁间改棋盘 →
+        //   判定过期仍执行（跨锁 TOCTOU）。改为【单次锁获取】内完成判定+执行，动作原子：
+        //   钩子无法插入，D1-03/04/05 同根因一次消除。
+        enum Act { None, Flip, Move(crate::state::Ev), Selected }
+        let (act, sound_on) = with_game(|g| {
+            let st = &mut g.state; let u = &mut g.ui; let cnt = &mut g.cnt;
+            // ① 无状态翻棋：暗棋单击未翻子即翻（不读/写选中态）。判定+执行同一锁内原子。
+            if st.mode == crate::state::MODE_FLIP
+                && !st.cells[cell].revealed
+                && rules::can_flip(st, cell)
+            {
                 u.push_undo_at(st, g.rp.cur()); // 规格 §6：翻棋也可悔棋
                 let before = st.clone(); // 动作内局部快照（ROUND_24 D2-N1）
-                if !rules::flip(st, cell) { return (false, false); }
+                if !rules::flip(st, cell) { return (Act::None, false); }
                 cnt.record(crate::state::Ev::Flip);
                 g.rp.record(cell, cell, true); // ★ F2 复盘记录翻棋步
                 fx_flip(cell); // 翻棋动画打点
@@ -880,25 +874,15 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
                     ai_schedule_reply();
                 }
                 inv_check(&before, st, "player", "flip");
-                (true, u.sound_on)
-            });
-            with_lock(|_st, u, _c| u.set_selected(None)); // 翻棋无选中态：清任何残留
-            if acted && sound_on {
-                play_sfx_with_env(env, sound_on, Some(crate::state::Ev::Flip));
+                u.set_selected(None); // 翻棋无选中态：清任何残留（原锁外操作并入单锁）
+                return (Act::Flip, u.sound_on);
             }
-            return if acted { 1 } else { 0 };
-        }
-
-        // ② 走子两步态机（仅已翻明子）：从 Ui 自有字段取选中态
-        let sel = with_lock(|_st, u, _c| u.take_selected());
-        if let Some(from) = sel {
-            // 异格走子（经 rules::try_move 统一规则引擎）；同格已翻子无意义 → 拒。
-            // ★ JNI-12: push_undo 只在动作确实合法/成功时做。
-            // ★ F1 音效链 + F2 复盘：闭包返回 (成功, 玩家事件, sound_on)，锁外播放 JNI
-            let (acted, player_ev, sound_on) = with_game(|g| {
-                let st = &mut g.state; let u = &mut g.ui; let cnt = &mut g.cnt;
+            // ② 走子两步态机（仅已翻明子）：从 Ui 自有字段取选中态。判定+执行同一锁内原子。
+            if let Some(from) = u.take_selected() {
+                // 异格走子（经 rules::try_move 统一规则引擎）；同格已翻子无意义 → 拒。
+                // ★ JNI-12: push_undo 只在动作确实合法/成功时做。
                 if from == cell || !rules::can_move(st, from, cell) {
-                    return (false, None, false);
+                    return (Act::None, false);
                 }
                 u.push_undo_at(st, g.rp.cur()); // 规格 §6 + RSAVE-001：push 快照 + 复盘游标
                 let before = st.clone(); // 动作内局部快照（ROUND_24 D2-N1）
@@ -914,30 +898,34 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
                             ai_schedule_reply();
                         }
                         inv_check(&before, st, "player", "move");
-                        (true, Some(e), u.sound_on)
+                        u.set_selected(None); // 走子成功清选中（原锁外操作并入单锁）
+                        (Act::Move(e), u.sound_on)
                     }
-                    Err(_) => (false, None, false),
+                    Err(_) => (Act::None, false),
                 }
-            });
-            // ★ 锁外播放（严禁在 GAME 锁内做 JNI 调用，否则阻塞渲染线程）
-            if acted && sound_on {
-                play_sfx_with_env(env, sound_on, player_ev);
-                // AI 应着音效由 OnTimer 播放（延迟执行），此处不再同步播放
-            }
-            if acted { with_lock(|_st, u, _c| u.set_selected(None)); }
-            return if acted { 1 } else { 0 };
-        } else {
-            // 首次点击：仅已翻明子可选中（翻棋已在上方的无状态分支处理）
-            let can_sel = with_lock(|st, _u, _c| {
-                !st.cells[cell].is_empty() && st.cells[cell].revealed
+            } else {
+                // 首次点击：仅已翻明子可选中（翻棋已在上方无状态分支处理）。判定+执行单锁原子。
+                let can_sel = !st.cells[cell].is_empty() && st.cells[cell].revealed
                     && st.cells[cell].side == st.turn
-                    && rules::can_select_for_touch(st, cell)
-            });
-            if can_sel {
-                with_lock(|_st, u, _c| u.set_selected(Some(cell)));
-                return 1;
+                    && rules::can_select_for_touch(st, cell);
+                if can_sel {
+                    u.set_selected(Some(cell));
+                    return (Act::Selected, false);
+                }
+                (Act::None, false)
             }
-            0
+        });
+        // ★ 锁外播放（严禁在 GAME 锁内做 JNI 调用，否则阻塞渲染线程）
+        if sound_on {
+            match &act {
+                Act::Flip => play_sfx_with_env(env, sound_on, Some(crate::state::Ev::Flip)),
+                Act::Move(e) => play_sfx_with_env(env, sound_on, Some(*e)),
+                _ => {}
+            }
+        }
+        match act {
+            Act::None => 0,
+            Act::Flip | Act::Move(_) | Act::Selected => 1,
         }
     }
 

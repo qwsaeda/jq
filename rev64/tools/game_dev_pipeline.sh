@@ -145,7 +145,12 @@ gate_G6(){
   # ★ ROUND_06 D2-01 修复：旧版吞 rc + 无条件 return 0 = 恒 PASS 假绿。
   #   查审计脚本真退出码；任务书生成成功只证明"任务书就绪"（审计由子代理执行），
   #   校验 BRIEF 文件确实生成，否则 FAIL。
-  # ★ ROUND_07 D2-N2：取最大轮号（非 ls -t 修改时间，防并发改文件导致取错末轮）
+  # ★ ROUND_26 D2-03/D8-01：next 计算 + BRIEF 生成是"读最大轮号+1→写"两段，两个并行 G6
+  #   实例可算出同一 next 互相覆盖 BRIEF。用 flock 串行化整段（锁文件在 /tmp，防跨进程竞态）。
+  #   单实例流水线不受影响（锁即时获得）；并行实例第二个会等第一个完成再算 next（跳号不冲突）。
+  local glock=/tmp/gdp_g6_next.lock
+  exec 9>"$glock"
+  flock 9
   local last=$(ls $WS/rev64/forward/audit/pipeline/ROUND_*.md 2>/dev/null | grep -oE 'ROUND_[0-9]+' | grep -oE '[0-9]+' | sort -n | tail -1)
   # ★ 前导0八进制陷阱：ROUND_08 的 "08" 在 $(()) 里是非法八进制 → 用 10# 强制十进制
   local next=$(( 10#${last:-0} + 1 ))
@@ -155,6 +160,7 @@ gate_G6(){
   local brief="$WS/rev64/forward/audit/pipeline/BRIEF_$(printf '%02d' $next).md"
   [ -s "$brief" ] || { echo "任务书未生成: $brief"; return 1; }
   echo "审计任务书 BRIEF_$(printf '%02d' $next) 已生成并校验；子代理执行后产出 ROUND_$(printf '%02d' $next).md"
+  flock -u 9
   return 0
 }
 # G7 渗透（fuzz_all quick）

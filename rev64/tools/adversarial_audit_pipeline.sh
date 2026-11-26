@@ -76,7 +76,13 @@ verify_round(){
   for anchor in "域" "撤回" "P0"; do
     grep -q "$anchor" "$f" || { log "格式缺锚点 '$anchor': $f"; return 1; }
   done
-  log "格式OK: $f"
+  # ★ ROUND_26 D2-01：只查三锚点会让"空台账"（有标题无候选）也判格式 OK = 门禁自身假绿。
+  #   必须校验至少有候选行 + 文件:行覆盖（审计内容真实存在），防子代理产出空台账蒙混。
+  local cand=$(grep -cE '^\| D[0-9]+-[0-9]+ ' "$f")
+  [ "$cand" -ge 1 ] || { log "格式缺候选行（cand=0，空台账）: $f"; return 1; }
+  local fref=$(grep -cE '`[^`]+:[0-9]+`' "$f")
+  [ "$fref" -ge 1 ] || { log "格式缺 文件:行 引用（无可复现锚点）: $f"; return 1; }
+  log "格式OK: $f（cand=$cand fref=$fref）"
 }
 
 case "$MODE" in
