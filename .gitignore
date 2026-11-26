@@ -15,40 +15,9 @@ out*.apk
 junqi.keystore
 keystore/
 
-# === 二进制 dump / 可执行探测（不入库）===
-frida-dump/*.bin
-frida-dump/*.txt
-frida-dump/*.h
-frida-dump/shell_probe32
-frida-dump/shell_probe_dyn
-
-# === 二进制 key（不入库）===
-rev64/reverse/analysis/spak_key.bin
-rev64/reverse/analysis/spak_key_dec.bin
-
-# === 课程配套素材（视频/截图，不入库）===
-course_unidbg/videos/
-course_unidbg/assets/
-
-# === 自动生成的大头 / 数据 blob（不入库，可本地重建）===
-# ★ AUD-1000 B09-024（P1 可复现缺口标注）：以下 18 项排除 + frida-dump 二进制
-#   导致新 clone 缺任一即 arm32 翻译体/影子 so 无法编译；仓库内现有再生脚本
-#   gen_shadow.py（生成 /tmp 工作区 jq_img.bin）+ regen_vtbl.py（jqt_vtbl.c）
-#   为**分步**再生（非一键 18 项）。补齐选项：rev64/Makefile 'regen' 目标
-#   （从 军棋.apk 解 so → 生成 18 项 → 校验哈希）——本轮未落地（需 apk 在位
-#   + 全套工具链），此处标注缺口防新 clone 编译失败无提示。
-rev64/reverse/src_jni_translated/jq_board_px.h
-rev64/reverse/src_jni_translated/jq_texdata_board.h
-rev64/reverse/src_jni_translated/jqt_vtbl.c
-rev64/reverse/src_jni_translated/jq_data_blob.h
-rev64/reverse/src_jni_translated/jq_rel_data.h
-rev64/reverse/src_jni_translated/jq_data_blob.c
-
 # === 构建中间产物 ===
 rev64/tools/bin
 rev64/out
-rev64/jq_img.bin
-rev64/native64/*.o
 *.log
 *.tmp
 
@@ -62,10 +31,12 @@ build/
 # === 保留 ===
 !README.md
 
-# §124w-ALIGN 棋子图集生成头（SPAK datah#183 像素内嵌，~650KB，同 jq_board_px.h 排除）
-rev64/reverse/src_jni_translated/jq_piece_atlas.h
-
 # Rust 构建产物（src_rs_rust）
 rev64/forward/src_rs_rust/target/
 **/target/aarch64-linux-android/
 
+# ★ 2026-11-26 纯正向整收：逆向产物已全删，以下 ignore 规则随之失效，一并清除
+#   （frida-dump / rev64/reverse/analysis/spak_key* / course_unidbg/
+#     rev64/reverse/src_jni_translated/* / rev64/jq_img.bin / rev64/native64/*.o）
+#   若将来重新出现逆向产物，门禁 rev64/tools/reverse_purity_check.py 会直接 FAIL，
+#   不靠 ignore 兜底（ignore 只会让产物"看不见"，正是本轮要根除的假干净）。
