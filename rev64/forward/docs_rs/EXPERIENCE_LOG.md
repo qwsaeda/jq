@@ -8052,3 +8052,37 @@ G5 连续两轮 FAIL。两轮都不是游戏 bug，都是**测试装置状态污
 - **模拟器属性服务腐坏**（环境）：MuMu 设备 `jq.wgpu_state3` 卡 `surface_in`（当前代码不写此值）+
   `setprop` 不生效 + 读取截断 → G5 出屏判据假 FAIL；`adb reboot` 后恢复（渲染本身 0.988 非黑一直正常）。
   模拟器属性腐坏 ≠ 代码回归，重启设备即可。
+
+## ★ ROUND_29 用户"翻棋回合应该休息1s停顿"（2026-11-26）
+
+**用户**："翻棋回合应该休息1s停顿，这样更符合人感知判断"——要求翻棋（揭示）后给 1s 观察窗再轮 AI 应着。
+
+### A. 翻棋应着延迟 500ms → 1000ms（`src/jni.rs`）
+
+- **改动**：新增 `AI_FLIP_REPLY_DELAY_MS=1000`；玩家【翻棋】后 `ai_schedule_reply_after(AI_FLIP_REPLY_DELAY_MS)`，
+  **走子仍 500ms**（`AI_REPLY_DELAY_MS`，动作明确无需长停）。
+- **语义**：玩家翻子 → 1s 停顿（看清翻出 rank + 定色）→ OnTimer（100ms/tick）到期 AI 应着。
+- **真机实证**：logcat `AI_RHYTHM player ms=T` → `ai ms=T'`，`T'-T = 1022ms`（1000ms + 1 tick），
+  翻棋停顿确认生效（此前 ~522ms）。
+- **回归门**：`flip_reply_delay_gate`（1000ms 未到期不动手/到期动手）+ `flip_reply_delay_is_one_second_perception`
+  （恰 1000ms 且 > 走子 500ms）——永久回归。
+
+### B. 同轮修复：savetest/loadsave 钩子 write_failed（环境，非 AI 改动）
+
+- **现象**：1s 停顿改动后，G5 的 `savetest`/`loadsave` 钩子 FAIL（`jq.savetest_res=fail`）。
+- **诊断**：savetest 钩子加 `jq.savetest_diag`（逐字段报告首个失配）→ 实锤 `write_failed (rd_len=0)`，
+  **`std::fs::write` 返 ENOENT**——`/data/user/0/com.qwsaeda.junqirs/files/` 目录不存在
+  （MuMu 转译下框架 `getFilesDir` 未创建父目录），`std::fs::write` 不建父目录 → 写失败 → 读空档 →
+  loadsave 也失败。**与 1s 停顿改动无关**（纯文件 I/O，AI 延迟不触及）。
+- **修复（稳健化）**：savetest 钩子 + autosave 路径写前 `std::fs::create_dir_all(files/)`——
+  确保父目录存在，不再依赖框架已创建。修复后 savetest=ok / loadsave=ok / diag=all_ok。
+- **教训**：① 测试钩子假 FAIL 先看**是否写失败**（diag 分 write_failed vs deser_reject vs 字段失配）——
+  不能默认是业务逻辑；② `std::fs::write` 不建父目录，写 app-private files/ 前必须 `create_dir_all`；
+  ③ MuMu 转译下框架对 files/ 的创建时序不可靠，native 直接写档必须自建目录。
+
+### C. 全流程证明
+
+- `cargo test` **165 全绿**（144 lib + 7 ai_intelligence + 7 decision + 1 bridge + 2 conservation + 8 rule_probe...）
+- `cargo clippy --all-targets` **0 警告**
+- `game_dev_pipeline.sh --device 10.0.182.152:5555` **G0–G7 全 PASS**（G5 设备五判据 + 走子/悔棋/
+  undo/replay 钩子 + savetest/loadsave=ok + 60 局双模式 + 无 Fatal）

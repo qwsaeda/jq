@@ -11,6 +11,12 @@
 ///   停顿 → AI 应着。500ms ≈ 5 tick，过渡自然且不拖沓。
 #[cfg(any(target_os = "android", test))]
 const AI_REPLY_DELAY_MS: u64 = 500;
+/// ★ 2026-11-26 用户"翻棋回合应该休息1s停顿，更符合人感知判断"：
+///   玩家【翻棋】后 AI 应着延迟从 500ms 提到 **1000ms**——翻子揭示需要更长的观察窗
+///   （玩家要看清翻出来是 rank 几 + 定色，再等 AI 动）；走子仍 500ms（动作明确无需长停）。
+///   1000ms ≈ 10 tick（OnTimer 每 100ms），停顿自然不拖沓。
+#[cfg(any(target_os = "android", test))]
+const AI_FLIP_REPLY_DELAY_MS: u64 = 1000;
 /// 纯判定：now 是否已到应着时间。due==0（无排期）恒 false。
 #[cfg(any(target_os = "android", test))]
 #[inline]
@@ -216,8 +222,8 @@ mod android_impl {
     ///   OnTimer 每 100ms 一次，延迟 500ms ≈ 5 个 tick，过渡自然且不拖沓。
     static G_AI_DUE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     #[inline]
-    fn ai_schedule_reply() {
-        G_AI_DUE_MS.store(fx_now_ms() + super::AI_REPLY_DELAY_MS, std::sync::atomic::Ordering::Release);
+    fn ai_schedule_reply_after(delay_ms: u64) {
+        G_AI_DUE_MS.store(fx_now_ms() + delay_ms, std::sync::atomic::Ordering::Release);
     }
     /// ★ 2026-11-25 用户实锤"我点的子没反应"根治：玩家在我方延迟窗口内又点了一下 =
     ///   取消 AI 的等待、下一个 OnTimer tick（≤100ms）立即应着。
@@ -604,13 +610,48 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
             with_lock(|st, _u, _c| {
                 let path = "/data/user/0/com.qwsaeda.junqirs/files/jq_rust_save.txt";
                 let content = crate::save::serialize_state(st);
-                let wr = std::fs::write(path, content.as_bytes()).is_ok();
+                // ★ 2026-11-26 稳健化：父目录 files/ 不存在时 std::fs::write 返 ENOENT →
+                //   savetest 假 FAIL（MuMu 转译下 files/ 可能尚未由框架创建）。先 ensure 目录。
+                let dir = "/data/user/0/com.qwsaeda.junqirs/files";
+                let _ = std::fs::create_dir_all(dir);
+                let wr_res = std::fs::write(path, content.as_bytes());
+                let wr = wr_res.is_ok();
                 let rd = std::fs::read_to_string(path).unwrap_or_default();
                 // 真 round-trip：反序列化后逐字段比对（非简单字符串回读）
                 let got = crate::save::deserialize_state(&rd);
-                // ★ ROUND_14 D1-N1：round-trip 补齐全部 10 类持久字段（旧版只验 turn/winner/mode/cells，
-                //   漏 stage/cfg/mse/total/mines_cleared/pieces_left = 自证假绿）。
-                //   wgpu_init_done/wgpu_log_done 是运行时标记不入存档，排除。
+                // ★ 2026-11-26 诊断（1s 翻棋停顿引发 savetest 假 FAIL 定位）：
+                //   逐字段报告首个失配，写入 jq.savetest_diag（adb getprop 可读）。
+                let diag = if !wr {
+                    format!("write_failed: {:?} (rd_len={})", wr_res.err(), rd.len())
+                } else {
+                    match &got {
+                        None => "deser_reject(valid_output)".to_string(),
+                        Some(g) => {
+                            let mut d = Vec::new();
+                            if g.turn != st.turn { d.push(format!("turn {:?}!={:?}", g.turn.to_raw(), st.turn.to_raw())); }
+                            if g.winner != st.winner { d.push("winner".into()); }
+                            if g.mode != st.mode { d.push(format!("mode {}!={}", g.mode, st.mode)); }
+                            if g.stage != st.stage { d.push("stage".into()); }
+                            if g.cfg != st.cfg { d.push(format!("cfg {:?}!={:?}", g.cfg, st.cfg)); }
+                            if g.moves_since_eat != st.moves_since_eat { d.push(format!("mse {}!={}", g.moves_since_eat, st.moves_since_eat)); }
+                            if g.total_moves != st.total_moves { d.push(format!("tm {}!={}", g.total_moves, st.total_moves)); }
+                            if g.mines_cleared != st.mines_cleared { d.push(format!("mc {:?}!={:?}", g.mines_cleared, st.mines_cleared)); }
+                            if g.pieces_left != st.pieces_left { d.push(format!("pl {:?}!={:?}", g.pieces_left, st.pieces_left)); }
+                            for i in 0..crate::board::N_CELLS {
+                                let (a, b) = (&g.cells[i], &st.cells[i]);
+                                if a.rank != b.rank || a.side != b.side || a.revealed != b.revealed {
+                                    d.push(format!("cell{} {:?}!=orig {:?} (r{}/{},s{}/{},rev{}/{})", i,
+                                        (a.rank.0, a.side.to_raw(), a.revealed),
+                                        (b.rank.0, b.side.to_raw(), b.revealed),
+                                        a.rank.0, b.rank.0, a.side.to_raw(), b.side.to_raw(), a.revealed as u8, b.revealed as u8));
+                                    break;
+                                }
+                            }
+                            if d.is_empty() { "all_ok".into() } else { d.join(" | ") }
+                        }
+                    }
+                };
+                crate::log::setprop("jq.savetest_diag", &diag);
                 let ok = wr && got.as_ref().map(|g| {
                     g.turn == st.turn && g.winner == st.winner && g.mode == st.mode
                         && g.stage == st.stage && g.cfg == st.cfg
@@ -844,6 +885,9 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
         //   下次 loadsave 反序列化失败（读不到完整档）。先写 .tmp 再 rename 原子替换。
         let path = "/data/user/0/com.qwsaeda.junqirs/files/jq_rust_save.txt";
         let tmp = format!("{}.tmp", path);
+        // ★ 2026-11-26 稳健化：files/ 目录可能尚未由框架创建（MuMu 转译）→ std::fs::write ENOENT，
+        //   存档静默丢失。先 ensure 父目录，再原子写。
+        let _ = std::fs::create_dir_all("/data/user/0/com.qwsaeda.junqirs/files");
         // ★ ROUND_15 D7-N1：写失败/重命名失败写诊断属性（旧版静默 let _= 吞错误，
         //   存档丢失时无任何信号）。成功写 jq.autosave=ok，失败写对应原因。
         let wr = std::fs::write(&tmp, saved.as_bytes());
@@ -876,7 +920,7 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
             if !force {
                 let due = G_AI_DUE_MS.load(std::sync::atomic::Ordering::Acquire);
                 if due == 0 {
-                    ai_schedule_reply();
+                    ai_schedule_reply_after(super::AI_REPLY_DELAY_MS);
                     return (None, false);
                 }
                 if !super::ai_due_reached(fx_now_ms(), due) {
@@ -941,9 +985,10 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
                 G_MOVES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 crate::log::setprop("jq.move", "Flip");
                 crate::log::info(&format!("AI_RHYTHM player ms={}", fx_now_ms()));
-                // 玩家落子后排延迟应着（500ms），OnTimer 到期执行，真人对局节奏。
+                // 玩家【翻棋】后延迟 AI 应着 1s（2026-11-26 用户"翻棋回合休息1s停顿"），
+                // OnTimer 到期执行，让玩家看清翻出 rank + 定色再等 AI 动。
                 if u.vs_ai && st.turn == crate::state::SIDE_RED && st.stage == crate::state::Stage::Play {
-                    ai_schedule_reply();
+                    ai_schedule_reply_after(super::AI_FLIP_REPLY_DELAY_MS);
                 }
                 inv_check(&before, st, "player", "flip");
                 u.set_selected(None); // 翻棋无选中态：清任何残留（原锁外操作并入单锁）
@@ -967,7 +1012,7 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
                         crate::log::setprop("jq.move", &format!("{:?}", e));
                         crate::log::info(&format!("AI_RHYTHM player ms={}", fx_now_ms()));
                         if u.vs_ai && st.turn == crate::state::SIDE_RED && st.stage == crate::state::Stage::Play {
-                            ai_schedule_reply();
+                            ai_schedule_reply_after(super::AI_REPLY_DELAY_MS); // 走子：500ms（动作明确）
                         }
                         inv_check(&before, st, "player", "move");
                         u.set_selected(None); // 走子成功清选中（原锁外操作并入单锁）
@@ -1788,8 +1833,26 @@ mod ai_reply_timing_tests {
     #[test]
     fn ai_reply_delay_is_human_pace() {
         // 真人对局节奏：玩家翻棋动画窗口 260ms，延迟需明显大于动画窗口，
-        // 但不超过 1s（否则拖沓）。500ms 目标值。
+        // 但不超过 1s（否则拖沓）。走子 500ms 目标值。
         const { assert!(AI_REPLY_DELAY_MS >= 300, "延迟需 > 玩家动画窗口，留出停顿") };
         const { assert!(AI_REPLY_DELAY_MS <= 1000, "延迟过长会拖沓") };
+    }
+
+    /// ★ 2026-11-26 用户"翻棋回合休息1s停顿"：翻棋延迟须明显长于走子（揭示观察窗），
+    ///   且恰为 1000ms（用户指定），不拖沓。
+    #[test]
+    fn flip_reply_delay_is_one_second_perception() {
+        // const 块内不能调 assert_eq!（非 const assert_failed），用 assert! 手比。
+        const { assert!(AI_FLIP_REPLY_DELAY_MS == 1000, "用户指定翻棋停顿 1s") };
+        const { assert!(AI_FLIP_REPLY_DELAY_MS > AI_REPLY_DELAY_MS, "翻棋观察窗须 > 走子延迟") };
+    }
+
+    #[test]
+    fn flip_reply_delay_gate() {
+        // 翻棋排期 1000ms：未到期不动手（玩家在看清翻出的子），到期（含边界）动手。
+        let start = 5000u64;
+        assert!(!ai_due_reached(start, start + AI_FLIP_REPLY_DELAY_MS - 1));
+        assert!(ai_due_reached(start + AI_FLIP_REPLY_DELAY_MS, start + AI_FLIP_REPLY_DELAY_MS));
+        assert!(ai_due_reached(start + AI_FLIP_REPLY_DELAY_MS + 50, start + AI_FLIP_REPLY_DELAY_MS));
     }
 }
