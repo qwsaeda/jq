@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""
+r"""
 clean_guard.py — 批量生成片段的**精确删除**工具（括号配对，不用非贪婪大块正则）
 
 ★ 2026-11-11 事故复盘（gen_dialog_batch.py clean 的第三型误删）：
@@ -160,6 +160,11 @@ def main():
     for name in sys.argv[3:]:
         n += remove_func(path, name)
     print(f"removed {n} func(s) from {path}")
+    # ★ ROUND_25 D2-01：删 0 个仍 return 0 = "什么都没删"被当成功（锚点漂移/函数已改名的假绿）。
+    #   CLI 手动清理时删 0 个应显式报错，提示锚点漂移需人工确认，而非无声通过。
+    if n == 0:
+        print(f"✗ 未删除任何函数（锚点漂移？检查 {path} 是否含目标函数）", file=sys.stderr)
+        return 1
     return 0
 
 

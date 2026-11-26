@@ -189,7 +189,7 @@ mod imp {
 
         // ② ★ P1 修复：删除无用的 wgpu device 创建门槛。
         //   旧代码在此 request_adapter/request_device，但 _dev/_q 后续完全未使用——
-        //   实际出屏走 asset::compose_board_rgba(CPU) + canvas::draw_rgba_to_surface(Java Canvas)，
+        //   实际出屏走 log::native_window_draw(ANativeWindow 直写)（ROUND_25 删 canvas.rs 死代码后），
         //   不需要 wgpu device。当 wgpu GL 后端不可用（houdini/无 GPU 环境）时 request_device
         //   返回 None → 渲染线程在出第一帧前就 return，整屏全黑，且 jq.wgpu_state3=device_fail
         //   把自伤伪装成"GPU 不可用"。CPU 渲染路径本可用，不应被无关依赖一票否决。

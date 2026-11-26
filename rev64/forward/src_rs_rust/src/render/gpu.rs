@@ -67,23 +67,50 @@ fn create_surface_and_device(
         raw_display_handle: Some(RawDisplayHandle::Android(AndroidDisplayHandle::new())),
         raw_window_handle: RawWindowHandle::AndroidNdk(AndroidNdkWindowHandle::new(nwin.cast())),
     };
-    let surface = unsafe { instance.create_surface_unsafe(target) }.ok()?;
-    let adapter = instance.request_adapter(&wgpu::RequestAdapterOptions {
+    // ★ ROUND_25 D4-01：生产路径禁止 `.ok()?` 吞掉具体错误——调用方只拿 None 降级 CPU，
+    //   无法区分"无 GPU"与"驱动错误"。逐点写 jq.gpu_state 具体错误文本（复用 probe 格式），
+    //   诊断链不在这里断。
+    let surface = match unsafe { instance.create_surface_unsafe(target) } {
+        Ok(s) => s,
+        Err(e) => {
+            crate::log::setprop("jq.gpu_state", &format!("create_surface_err={e:?}"));
+            return None;
+        }
+    };
+    let adapter = match instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::LowPower,
         force_fallback_adapter: false,
         compatible_surface: Some(&surface),
         apply_limit_buckets: false,
-    }).block_on().ok()?;
+    }).block_on() {
+        Ok(a) => a,
+        Err(e) => {
+            crate::log::setprop("jq.gpu_state", &format!("request_adapter_err={e:?}"));
+            return None;
+        }
+    };
     let caps = surface.get_capabilities(&adapter);
-    let format = *caps.formats.first()?;
-    let (device, queue) = adapter.request_device(&wgpu::DeviceDescriptor {
+    let format = match caps.formats.first() {
+        Some(f) => *f,
+        None => {
+            crate::log::setprop("jq.gpu_state", "surface_no_format");
+            return None;
+        }
+    };
+    let (device, queue) = match adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("junqi-rs-surface"),
         required_features: wgpu::Features::empty(),
         required_limits: wgpu::Limits::default(),
         experimental_features: wgpu::ExperimentalFeatures::default(),
         memory_hints: wgpu::MemoryHints::default(),
         trace: wgpu::Trace::default(),
-    }).block_on().ok()?;
+    }).block_on() {
+        Ok(dq) => dq,
+        Err(e) => {
+            crate::log::setprop("jq.gpu_state", &format!("request_device_err={e:?}"));
+            return None;
+        }
+    };
     let config = wgpu::SurfaceConfiguration {
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         format,

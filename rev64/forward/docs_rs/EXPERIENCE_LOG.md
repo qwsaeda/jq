@@ -7900,3 +7900,29 @@ G5 连续两轮 FAIL。两轮都不是游戏 bug，都是**测试装置状态污
 **验收**：152 测试全绿 / clippy 0 警 / G0-G7 带设备全 PASS / 0 崩溃。
 **转队列**：gametest 60 局分支覆盖恒绿（判据鉴别力）、AI 催办与动画窗口冲突（节奏 UX）。
 
+
+## 2026-11-26 ROUND 25 对抗审计回路（主视角：错误处理与错误传播）
+
+**流程**：G0-G7 带设备全 PASS 后，按流水线补跑 G6 实际对抗审计（`adversarial_audit_pipeline.sh`）。
+子代理产出：59 真 / 10 撤回 / 31 跨域重复 = 100 候选，P0=0 / P1=0 / P2=7 / P3=52。主视角 = 错误传播。
+
+**父会话核验 + 修复（P2 全部 7 条，均结构级）**：
+1. **D1-01/02 删死代码**（`canvas.rs`）：`draw_rgba_to_surface` 全仓零调用（仅注释提及），整段含不一致的 JNI 异常清理是死代码。删整个模块 + `lib.rs` mod + 清过时注释。
+2. **D1-03 call_clear 判返回值**（`jni.rs`）：`setEGLContextClientVersion`/`setContentView` 失败静默。修：失败写 `jq.jni_panic`；setContentView 失败 `return null_mut()`（不拿未 attach view）。
+3. **D4-01 gpu.rs 诊断链**：`create_surface_and_device` 四处 `.ok()?`/`.first()?` 吞错。修：逐点 `match` 写 `jq.gpu_state` 具体错误文本。
+4. **D10-01 tombstone 读取失败当无崩溃**（`rust_all.sh`）：目录不可读 → 双空串 → 相等 → 误报 PASS。修：`/data/tombstones` 前置检查，不可读显式 FAIL。
+5. **D8-01 哈希门禁绕过**（`pre_commit_hash_guard.sh`）：定位仓库失败 exit 0。且发现更深 bug——`cd "$(git...)"` 在 git 失败时 `$(...)` 为空、`cd ""` 在 bash 返回 0，`||` 永不触发（实测）。修：先取 `ROOT=$(git rev-parse...) || exit 1` 再 cd。
+6. **D8-03 正则漂移静默跳**（`hash_baseline_consistency_check.py`）：phase3 正则未匹配静默返回 0。修：显式 `errs.append` FAIL。
+7. **D2-01 删 0 个当成功**（`clean_guard.py`）：CLI 删 0 个仍 return 0。修：`n==0` 打印警告 + return 1。
+
+**D3 文档一致性**：D3-01/02/03/04（`RUST_IDIOM_REFACTOR.md` 滞后）+ D3-05（`RS_DELIVERY_CHECKLIST.md` 滞后）追加校正节；**D3-06 撤回**（子代理把 EXPERIENCE_LOG 说 build_phases.sh 的 `-euo` 误读成 rust_all.sh 应 `-euo`，两脚本独立设计）。
+
+**附带实锤（审计修复中发现）**：`ui_fx_all_feedback` 测试 flaky——`compose_board_rgba(900,1600)` 单次渲染 ≈413ms > 动画窗口 320ms，真实时钟打点在渲染完成时过期 → 断言假 FAIL（③/⑤ 段随机失败）。修：合成统一 450×800（≈100ms）+ 时间戳渲染前取。
+
+**教训固化**：
+- **"门禁失败即成功"三型复查**：`cd "$(...)"` 的空串陷阱（`cd ""` 返回 0）与 `exit 0` 绕过同属静默降级，且更隐蔽——命令替换失败不会让外层 `cd` 返回非 0。
+- **渲染耗时 vs 动画窗口**：CPU 合成测试若用真实时钟打点，渲染耗时逼近动画窗口即 flaky。测试应缩小画布让"渲染耗时 << 窗口"，且时间戳在渲染前取。
+- **文档滞后于代码演进**：重构记录文档（RUST_IDIOM_REFACTOR.md）只记当时状态，代码再演进后须追加校正节而非改写历史（保持可追溯）。
+
+**验收**：152 测试全绿 / clippy 0 警 / G0-G7 带设备全 PASS / 0 崩溃 / 哈希一致。
+**转队列**：P3 剩余错误吞没项（静默降级家族）逐一修扩大改动面，记录不处理。

@@ -1120,7 +1120,11 @@ mod ui_fx_tests {
     fn compose_with(fx: UiFx) -> Vec<u8> {
         set_ui_fx(fx);
         let st = crate::gametest::make_flip_layout();
-        compose_board_rgba(900, 1600, Some(&st), Screen::Game, None)
+        // ★ ROUND_25 D1 修正（flaky 根治）：900×1600 单次 CPU 渲染 ≈413ms > 动画窗口 320ms，
+        //   测试用真实时钟打点 → 渲染完成时 fx 时间戳已过期 → ui_anim 返回 None → 断言假 FAIL。
+        //   这是"渲染耗时 > 动画窗口"的测试设计缺陷（非生产 bug：生产打点在动作时、每帧渲染）。
+        //   测试用 450×800（渲染 ≈103ms < 320ms 窗口），时间戳在窗口内，测试稳定。
+        compose_board_rgba(450, 800, Some(&st), Screen::Game, None)
     }
 
     // ★ 三个用例合并成单个 #[test]——UiFx 是全局 atomic，拆成多个测试并行会互相覆盖
@@ -1154,9 +1158,11 @@ mod ui_fx_tests {
         let empty_cell = (0..60).find(|&i| st.cells[i].is_empty()).unwrap();
         st.cells[empty_cell] = crate::state::Cell::empty();
         set_ui_fx(UiFx::default());
-        let base = compose_board_rgba(900, 1600, Some(&st), Screen::Game, None);
+        // ★ ROUND_25 D1 修正：900×1600 渲染 ≈413ms > 动画窗口 320ms → 时间戳过期 flaky。
+        //   统一 450×800（渲染 ≈100ms < 窗口），且时间戳在渲染前取（dt=渲染耗时）。
+        let base = compose_board_rgba(450, 800, Some(&st), Screen::Game, None);
         set_ui_fx(UiFx { capture_cell: Some(empty_cell), capture_ms: now_ms(), ..Default::default() });
-        let anim = compose_board_rgba(900, 1600, Some(&st), Screen::Game, None);
+        let anim = compose_board_rgba(450, 800, Some(&st), Screen::Game, None);
         let diff = base.iter().zip(anim.iter()).filter(|(a, b)| a != b).count();
         assert!(diff > 100, "空格吃子动画必须可见，实际差异 {}", diff);
 

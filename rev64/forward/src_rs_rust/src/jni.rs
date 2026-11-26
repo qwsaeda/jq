@@ -709,9 +709,18 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
             ok
         }
         // 对齐 C jni_bridge.c:2727：setEGLContextClientVersion(2) 须在 GLThread start 前调
-        call_clear(&mut je, &view, "setEGLContextClientVersion", "(I)V", &[jni::objects::JValue::Int(2)]);
+        // ★ ROUND_25 D1-03：call_clear 返回 bool 必须判——旧版丢弃，setEGLContextClientVersion 失败静默，
+        //   GLThread 可能拿不到 GLES2 → wgpu GL 后端黑屏无诊断。失败写 jq.jni_panic。
+        if !call_clear(&mut je, &view, "setEGLContextClientVersion", "(I)V", &[jni::objects::JValue::Int(2)]) {
+            crate::log::setprop("jq.jni_panic", "setEGLContextClientVersion failed");
+        }
         // ★ 出屏根因修复：native OnCreate 内调 activity.setContentView(view)，激活 Java GLThread 出帧链
-        call_clear(&mut je, &activity_obj, "setContentView", "(Landroid/view/View;)V", &[jni::objects::JValue::Object(&view)]);
+        // ★ ROUND_25 D1-03：setContentView 失败 = view 未 attach → 渲染线程拿未 attach 的 view 永久黑屏。
+        //   必须诊断 + 放弃启动（return null_mut），不能让调用方拿半初始化 view 继续。
+        if !call_clear(&mut je, &activity_obj, "setContentView", "(Landroid/view/View;)V", &[jni::objects::JValue::Object(&view)]) {
+            crate::log::setprop("jq.jni_panic", "setContentView failed");
+            return std::ptr::null_mut();
+        }
         // 保存 GLView global ref（OnUpdate 用它拿 Surface → ANativeWindow → wgpu Surface）
         let global = match je.new_global_ref(&view) {
             Ok(g) => g,

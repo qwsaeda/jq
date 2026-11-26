@@ -188,3 +188,11 @@
 - **★ 编译期防漏接门禁**：删掉 OnTouch match 的 `_ => return 0` 兜底——9 屏态全覆盖后兜底不可达(警告)，删除后将来新增任何 Screen 变体编译器强制接线，从根上防 NewGame 卡死类漏接复发。
 - **连带修**：rust_all 抓到 android warnings=3(unreachable pattern + 未用 th) → 全清零。
 - 判据：99 测试(+1 难度画=点)/clippy0/0错0警/rust_all全PASS。设备离线，弹窗画面待真机截图验证。
+
+## ROUND_25 校正：wgpu 门槛删除后的文档更新（2026-11-26）
+> 以下条目在早期记录时正确，但代码已进一步演进，现追加最新状态（不改写历史行，保持可追溯）。
+
+- **「全仓 static mut 清零」表 `static WGPU` 行**：当时拟改 `static WGPU: Mutex<Option<WgpuState>>` 并计划保留 `WGPU_LOCK`。**后续已删除**——wgpu device 创建门槛整体移除（出屏走 `log::native_window_draw`，不需要 wgpu device），`WGPU`/`WGPU_LOCK`/`wgpu_guard` 全部随删，当前 `jni.rs` 无任何 `WGPU`/`WGPU_LOCK`/`wgpu_guard` 符号。
+- **「抑制归零 + 锁安全」jni.rs:59 `GAME.lock().unwrap()`**：该重构已完成，但 `GAME.lock` 现位于 **jni.rs:307**（poison 恢复版 `unwrap_or_else(|e| e.into_inner())`），早期记录的行号 59 已随代码演进漂移，语义一致。
+- **同节 jni.rs:312 `wgpu_guard.as_mut().unwrap()`**：`wgpu_guard` 已随 wgpu device 门槛删除，该条目无对应代码（早期计划已取消）。
+- **「系统性排查与加固」JNI 规范"14 个导出函数入口不需清"**：该结论当时基于"JVM 保证 native 入口无 pending 异常"。后续 `OnUpdate`（jni.rs:970）/`OnEvent`（jni.rs:987）入口实际**先 `exception_check/clear`**（同线程多次 JNI 调用的异常累积防护），与"不需清"表述不完全一致——入口清理属防御性加固，不违背 JVM 契约。

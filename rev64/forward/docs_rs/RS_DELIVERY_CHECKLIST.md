@@ -180,3 +180,6 @@ wgpu device/surface/pipeline 是 `None` 骨架（render/gles.rs），线程名 `
 （wgpu EGL window surface 在 houdini 下 `create_surface_unsafe_err` 稳定失败，非环境限制而是 wgpu-hal surface API
 在该环境的兼容性问题；场景本身已是 GPU 渲染，不是 CPU 合成或 GPU blit）；② gles 后端真 ARM64 GPU A/B 未测
 （设备为 x86_64 + houdini）；③ 32 位真机缺口（无 armeabi）不变，Rust 正向锁定纯 64 位。
+## ROUND_25 校正：wgpu surface 攻坚记录的后续状态（2026-11-26）
+- 上文 2026-11-20 记录"`wgpu::create_surface` 从 ANativeWindow 建 surface **稳定失败**"是**当时**的攻坚结论。
+- **后续已演进**：`render/gpu.rs:70-92` 现有 `RawHandle`（AndroidDisplayHandle + AndroidNdkWindowHandle）opt-in 路径，`probe_window_surface`（gpu.rs:592 附近）实测可记 `surface_ok`；且出屏主路径已改走 `log::native_window_draw`（ANativeWindow 直写），不再依赖 wgpu surface 成功。故"稳定失败"不再是当前实现状态。

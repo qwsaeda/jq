@@ -357,6 +357,13 @@ print(len(cols))
       adb_ensure
       adb -s "$DEV" shell "rm -f /data/local/tmp/jq_hook_*; am force-stop com.qwsaeda.junqirs" >/dev/null 2>&1
       sleep 2
+      # ★ ROUND_25 D10-01：崩溃判据不能"读取失败当无崩溃"。旧版 ls 目录不可读 → TOMB_BEFORE/AFTER
+      #   同为空串 → 相等 → 误报"无新 tombstone"。必须先确认目录可读，不可读即显式 FAIL。
+      TOMB_DIR=$(adb -s "$DEV" shell "test -d /data/tombstones && echo ok || echo missing" 2>/dev/null | tr -d '\r')
+      if [ "$TOMB_DIR" != "ok" ]; then
+        log "FAIL 真机 /data/tombstones 目录不可读（崩溃判据失效，不能当无崩溃）"
+        fail=1
+      fi
       TOMB_BEFORE=$(adb -s "$DEV" shell "ls -t /data/tombstones/tombstone_* 2>/dev/null | grep -v pb | head -1" | tr -d '\r')
       adb -s "$DEV" shell "am start -n com.qwsaeda.junqirs/com.qwsaeda.App" >/dev/null 2>&1
       # ① pid 存活（轮询，抗冷启动抖动）

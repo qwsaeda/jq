@@ -20,7 +20,6 @@ pub mod evt;
 pub mod jni;
 pub mod render;
 pub mod log;
-pub mod canvas;
 pub mod gles;
 pub mod wgpu_thread;
 pub mod asset;
