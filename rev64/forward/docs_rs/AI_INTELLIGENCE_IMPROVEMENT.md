@@ -151,6 +151,55 @@
 
 ---
 
+## 二-c、用户"AI 有子不吃、有营不进"指正（2026-11-26）
+
+用户反馈："AI 依然很 SB，有子不吃，有营不进，你 TM 了解不了解军棋的规则"。
+要求：定位 + 修复 + 可复现证明。探针（`tests/ai_behavior_probe.rs`，永久回归）逐项实测：
+
+### 二-c.1 "有子不吃"——非真缺陷（探针全 PASS）
+
+| 探针 | 局面 | 结果 |
+|---|---|---|
+| `free_capture` | 师长吃无保护排长 | AI 吃 25→20 ✓ |
+| `good_exchange` | 师长吃无保护团长（净得） | AI 吃 ✓ |
+| `bad_exchange` | 团长吃排长被军长吃回（-90 亏） | AI 避 ✓ |
+| `protected_good_exchange` | 排长吃工兵被排长吃回（净得 +15） | AI 吃 ✓ |
+| `worker_eats_mine` | 工兵挖雷（cfg2 开） | AI 吃 ✓ |
+| `dark_capture_revealed` | 暗棋吃已翻敌排长 | AI 吃 ✓ |
+| `adjacent_eat_preferred_over_flip` | 吃已翻敌子 vs 翻未翻子 | AI 吃（吃>翻）✓ |
+
+→ **"有子不吃"不是普遍缺陷**：AI 吃免费子/好交换/受保护好交换/暗棋已翻敌子/工兵挖雷，
+且吃子优先于翻棋。初探"工兵不挖雷/不进行营"失败，经逐项排查均为**探针自身缺陷**：
+① 困毙局面（敌无子=每步都 MATE 分 → 取首步）；② 错用低 rank 敌子当威胁（吃不掉）；
+③ 漏设 `cfg[2]`（吃雷开关）。修正探针后 AI 行为正确。
+
+### 二-c.2 "有营不进"——部分属实（行营安全奖励缺失）
+
+- **根因**：`evaluate` 无行营位置奖励（旧版只算材料+前进，行营安全岛无分 → AI 永不进行营，
+  只知前进，把子暴露在敌方攻击下）。
+- **修复**：`evaluate` 给行营内子加 `CAMP_BONUS = 40`（< 一次低值吃子 ~70，不牺牲吃子机会）。
+- **探针**：
+  - `camp_safety_not_eaten_inside`：敌方不能吃行营内子（规则本身）✓
+  - `camp_only_safe_escape`：行营是**唯一**安全退路时，AI 退 37→42（不进则丢团长）✓
+- **合理取舍（非缺陷，记录）**：行营与前进**都安全**时，AI 偏好进攻（深搜给渐进攻击高值
+  > CAMP_BONUS）——进攻优先是合理 AI；强行压行营会让 AI 龟缩，反而违背"AI 智力改进"初衷。
+
+### 二-c.3 已知局限（地平线效应，记录不作通过判据）
+
+`camp_risky_advance_declined`：RED 团长受威胁，前进 22 是**一步陷阱**（BLUE 师长 17 可立刻吃回）
+——depth3 搜索能看见一步陷阱，AI 避开 22（断言 `mv.to != 22` PASS）；但"缓慢陷阱"（前进 27
+会被 17 绕后两吃）受 depth3 地平线限制，AI 可能选 27。**搜索深度上限 3 + 1200 节点预算**
+是实时预算内上限；看清更远威胁需 depth4+ 或威胁感知静态评估（O(N²) 挂子重扫会拖慢，
+与本轮"evaluate 去 O(N²)"决策冲突），属后续可选方向。
+
+### 二-c.4 证明（全流程）
+
+- `cargo test`：**144 lib + 10 ai_behavior_probe + ... 全绿**（含全部探针）。
+- `cargo clippy --all-targets`：**0 警告**。
+- `game_dev_pipeline.sh --device 10.0.182.152:5555`：G0–G7 全 PASS（见 EXPERIENCE_LOG ROUND_30）。
+
+---
+
 ## 三、全流程证明
 
 - `cargo test`：**165 全绿**（142 lib + 7 ai_intelligence + 7 decision + 1 bridge + 2 conservation + 8 rule_probe

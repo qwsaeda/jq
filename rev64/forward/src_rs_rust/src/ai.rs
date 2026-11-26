@@ -389,6 +389,10 @@ fn search_pick(st: &State, level: u8) -> Option<Move> {
                 alpha = score;
                 cur_best = Some(*mv);
             }
+            if score > alpha {
+                alpha = score;
+                cur_best = Some(*mv);
+            }
         }
         if let Some(m) = cur_best {
             best_move = Some(m);
@@ -511,10 +515,16 @@ fn evaluate(st: &State) -> i32 {
         }
         let row = crate::board::cell_row(i) as i32;
         let m = material(rank_of(c).0 as i32);
+        // ★ 2026-11-26 用户"有营不进"：行营是安全岛（敌方不能吃行营中子），
+        //   驻营子应得位置奖励——AI 才愿意进行营（旧版无奖励 → 永远不进行营，
+        //   只知前进，把子暴露在敌方攻击下）。奖励适中（< 一次好吃子），
+        //   让 AI 偏好安全位但不牺牲吃子机会。
+        let camp = crate::board::is_camp(row, crate::board::cell_col(i) as i32);
+        let bonus = if camp { CAMP_BONUS } else { 0 };
         if c.side == me {
-            s += m + advance_bonus(me, row);
+            s += m + advance_bonus(me, row) + bonus;
         } else if c.side == opp {
-            s -= m + advance_bonus(opp, row);
+            s -= m + advance_bonus(opp, row) + bonus;
         }
     }
     s
@@ -529,6 +539,14 @@ fn advance_bonus(side: crate::state::Side, row: i32) -> i32 {
     };
     r * 2
 }
+
+/// ★ 2026-11-26 用户"有营不进"：行营安全奖励（驻营子被敌方保护，不可吃）。
+///   取值：适中（< 一次低值吃子 ~70），让 AI 珍惜安全岛但不牺牲吃子机会。
+///   实测（行为探针）：①"行营是唯一安全退路"时 AI 退营（search 已看到丢子）；
+///   ②"前进也安全"时 AI 偏好进攻（深搜给渐进攻击高值，> 本奖励）——合理取舍；
+///   ③"冒进缓慢陷阱"受 depth3 地平线限制（已知局限，见 AI_INTELLIGENCE_IMPROVEMENT.md）。
+///   本奖励保证 AI 不因"行营无分"而完全无视安全岛。
+const CAMP_BONUS: i32 = 40;
 
 /// 着法排序键（升序 = 高分先搜，alpha-beta 剪枝效率关键）。
 fn order_key(st: &State, mv: &Move) -> i32 {

@@ -8086,3 +8086,54 @@ G5 连续两轮 FAIL。两轮都不是游戏 bug，都是**测试装置状态污
 - `cargo clippy --all-targets` **0 警告**
 - `game_dev_pipeline.sh --device 10.0.182.152:5555` **G0–G7 全 PASS**（G5 设备五判据 + 走子/悔棋/
   undo/replay 钩子 + savetest/loadsave=ok + 60 局双模式 + 无 Fatal）
+
+## ★ ROUND_30 用户"AI 有子不吃、有营不进"（2026-11-26）
+
+**用户**："AI 依然很 SB，有子不吃，有营不进，你 TM 了解不了解军棋的规则"——要求定位 + 修复 + 可复现证明。
+
+### A. 探针结论："有子不吃"非真缺陷（7 探针全 PASS）
+
+临时探针（`tests/ai_behavior_probe.rs`）逐项实测 `ai_pick(level3)` 行为，全部**改永久回归**：
+
+| 探针 | 局面 | 结果 |
+|---|---|---|
+| `free_capture` | 师长吃无保护排长 | AI 吃 ✓ |
+| `good_exchange` | 师长吃无保护团长 | AI 吃 ✓ |
+| `bad_exchange` | 团长吃排长被军长吃回 | AI 避 ✓ |
+| `protected_good_exchange` | 排长吃工兵被排长吃回（净得+15） | AI 吃 ✓ |
+| `worker_eats_mine` | 工兵挖雷 | AI 吃 ✓ |
+| `dark_capture_revealed` | 暗棋吃已翻敌排长 | AI 吃 ✓ |
+| `adjacent_eat_preferred_over_flip` | 吃已翻敌子 vs 翻未翻子 | AI 吃（吃>翻）✓ |
+
+**初探失败均为探针自身缺陷**（逐项排查）：
+- ① 困毙局面（敌无子=每步 MATE → 取首步，`ai_pick` 全 MATE）——给敌加可动子；
+- ② 错用低 rank 敌子当威胁（排长吃不掉团长，无真威胁）——换高 rank 敌子；
+- ③ 漏设 `cfg[2]`（吃雷开关）——`cfg=[1,1,1,1,1]`。
+修正后 AI 行为正确。**"有子不吃"不是普遍缺陷**（AI 吃该吃的，避亏本交换）。
+
+### B. 修复："有营不进"= 行营安全奖励缺失（`src/ai.rs`）
+
+- **根因**：`evaluate` 无行营位置奖励（旧版只算材料+前进，行营安全岛无分 → AI 永不进行营，
+  只知前进，把子暴露在敌方攻击下）。
+- **修复**：`evaluate` 给行营内子加 `CAMP_BONUS = 40`（< 一次低值吃子 ~70，不牺牲吃子机会）。
+- **探针**：
+  - `camp_safety_not_eaten_inside`：敌方不能吃行营内子（规则）✓
+  - `camp_only_safe_escape`：行营是**唯一**安全退路时 AI 退 37→42 ✓
+  - `camp_risky_advance_declined`：AI 避开**一步陷阱** 22（`mv.to != 22` ✓，`mv.from == 37` ✓）
+
+### C. 深挖记录（合理取舍 + 已知局限）
+
+- **行营 vs 前进都安全**：AI 偏好进攻（深搜给渐进攻击高值 > CAMP_BONUS）——进攻优先合理，
+  强行压行营会让 AI 龟缩（违背"AI 智力改进"初衷）。记录不作通过判据。
+- **地平线效应**：depth3 能看一步陷阱（避开 22），但"缓慢陷阱"（前进 27 被绕后两吃）
+  受深度上限限制，AI 可能选 27。depth4+ 或威胁感知评估属后续方向。
+- **对称行营奖励副作用**：奖励对称（双方驻营子都加分）；RED 前进腾空行营 → 敌可抢驻
+  （敌抢空行营得同分）——正是"行营有战略价值"的体现，非 bug。
+
+### D. 全流程证明
+
+- `cargo test`：**144 lib + 10 ai_behavior_probe + ... 全绿**（含全部探针）。
+- `cargo clippy --all-targets`：**0 警告**。
+- `game_dev_pipeline.sh --device 10.0.182.152:5555`：**G0–G7 全 PASS**（2026-11-26 实跑；
+  G1 编译 0 警 14 JNI 符号、G4 打包注入装机、G5 设备五判据 装/出屏/走子/退出/重进、
+  G6 对抗审计、G7 渗透）。设备 so hash `78ed11e2`（含 CAMP_BONUS 修复）。
