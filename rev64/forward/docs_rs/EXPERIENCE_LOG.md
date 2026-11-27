@@ -8166,3 +8166,78 @@ G5 连续两轮 FAIL。两轮都不是游戏 bug，都是**测试装置状态污
 - `cargo clippy --all-targets`：**0 警告**。
 - `game_dev_pipeline.sh --device 10.0.182.152:5555`：G0–G7 全 PASS（见 GATE_REPORT.md）。
   设备 so hash `6a5892d4`（depth4 版，含 CAMP_BONUS + 加深搜索）。
+
+## ★ ROUND_32 用户"增强 AI，军棋 AI 网上一堆算法"→ 搜索算法成套升级（2026-11-27）
+
+**用户**："增强AI，军棋AI网上一堆算法"——按公开博弈算法口径系统性强化，非点状修补。
+做法：先联网检索军棋/棋类博弈算法（置换表 / 迭代加深 / 期望窗口 / MVV-LVA / PST / 挖雷与军旗价值），
+再按投入产出排序实施，每项都有可复现判据。
+
+### A. 诊断：节点预算是真天花板（不是深度上限）
+
+基线实测（8 子中局，branching 26）：**depth3 即耗尽 1200 节点预算**（`预算内=false`），depth4 无法启动。
+即 level≥3 标称 depth4，实际多数局面只完成 depth3 且被 fail-soft 截断。**加深搜索的天花板在预算，不在 max_depth。**
+
+### B. 实施的算法（按投入产出排序）
+
+1. **置换表（TT）**：8192 槽 / 256KB，`hash_state`（FNV-1a 混 rank/side/revealed/回合）→ `{depth, flag, score, best}`，
+   `flag` = 精确 / 下界(fail-high) / 上界(fail-low) 按 fail-soft 界限规则复用。军棋铁路滑行使同局面经大量
+   **不同着法序**可达，TT 复用异序同局面 = 同节点预算等效加深。实测 depth4 **命中 590 次**
+   （旧版 depth3 时命中 0——深层节点全在 quiescence，TT 接触不到）。
+2. **迭代加深最佳着法优先**：上一轮最佳着法下轮优先搜（根），深层用 TT best move 优先——alpha-beta
+   剪枝率的关键。
+3. **着法生成提速（等价改写）**：几何预筛（`move_legal` 的 true 路径只有公路一步 / 铁路滑行两条，
+   先用这两条必要条件预筛，跳掉 ~90% 重型 `can_move`，原每节点 60×60=3600 次）+ quiescence 只生吃子着法。
+   **等价性回归测试**：60 随机局面（明/暗棋 × 全 rank × 铁路/公路/行营/大本营）对照**无预筛暴力 can_move
+   全枚举**，逐字节相等——预筛若缩小合法集，不止 AI 变弱，游戏规则就错了。
+4. **节点预算 1200 → 8192 + 120ms 时间安全阀**：密集 24 子局面 level3 单次 **14ms**（host release）。
+5. **PST 位置价值表**：挖雷进度（`MINE_CLEAR_BONUS=90`，军棋赢棋唯一通道 = 挖满 3 雷后扛旗）/
+   铁路机动性（`RAIL_BONUS=6`）/ 军旗攻防距离（`20/(1+到敌军旗曼哈顿距离)`，敌我对称故自带防守价值）。
+
+### C. 抓到的真 bug：迭代加深纪律
+
+旧逻辑：某深度被节点预算截断（poisoned）后，**剩余根着法仍用静态评估垃圾分参与比较**，
+若某垃圾分 > alpha 就覆盖 `cur_best`——把上一轮完整搜出的好着冲成坏着。
+**实锤**：depth4 挖雷分 60，退行营垃圾分 100 → AI 弃挖雷改走 25→21（用户视角 = "AI 不挖雷"）。
+**修**：poisoned 即停本轮且**不采纳**本轮结果，退回上一轮完整深度最佳着（fail-soft 用可靠结果，非截断噪声）。
+
+### D. 探针退化修正（深搜暴露浅搜探针的缺陷）
+
+`worker_eats_mine` 原局 RED 仅 1 子：挖雷后 RED 无普通子 → 轮到 RED 时 `side_stalemated(RED)`=true
+→ RED 判负（规格 §4.1 当前方困毙对方胜）。**深搜正确拒绝"挖雷=送终"，浅搜看不到才误吃**。
+给 RED 补第二子（团长 39）使局面真实后断言恢复。教训：加深搜索会让"退化局面探针"失效，
+**探针要测行为而非在退化局面上测结论**。
+
+### E. 教训固化
+
+- **节点预算而非时间预算**：先试时间预算（60ms），实测**并行测试下同一探针因机器负载漂移出不同着法**
+  （flaky）。改回节点预算为主（任何机器同样思考深度、可复现），时间仅 120ms 安全阀兜底慢机。
+- **fail-soft 必须配迭代加深纪律**：截断迭代的结果不可信，采纳它会用噪声覆盖好着。
+- **性能优化的等价性要单独证明**：预筛/裁剪类改写若悄悄缩小合法集，是规则层回归——加暴力对照测试。
+- **模拟器性能数字不外推真机**：MuMu 跑 aarch64 走转译，节点成本 ~20x 于 host；G5 设备实测才是判据。
+
+### F. G5 设备验收的冷启动 flake（实测，非本轮改动引入）
+
+首轮全流程：G1–G4/G6/G7 全 PASS，唯 G5 的 E2E 触摸第 [1] 项 `坐标命中=NONE`（触摸根本没落到
+game 层，`jq.touch=NONE`）。单独重跑 `e2e_touch_check.sh` 立即 PASS，随即全流程重跑 G0–G7 全 PASS。
+
+根因 = 该脚本自注释已记录的**冷启动时序**：`rust_all --device` 刚跑完 60 局对局+重进/前后台后紧接
+E2E，app 冷启动渲染慢（MuMu 上 aarch64 走转译），首 tap 打在未就绪 surface 上。
+判据本身健全（`jq.touch` 由触摸处理路径直接写入，与 AI 搜索无关），无需改判据。
+
+**与本轮 AI 改动无关的旁证**：同轮 `rust_all --device` 的 60 局完整对局（明棋+暗棋双模式）+
+重进/切后台回前台恢复全 PASS——若 8192 节点预算造成设备侧卡顿，这些判据会先失败。
+
+### G. 顺手修的存量门禁债
+
+`cargo clippy --all-targets --release -- -D warnings`（G1 门禁原命令）在**基线就 FAIL**：3 处
+`needless_range_loop`（rules.rs:492/538 + ai.rs evaluate），系 clippy 版本漂移引入，
+历史"G0–G7 全 PASS"早于该漂移。已机械改为按引用 / enumerate 遍历（纯等价），门禁转绿。
+
+### H. 全流程证明
+
+- `cargo test`：**147 lib**（+3 新增：`pst_position_terms` / `pst_mine_progress_drives_evaluation` /
+  `gen_moves_prefilter_is_equivalent_to_brute_force`）+ **10 ai_behavior_probe** + ... 全绿。
+- `cargo clippy --all-targets --release -- -D warnings`：**0 警告**。
+- android aarch64：**14 个 `Java_com_qwsaeda_App_*` 符号**齐全。
+- `game_dev_pipeline.sh --device 10.0.182.152:5555`：G0–G7 全 PASS（见 GATE_REPORT.md）。

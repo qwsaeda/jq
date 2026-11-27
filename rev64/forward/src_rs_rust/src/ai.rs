@@ -354,26 +354,190 @@ const MATE: i32 = 1_000_000;
 const NEG_INF: i32 = -2_000_000;
 const POS_INF: i32 = 2_000_000;
 
-/// 节点预算（真机 AI 单次走子 ≤ 预算，防卡顿）。release 下 ~1200 节点 < 300ms。
-/// 实测：branching~35（明棋），depth2 全展开 ~1225 节点；alpha-beta+排序后实际剪枝
-/// 到数百；depth3 需预算控顶（fail-soft 用已完成深度）。
-const MAX_NODES: usize = 1_200;
+/// 搜索预算（★ ROUND_32：节点预算为主（确定性）+ 时间安全阀兜底）。
+///
+/// 旧版固定 `MAX_NODES=1200`：中局（双方各 12 子、branching~26+）depth3 即耗尽，
+/// 深层搜索无从谈起。本轮把着法生成提速（几何预筛 + 静态搜索只生吃子着法）后，
+/// 同节点数耗时下降，故上调节点预算换真实深度。
+///
+/// **为什么用节点预算而非纯时间预算**：节点预算在任何机器上给同样的思考深度，
+/// 行为可复现（同一局面恒出同一着法）——时间预算会让负载/机器快慢改变 AI 决策，
+/// 实测并行测试下同一探针因负载漂移出不同着法（flaky）。
+/// `TIME_HARD_CAP` 仅作安全阀：慢机/高负载下防异常停顿（正常路径由节点预算先绑）。
+/// 真机掩蔽：AI 应着本有 500ms（翻棋后 1000ms）应着延迟（jni.rs AI_REPLY_DELAY_MS），
+/// 且 `ai_pick` 在 OnTimer 线程执行、wgpu 渲染线程独立 33ms 帧循环 → 搜索耗时不卡渲染。
+const MAX_NODES: usize = 8_192;
+const TIME_HARD_CAP_MS: u64 = 120;
+/// 时间检查粒度（每 N 节点读一次时钟，摊薄 Instant::now 开销）。
+const TIME_CHECK_EVERY: usize = 32;
+
+struct NodeBudget {
+    deadline: std::time::Instant,
+    nodes: usize,
+    since_check: usize,
+    valve_fired: bool,
+}
+
+impl NodeBudget {
+    fn new() -> Self {
+        NodeBudget {
+            deadline: std::time::Instant::now() + std::time::Duration::from_millis(TIME_HARD_CAP_MS),
+            nodes: 0,
+            since_check: 0,
+            valve_fired: false,
+        }
+    }
+    /// 每节点计费。返回 true = 主预算耗尽 或 安全阀触发，调用方转 fail-soft。
+    #[inline]
+    fn charge(&mut self) -> bool {
+        self.nodes += 1;
+        if self.nodes >= MAX_NODES {
+            return true;
+        }
+        self.since_check += 1;
+        if self.since_check >= TIME_CHECK_EVERY {
+            self.since_check = 0;
+            if std::time::Instant::now() >= self.deadline {
+                self.valve_fired = true;
+                return true;
+            }
+        }
+        false
+    }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ★ ROUND_32（用户"增强 AI，军棋 AI 网上一堆算法"）：置换表 + 迭代加深排序
+//
+// 军棋铁路滑行（一子可滑任意格）使同一局面经大量不同着法序可达——传统 alpha-beta
+// 会把这些异序同局面重复搜索。置换表（Transposition Table）缓存"局面→已算分值"，
+// 命中即复用，同节点预算下等效加深（公开算法：chessprogramming.org "Transposition
+// Table"，与负值 fail-soft 界限标志配套）。
+// 同时补齐迭代加深的经典收益：上一轮最佳着法下轮优先搜（根节点），配合 MVV-LVA
+// 深层排序，alpha-beta 剪枝率显著提升。
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// 置换表槽数（8192 × 32B = 256KB 静态分配，无堆增长）。
+const TT_SIZE: usize = 8192;
+
+/// 界限标志：精确 / 下界（fail-high）/ 上界（fail-low）。
+const FLAG_EXACT: i32 = 0;
+const FLAG_LOWER: i32 = 1;
+const FLAG_UPPER: i32 = 2;
+
+/// 置换表条目（Copy + Default；hash=0 且 depth=0 = 空槽，由 depth>0 判据排除误命中）。
+#[derive(Clone, Copy, Default)]
+struct TtEntry {
+    hash: u64,
+    depth: i32,
+    flag: i32,
+    score: i32,
+    best: u32, // 编码 Move（from|to<<6|flip<<12），0 = 无最佳着法
+}
+
+/// Move 编码进 u32（from/to ≤ 59 各 6 位，flip 1 位）；非翻棋的 from==to 非法故 0 可作哨兵。
+fn move_to_code(m: Move) -> u32 {
+    m.from as u32 | ((m.to as u32) << 6) | (u32::from(m.is_flip) << 12)
+}
+fn code_to_move(c: u32) -> Option<Move> {
+    if c == 0 {
+        return None;
+    }
+    Some(Move {
+        from: (c & 0x3f) as usize,
+        to: ((c >> 6) & 0x3f) as usize,
+        is_flip: (c >> 12) & 1 != 0,
+    })
+}
+
+/// 置换表：局面哈希 → 已算分值。★ 每次 `search_pick` 重建——分值与本轮节点预算/
+/// 回合绑定，跨局复用会把上一局的（可能 fail-soft 截断的）分值污染进新局。
+struct Tt(Vec<TtEntry>);
+
+impl Tt {
+    fn new() -> Self {
+        Tt(vec![TtEntry::default(); TT_SIZE])
+    }
+    /// 命中（键相等且为有效条目）返回条目。
+    fn get(&self, h: u64) -> Option<&TtEntry> {
+        let e = self.0.get((h as usize) % TT_SIZE)?;
+        if e.hash == h && e.depth > 0 {
+            Some(e)
+        } else {
+            None
+        }
+    }
+    /// 写入（深度替换：同键更浅的值不冲掉已有更深的有效值）。
+    fn put(&mut self, h: u64, depth: i32, flag: i32, score: i32, best: Move) {
+        let i = (h as usize) % TT_SIZE;
+        if self.0[i].hash == h && self.0[i].depth > depth {
+            return;
+        }
+        self.0[i] = TtEntry {
+            hash: h,
+            depth,
+            flag,
+            score,
+            best: move_to_code(best),
+        };
+    }
+}
+
+/// 局面哈希（FNV-1a 混非空格 rank/side/revealed + 回合 + 阶段）。
+/// 军棋铁路滑行使同局面可达序多 → 置换表复用率高的前提就是键对局面唯一敏感。
+fn hash_state(st: &State) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325; // FNV-1a 64 offset basis
+    for (i, c) in st.cells.iter().enumerate() {
+        if c.is_empty() {
+            continue;
+        }
+        // 混入 (格序, rank, side, revealed)——用 splitmix64 常量做乘法雪崩
+        let mix = (i as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+            ^ (c.rank.0 as u64).wrapping_mul(0x85eb_ca6b_08c4_0dbf)
+            ^ (c.side as u64).wrapping_mul(0xc2b2_a392_6535_fbd5)
+            ^ (u64::from(c.revealed)).wrapping_mul(0x1656_67b1_9e37_79f9);
+        h = (h ^ mix).wrapping_mul(0x0000_0100_0000_01b3); // FNV-1a 64 prime
+    }
+    h ^= (st.turn as u64).wrapping_mul(0xd6e8_feb8_6655_bd81);
+    h
+}
 
 /// 迭代加深根搜索：对 st.turn（AI 方）选最优着法。
 /// level>=2 走深搜；返回 None 仅当无任何合法着法（调用方判困毙兜底）。
 fn search_pick(st: &State, level: u8) -> Option<Move> {
     let max_depth = if level >= 3 { 4 } else { 2 };
-    let mut budget = NodeBudget::new(MAX_NODES);
+    let mut budget = NodeBudget::new();
+    let mut tt = Tt::new();
+    let mut poisoned = false;
     let mut best_move: Option<Move> = None;
     // 迭代加深：浅层先出可下着法（预算紧时也保证有合法着），深层细化。
     for depth in 1..=max_depth {
-        let moves = gen_moves(st, true); // 根含不确定（吃未翻暗子）候选
+        let mut moves = gen_moves(st, true, false); // 根含不确定（吃未翻暗子）候选
         if moves.is_empty() {
             return best_move;
         }
+        // ★ 迭代加深核心收益：上一轮最佳着法优先搜（先剪枝，后续着法易被 alpha-beta 剪掉）。
+        //   稳定排序 → 并列项保持生成序；随后按 order_key 次级排序（同样稳定）。
+        if let Some(bm) = best_move {
+            moves.sort_by(|m, n| {
+                let mp = if *m == bm { 0 } else { 1 };
+                let np = if *n == bm { 0 } else { 1 };
+                mp.cmp(&np)
+            });
+        }
+        moves.sort_by_key(|m| order_key(st, m));
         let mut cur_best: Option<Move> = None;
+        let mut completed = true;
         let mut alpha = NEG_INF;
         for mv in &moves {
+            // ★ 迭代加深纪律：本轮一旦被节点预算截断（poisoned），此后所有根着法
+            //   的分值是"静态评估垃圾"——它仍可能 > alpha 从而覆盖 cur_best，
+            //   把上一轮完整搜出的好着冲成坏着。故 poisoned 即停，且【不采纳】本轮结果，
+            //   退回上一轮完整深度的最佳着（fail-soft 用可靠结果，而非截断噪声）。
+            if poisoned {
+                completed = false;
+                break;
+            }
             // 不确定着法（吃未翻暗子）：诚实给保守分，不深搜（不透视暗子 rank）
             let uncertain = !mv.is_flip && !st.cells[mv.to].is_empty() && !st.cells[mv.to].revealed;
             let score = if uncertain {
@@ -384,73 +548,156 @@ fn search_pick(st: &State, level: u8) -> Option<Move> {
                 if !apply(&mut child, *mv) {
                     continue;
                 }
-                -negamax(&child, depth - 1, -POS_INF, -alpha, &mut budget)
+                -negamax(&child, depth - 1, -POS_INF, -alpha, &mut budget, &mut poisoned, &mut tt)
             };
             if score > alpha {
                 alpha = score;
                 cur_best = Some(*mv);
             }
-            if score > alpha {
-                alpha = score;
-                cur_best = Some(*mv);
+        }
+        if completed {
+            if let Some(m) = cur_best {
+                best_move = Some(m);
             }
         }
-        if let Some(m) = cur_best {
-            best_move = Some(m);
-        }
-        if budget.exceeded() {
-            break; // 预算耗尽：用已完成深度最佳（fail-soft）
+        if poisoned {
+            break; // 预算耗尽：保留上一轮完整深度最佳（fail-soft）
         }
     }
     best_move
 }
 
-/// negamax（alpha-beta），返回 st.turn 视角分值。
-fn negamax(st: &State, depth: i32, alpha: i32, beta: i32, budget: &mut NodeBudget) -> i32 {
-    if budget.exceeded() {
+/// negamax（alpha-beta + 置换表 + TT-move 优先），返回 st.turn 视角分值。
+/// `poisoned`：节点预算耗尽后粘滞置位——此后所有分值是不可靠的静态评估，
+///   故不再写置换表（防假值回流污染后续命中）。
+fn negamax(
+    st: &State,
+    depth: i32,
+    alpha: i32,
+    beta: i32,
+    budget: &mut NodeBudget,
+    poisoned: &mut bool,
+    tt: &mut Tt,
+) -> i32 {
+    if *poisoned {
         return evaluate(st);
     }
-    budget.inc();
+    if budget.charge() {
+        *poisoned = true;
+        return evaluate(st);
+    }
     if st.stage == crate::state::Stage::Over {
         return terminal(st);
     }
     if depth <= 0 {
-        return quiescence(st, alpha, beta, budget, 8);
+        return quiescence(st, alpha, beta, budget, poisoned, 8);
     }
-    let mut moves = gen_moves(st, false); // 深层只展开确定性着法（诚实）
+    let h = hash_state(st);
+    let orig_alpha = alpha;
+    let orig_beta = beta;
+    let mut a = alpha;
+    let mut b = beta;
+    let mut tt_move: Option<Move> = None;
+    {
+        // ★ 置换表查找：已算过的情形直接复用（等价于免费多搜一层）。
+        if let Some(e) = tt.get(h) {
+            let e = *e;
+            if e.depth >= depth {
+                match e.flag {
+                    FLAG_EXACT => return e.score,
+                    FLAG_LOWER if e.score >= beta => return e.score,
+                    FLAG_UPPER if e.score <= alpha => return e.score,
+                    _ => {
+                        // 界限未直接剪：用 TT 分值收紧窗口（提升后续剪枝）
+                        if e.flag == FLAG_LOWER && e.score > a {
+                            a = e.score;
+                        } else if e.flag == FLAG_UPPER && e.score < b {
+                            b = e.score;
+                        }
+                    }
+                }
+            }
+            tt_move = code_to_move(e.best);
+        }
+    }
+    let mut moves = gen_moves(st, false, false); // 深层只展开确定性着法（诚实）
     if moves.is_empty() {
         return evaluate(st);
     }
+    // ★ 排序：TT-move 优先（置换表记住的最佳着法），再按 MVV-LVA 排序键。
+    if let Some(t) = tt_move {
+        moves.sort_by(|m, n| {
+            let mp = if *m == t { 0 } else { 1 };
+            let np = if *n == t { 0 } else { 1 };
+            mp.cmp(&np)
+        });
+    }
     moves.sort_by_key(|m| order_key(st, m));
     let mut best = NEG_INF;
-    let mut a = alpha;
+    let mut best_mv = Move { from: 0, to: 0, is_flip: false };
+    let mut searched = 0usize;
     for mv in moves {
         let mut child = st.clone();
         if !apply(&mut child, mv) {
             continue;
         }
-        let score = -negamax(&child, depth - 1, -beta, -a, budget);
+        searched += 1;
+        let score = -negamax(&child, depth - 1, -b, -a, budget, poisoned, tt);
+        if *poisoned {
+            break; // 预算耗尽：用已完成部分结果（fail-soft），不再叠加不可靠分值
+        }
         if score > best {
             best = score;
+            best_mv = mv;
         }
         if best > a {
             a = best;
         }
-        if a >= beta {
+        if a >= b {
             break; // 剪枝
         }
     }
-    best
+    // 写回置换表（仅未污染时；用原始窗口判标志）
+    if !*poisoned && searched > 0 {
+        let flag = if best <= orig_alpha {
+            FLAG_UPPER
+        } else if best >= orig_beta {
+            FLAG_LOWER
+        } else {
+            FLAG_EXACT
+        };
+        tt.put(h, depth, flag, best, best_mv);
+    }
+    // ★ 首个子节点即触发预算耗尽（best 仍是 NEG_INF 哨兵）→ 回落静态评估，
+    //   避免把 -2_000_000 当真实分值上抛（父层虽也会因 poisoned 停手，但哨兵外泄易污染）。
+    if best == NEG_INF {
+        evaluate(st)
+    } else {
+        best
+    }
 }
 
 /// 静态搜索（capture-only quiescence）：depth 用尽后只续吃子链，消除"地平线效应"——
 /// 避免"我吃子 → 对方吃回"在叶节点被截断（这正是单步贪心漏掉的换子损失）。
 /// ★ 2026-11-26：加节点预算 + 吃子深度上限（capture 链无限递归会拖垮真机）。
-fn quiescence(st: &State, mut alpha: i32, beta: i32, budget: &mut NodeBudget, qdepth: i32) -> i32 {
-    if budget.exceeded() || qdepth <= 0 {
+fn quiescence(
+    st: &State,
+    mut alpha: i32,
+    beta: i32,
+    budget: &mut NodeBudget,
+    poisoned: &mut bool,
+    qdepth: i32,
+) -> i32 {
+    if qdepth <= 0 {
         return evaluate(st);
     }
-    budget.inc();
+    if *poisoned {
+        return evaluate(st);
+    }
+    if budget.charge() {
+        *poisoned = true;
+        return evaluate(st);
+    }
     let stand = evaluate(st);
     if stand >= beta {
         return beta;
@@ -458,20 +705,23 @@ fn quiescence(st: &State, mut alpha: i32, beta: i32, budget: &mut NodeBudget, qd
     if stand > alpha {
         alpha = stand;
     }
-    let moves = gen_moves(st, false);
+    let moves = gen_moves(st, false, true); // ★ 只生吃子着法（静态搜索专用）
     let mut best = stand;
     for mv in moves {
         if mv.is_flip {
             continue; // 静态搜索只追吃子（翻棋是信息，非强制吃子链）
         }
         if st.cells[mv.to].is_empty() {
-            continue; // 只追"吃子"（目标非空）
+            continue; // 防御：captures_only 已保证目标非空（恒假，防参数回归）
         }
         let mut child = st.clone();
         if !apply(&mut child, mv) {
             continue;
         }
-        let score = -quiescence(&child, -beta, -alpha, budget, qdepth - 1);
+        let score = -quiescence(&child, -beta, -alpha, budget, poisoned, qdepth - 1);
+        if *poisoned {
+            break;
+        }
         if score > best {
             best = score;
         }
@@ -502,15 +752,14 @@ fn winner_of(s: crate::state::Side) -> crate::state::Winner {
     }
 }
 
-/// 静态评估（从 st.turn 视角）：材料 + 推进（接近敌旗行）+ 行营安全奖励。
+/// 静态评估（从 st.turn 视角）：材料 + 推进（接近敌旗行）+ 行营安全 + 挖雷进度 + 位置价值表。
 /// ★ 挂子惩罚不在此做——quiescence 已把"对方吃回"的吃子链扩展到叶（消除地平线效应），
 ///   静态评估若再 O(N²) 扫挂子既冗余又拖慢（每节点 3600 can_move，1600 节点 → 秒级）。
 fn evaluate(st: &State) -> i32 {
     let me = st.turn;
     let opp = me.opposite();
     let mut s = 0i32;
-    for i in 0..N_CELLS {
-        let c = &st.cells[i];
+    for (i, c) in st.cells.iter().enumerate() {
         if c.is_empty() || !c.revealed {
             continue; // 未翻暗子 side=UNKNOWN 不计（公开信息外）
         }
@@ -522,13 +771,49 @@ fn evaluate(st: &State) -> i32 {
         //   让 AI 偏好安全位但不牺牲吃子机会。
         let camp = crate::board::is_camp(row, crate::board::cell_col(i) as i32);
         let bonus = if camp { CAMP_BONUS } else { 0 };
+        // ★ ROUND_32 位置价值表（铁路机动性 + 军旗攻防距离）
+        let pst = pst_position(c.side, i);
         if c.side == me {
-            s += m + advance_bonus(me, row) + bonus;
+            s += m + advance_bonus(me, row) + bonus + pst;
         } else if c.side == opp {
-            s -= m + advance_bonus(opp, row) + bonus;
+            s -= m + advance_bonus(opp, row) + bonus + pst;
         }
     }
+    // ★ ROUND_32 挖雷进度：军棋赢棋的唯一路径是扛旗，而扛旗须先挖满 3 雷
+    //   （rules.rs cfg4 门控 mines_cleared>=3）——每挖掉一枚敌雷都是向胜利推进一步。
+    //   旧评估完全没有这项 → AI 宁可把工兵留在原地也不挖雷（实测：挖雷净得 +35 材料，
+    //   却输给"退行营 +40 行营奖"的静态分），把唯一通往胜利的通道当无价值动作。
+    s += MINE_CLEAR_BONUS
+        * (mine_progress(st, me) - mine_progress(st, opp));
     s
+}
+
+/// 已挖敌雷数（0-3；脏档负值钳 0、超 3 钳 3——save.rs 另有界校验）。
+fn mine_progress(st: &State, side: crate::state::Side) -> i32 {
+    st.mines_cleared[side as usize].clamp(0, 3)
+}
+
+/// ★ ROUND_32 位置价值表（PST）：① 铁路机动性 ② 军旗攻防距离。
+///   依据 = 公开军棋 AI 评估特征口径（棋子所在位置的移动能力：铁路线上棋子可移动到
+///   铁路线上其他任意位置，公路上每次只能移动 1 格 → 铁路位价值更高；
+///   接近敌方军旗越近价值越高，按"该位置到军旗的最少步数"给分）。
+fn pst_position(side: crate::state::Side, i: usize) -> i32 {
+    let row = crate::board::cell_row(i) as i32;
+    let col = crate::board::cell_col(i) as i32;
+    let mut v = 0i32;
+    // ① 铁路机动性（行营/大本营不在铁路网，天然不得分）
+    if crate::board::is_rail(row, col) {
+        v += RAIL_BONUS;
+    }
+    // ② 军旗攻防距离：到敌方军旗（敌军大本营行）曼哈顿距离越小越有价值。
+    //    敌我对称——敌方子逼近我方军旗时，其 pst 被减从我方分，自然产生防守价值。
+    let enemy_flag_row = if side == crate::state::SIDE_RED { 0 } else { 11 };
+    let mut dist = i32::MAX;
+    for &fc in &[1i32, 3] {
+        dist = dist.min((row - enemy_flag_row).abs() + (col - fc).abs());
+    }
+    v += FLAG_ATTACK_K / (1 + dist);
+    v
 }
 
 /// 推进奖励：接近敌旗行（蓝攻 row11，红攻 row0）给轻分，避免 AI 原地不进攻。
@@ -549,6 +834,18 @@ fn advance_bonus(side: crate::state::Side, row: i32) -> i32 {
 ///   本奖励保证 AI 不因"行营无分"而完全无视安全岛。
 const CAMP_BONUS: i32 = 40;
 
+/// ★ ROUND_32 位置价值表常量。
+/// 铁路机动性加分：铁路线上可滑任意格（公路每步 1 格）→ 机动性更强的位置略优。
+/// 取值远小于一次吃子（≥70），只作同类局面 tie-breaker，不驱动送子/弃子。
+const RAIL_BONUS: i32 = 6;
+/// 军旗攻防距离分子：`FLAG_ATTACK_K / (1 + 到敌军旗曼哈顿距离)`。
+///   紧邻军旗（dist=1）得 10，dist=2 得 6，dist=3 得 5，dist≥5 ≤3 —— 近旗位有分但不过强，
+///   避免 AI 为"靠近军旗"而把子送到敌方大本营送死。
+const FLAG_ATTACK_K: i32 = 20;
+/// 每挖掉一枚敌雷的战略分：扛旗须先挖满 3 雷（rules.rs cfg4 门控），
+///   挖雷是把"唯一赢棋通道"往前推的动作，须 > 一次低值吃子才不被浅评估压下。
+const MINE_CLEAR_BONUS: i32 = 90;
+
 /// 着法排序键（升序 = 高分先搜，alpha-beta 剪枝效率关键）。
 fn order_key(st: &State, mv: &Move) -> i32 {
     if mv.is_flip {
@@ -565,7 +862,9 @@ fn order_key(st: &State, mv: &Move) -> i32 {
 /// 合法着法生成（st.turn 的走子 + 翻棋）。
 /// include_uncertain=true（根）：含"吃未翻暗子"（诚实：根给保守分不深搜）；
 /// include_uncertain=false（深层）：排除结果不确定的着法（不透视暗子）。
-fn gen_moves(st: &State, include_uncertain: bool) -> Vec<Move> {
+/// captures_only=true（静态搜索）：只生吃子着法（目标非空且非己方）——
+///   静态搜索只追吃子链，免掉全量生成后过滤（每节点省 ~90% can_move 调用）。
+fn gen_moves(st: &State, include_uncertain: bool, captures_only: bool) -> Vec<Move> {
     let me = st.turn;
     let mut out = Vec::with_capacity(48);
     for i in 0..N_CELLS {
@@ -577,30 +876,51 @@ fn gen_moves(st: &State, include_uncertain: bool) -> Vec<Move> {
         if r == RANK_FLAG.0 as i32 || r == RANK_MINE.0 as i32 {
             continue;
         }
+        let fr = crate::board::cell_row(i) as i32;
+        let fc = crate::board::cell_col(i) as i32;
         for t in 0..N_CELLS {
             if t == i {
                 continue;
             }
-            if !rules::can_move(st, i, t) {
+            // ★ ROUND_32 性能（等价改写，不改变合法集）：`move_legal` 的 true 路径只有两条——
+            //   ① 公路一步（is_road_step）；② 铁路滑行（非工兵=同行或同列；工兵=起点终点均在铁路）。
+            //   先用这两条【必要条件】预筛，跳掉 ~90% 格子的重型 can_move（原每节点 60×60=3600 次）。
+            let tr = crate::board::cell_row(t) as i32;
+            let tc = crate::board::cell_col(t) as i32;
+            let reachable = if r == RANK_WORKER.0 as i32 {
+                crate::board::is_road_step(fr, fc, tr, tc)
+                    || (crate::board::is_rail(fr, fc) && crate::board::is_rail(tr, tc))
+            } else {
+                crate::board::is_road_step(fr, fc, tr, tc) || tr == fr || tc == fc
+            };
+            if !reachable {
                 continue;
             }
             let d = &st.cells[t];
+            if captures_only && (d.is_empty() || d.side == me) {
+                continue; // 静态搜索只追吃子
+            }
+            if !rules::can_move(st, i, t) {
+                continue;
+            }
             if !include_uncertain && !d.is_empty() && !d.revealed {
                 continue; // 吃未翻暗子：结果未知，不入深层搜索（诚实）
             }
             out.push(Move { from: i, to: t, is_flip: false });
         }
     }
-    for i in 0..N_CELLS {
-        let c = &st.cells[i];
-        if c.rank == RANK_EMPTY || c.revealed {
-            continue;
-        }
-        if c.side != me && c.side != SIDE_UNKNOWN {
-            continue;
-        }
-        if rules::can_flip(st, i) {
-            out.push(Move { from: i, to: i, is_flip: true });
+    if !captures_only {
+        for i in 0..N_CELLS {
+            let c = &st.cells[i];
+            if c.rank == RANK_EMPTY || c.revealed {
+                continue;
+            }
+            if c.side != me && c.side != SIDE_UNKNOWN {
+                continue;
+            }
+            if rules::can_flip(st, i) {
+                out.push(Move { from: i, to: i, is_flip: true });
+            }
         }
     }
     out
@@ -618,32 +938,101 @@ fn apply(st: &mut State, mv: Move) -> bool {
 /// 合法着法枚举（公开，含不确定吃未翻暗子）——供数据层守恒/渗透等非 AI 强度判据用，
 /// 避免这些判据依赖 AI 强度（深搜）导致测试过慢或与 AI 耦合。
 pub fn legal_moves(st: &State) -> Vec<Move> {
-    gen_moves(st, true)
-}
-
-/// 节点预算计数器（fail-soft：超预算用已完成深度结果，不卡真机）。
-struct NodeBudget {
-    nodes: usize,
-    max: usize,
-}
-impl NodeBudget {
-    fn new(max: usize) -> Self {
-        Self { nodes: 0, max }
-    }
-    #[inline]
-    fn inc(&mut self) {
-        self.nodes += 1;
-    }
-    #[inline]
-    fn exceeded(&self) -> bool {
-        self.nodes >= self.max
-    }
+    gen_moves(st, true, false)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::state::{Cell, Rank, MODE_LAY, SIDE_BLUE, SIDE_RED};
+
+    // ★ ROUND_32 合法集等价性回归：几何预筛 + captures_only 是【等价改写】，
+    //   绝不能悄悄缩小合法着法集（那是规则层回归，不止 AI 问题）。
+    //   判据：gen_moves 输出 == 无预筛的暴力 can_move 全枚举 + can_flip 枚举。
+    #[test]
+    fn gen_moves_prefilter_is_equivalent_to_brute_force() {
+        for st in sample_positions() {
+            // 暴力真值（不经过任何预筛：逐格逐目标问 can_move）
+            let me = st.turn;
+            let mut brute: Vec<Move> = Vec::new();
+            for i in 0..N_CELLS {
+                let c = &st.cells[i];
+                if c.rank == RANK_EMPTY || c.side != me || !c.revealed {
+                    continue;
+                }
+                let r = i32::from(rank_of(c));
+                if r == RANK_FLAG.0 as i32 || r == RANK_MINE.0 as i32 {
+                    continue;
+                }
+                for t in 0..N_CELLS {
+                    if t == i {
+                        continue;
+                    }
+                    if crate::rules::can_move(&st, i, t) {
+                        brute.push(Move { from: i, to: t, is_flip: false });
+                    }
+                }
+            }
+            for i in 0..N_CELLS {
+                let c = &st.cells[i];
+                if c.rank == RANK_EMPTY || c.revealed {
+                    continue;
+                }
+                if c.side != me && c.side != SIDE_UNKNOWN {
+                    continue;
+                }
+                if crate::rules::can_flip(&st, i) {
+                    brute.push(Move { from: i, to: i, is_flip: true });
+                }
+            }
+            let got = gen_moves(&st, true, false);
+            let mut a = got.clone();
+            let mut b = brute;
+            a.sort_by_key(|m| (m.from, m.to, m.is_flip));
+            b.sort_by_key(|m| (m.from, m.to, m.is_flip));
+            assert_eq!(
+                a, b,
+                "gen_moves 与暴力 can_move 枚举不一致（预筛缩小了合法集？）：\nst={:?}\npre={:?}\nbrute={:?}",
+                st,
+                a,
+                b
+            );
+        }
+    }
+
+    /// 样本局面：明棋/暗棋 × 工兵/普通子 × 铁路/公路/行营/大本营，覆盖预筛两条真值路径。
+    fn sample_positions() -> Vec<State> {
+        let mut out = Vec::new();
+        // 确定性 LCG（不引 rand 依赖，测试可复现）
+        let mut seed: u64 = 0x2545_f491_4f6c_dd1d;
+        let mut rng = || -> u64 {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            seed
+        };
+        let ranks: [u8; 12] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+        for _ in 0..60 {
+            let mut s = State::new();
+            s.mode = if rng() & 1 == 0 { MODE_LAY } else { 1 }; // 明棋 / 暗棋
+            s.cfg = [1, 1, 1, 1, 1];
+            let mut n = 8 + (rng() % 10) as usize;
+            while n > 0 {
+                let i = (rng() % N_CELLS as u64) as usize;
+                if !s.cells[i].is_empty() {
+                    continue;
+                }
+                let rk = ranks[(rng() % ranks.len() as u64) as usize];
+                let side = if rng() & 1 == 0 { SIDE_RED } else { SIDE_BLUE };
+                let revealed = if s.mode == MODE_LAY { true } else { rng() & 1 == 0 };
+                s.cells[i] = Cell { rank: Rank(rk), side, revealed };
+                n -= 1;
+            }
+            s.turn = if rng() & 1 == 0 { SIDE_RED } else { SIDE_BLUE };
+            out.push(s);
+        }
+        out
+    }
 
     // 规格 §9.2 评分表全档（对照 C ai_selftest 期望值）
     #[test]
@@ -708,5 +1097,49 @@ mod tests {
         s.turn = SIDE_RED;
         s.stage = crate::state::Stage::Over;
         assert!(!ai_enabled(&s, true), "终局不介入");
+    }
+
+    // ★ ROUND_32 位置价值表判据（改回"无 PST"即 FAIL，证明评估确实含机动性/军旗距离项）
+    #[test]
+    fn pst_position_terms() {
+        // ① 铁路机动性：同距离下铁路格优于公路格
+        //   36=(7,1) 公路，37=(7,2) 铁路（col2 纵线）——到敌军旗距离相近
+        assert!(
+            pst_position(SIDE_RED, 37) > pst_position(SIDE_RED, 36),
+            "铁路位（可滑任意格）应优于公路位（每步 1 格）：37={a} > 36={b}",
+            a = pst_position(SIDE_RED, 37),
+            b = pst_position(SIDE_RED, 36)
+        );
+        // ② 军旗攻防距离：两公路格，越接近敌军旗（RED 攻 row0）分越高
+        //   16=(3,1) 距 (0,1) 为 3；36=(7,1) 距 (0,1) 为 7
+        assert!(
+            pst_position(SIDE_RED, 16) > pst_position(SIDE_RED, 36),
+            "近敌军旗位应优：16={a} > 36={b}",
+            a = pst_position(SIDE_RED, 16),
+            b = pst_position(SIDE_RED, 36)
+        );
+    }
+
+    // ★ ROUND_32 挖雷进度判据（军棋赢棋唯一通道 = 挖满 3 雷后扛旗）
+    #[test]
+    fn pst_mine_progress_drives_evaluation() {
+        let base = || {
+            let mut s = State::new();
+            s.mode = MODE_LAY;
+            s.cells[25] = Cell { rank: Rank(9), side: SIDE_RED, revealed: true };
+            s.cells[39] = Cell { rank: Rank(5), side: SIDE_RED, revealed: true };
+            s.cells[55] = Cell { rank: Rank(7), side: SIDE_BLUE, revealed: true };
+            s.turn = SIDE_RED;
+            s
+        };
+        let plain = evaluate(&base());
+        let mut cleared = base();
+        cleared.mines_cleared[SIDE_RED as usize] = 2;
+        assert!(
+            evaluate(&cleared) > plain + MINE_CLEAR_BONUS,
+            "挖雷进度应抬升评估：cleared={c} > plain={p}",
+            c = evaluate(&cleared),
+            p = plain
+        );
     }
 }

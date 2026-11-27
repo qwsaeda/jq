@@ -67,17 +67,23 @@ fn probe_protected_good_exchange_taken() {
     s.cells[15] = cell(8, SIDE_BLUE, true);  // BLUE 排长 (3,0) 保护 20
     s.turn = SIDE_RED;
     let mv = ai::ai_pick(&s, 3).unwrap();
+    println!("PROBE protected_exchange: ai_pick(level3) = {:?}（期望吃 25->20）", mv);
     assert_eq!((mv.from, mv.to), (25, 20), "净得正的有保护交换应吃");
 }
 
 #[test]
 fn probe_worker_eats_mine() {
     // 明棋：RED 工兵(9) 吃 BLUE 地雷(11)（工兵挖雷，cfg2=吃雷 ON），无保护 → AI 应吃。
+    // ★ ROUND_32 加深搜索后修探针：原局 RED 仅 1 子，挖雷后 RED 无普通子 → 轮到 RED 时
+    //   `side_stalemated(RED)`=true → RED 判负（规格 §4.1 当前方困毙对方胜）——深搜正确拒绝
+    //   "挖雷=送终"，浅搜（depth3）看不到才误吃。补 RED 第二子（团长 39）使局面真实：
+    //   挖雷净得 +120-85=+35 材料（去雷且保留子力），不再是自困毙。
     let mut s = State::new();
     s.mode = MODE_LAY;
     s.cfg = [1, 1, 1, 1, 1]; // cfg2=吃雷 ON
     s.cells[25] = cell(9, SIDE_RED, true);   // RED 工兵 (5,0)
     s.cells[20] = cell(11, SIDE_BLUE, true); // BLUE 地雷 (4,0)
+    s.cells[39] = cell(5, SIDE_RED, true);    // RED 团长 (7,4)：保底子力，免自困毙
     s.cells[55] = cell(7, SIDE_BLUE, true);  // BLUE 连长 (11,0) 可动，防困毙
     s.turn = SIDE_RED;
     let can = junqi_rs::rules::can_move(&s, 25, 20);

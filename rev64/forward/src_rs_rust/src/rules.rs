@@ -489,8 +489,7 @@ pub fn side_stalemated(st: &State, side: Side) -> bool {
     //   脏档（MODE_LAY+未翻子）不能把未翻子算"还能翻"→ 否则 can_flip/can_sel/can_move 全 false
     //   却 stalemated=false = softlock。明棋正常无未翻子，此门只影响脏档。
     let can_flip_mode = st.mode == crate::state::MODE_FLIP;
-    for i in 0..N_CELLS {
-        let c = &st.cells[i];
+    for c in st.cells.iter() {
         if can_flip_mode
             && !c.is_empty()
             && !c.revealed
@@ -535,8 +534,7 @@ fn move_legal_for_stalemate(st: &State, from: usize, to: usize) -> bool {
 
 /// 某方仍有普通子（规格 §4.1：双方无普通子→Draw；存在性非可动性）
 pub fn side_has_normal(st: &State, side: Side) -> bool {
-    for i in 0..N_CELLS {
-        let c = &st.cells[i];
+    for c in st.cells.iter() {
         if c.is_empty() {
             continue;
         }
