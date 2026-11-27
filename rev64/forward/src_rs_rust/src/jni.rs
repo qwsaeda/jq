@@ -805,6 +805,9 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
             st.pieces_left = [25, 25]; // 审计 A1：开局各 25 子
             u.set_screen(crate::ui::Screen::Game);
             u.vs_ai = true; // 人机对战
+            // ★ ROUND_34（用户"对方两个司令"）：vs_ai 下玩家=蓝 / AI=红 **固定**，
+            //   翻子只揭示预设颜色，无"先手定色"。热座（vs_ai=0）color_locked=false 走先手定色。
+            st.color_locked = u.vs_ai;
             u.clear_undo();                      // ★ F-12：清悔棋栈 + 游标栈（防 ↩ 闪回旧局）
             g.rp = crate::save::Replay::new(st); // ★ F-12：重建复盘记录器（新局基底）
             g.live_state = None;                 // ★ F-12：清旧局实时局面快照
@@ -1312,6 +1315,8 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
                         u.difficulty_select(lv, md, st);
                         // ★ F5 修：难度弹窗（人机入口）选定后确保 vs_ai=1，AI 必介入
                         u.vs_ai = true;
+                        // ★ ROUND_34：人机 = 玩家=蓝/AI=红固定色，翻子揭示预设色（防一方两司令）
+                        st.color_locked = true;
                         Some((lv, md))
                     } else { None }
                 });
@@ -1344,6 +1349,8 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
                             let mode = st.mode;
                             u.difficulty_select(u.level, mode, st);
                             u.vs_ai = false;
+                            // ★ ROUND_34：新局弹窗确定 = 热座（vs_ai=false）→ 先手翻子定色
+                            st.color_locked = false;
                         });
                         with_lock(|_st, u, _c| u.set_selected(None)); // ★ P1: 新局清残留选中
                         reset_replay(); // ★ F2 新局重建复盘记录器

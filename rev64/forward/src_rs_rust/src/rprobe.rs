@@ -152,7 +152,7 @@ mod tests {
         let mut st = State::new();
         probe_clear(&mut st);
         st.mode = crate::state::MODE_FLIP;
-        probe_put(&mut st, 5, 0, 1, SIDE_UNKNOWN, false);
+        probe_put(&mut st, 5, 0, 1, SIDE_BLUE, false);
         let cm = rules::can_move(&st, cell_index(5, 0), cell_index(5, 1));
         assert!(!cm, "C1 未翻暗子不可走");
     }
@@ -164,7 +164,7 @@ mod tests {
         probe_clear(&mut st);
         st.mode = crate::state::MODE_FLIP;
         st.turn = SIDE_BLUE;
-        probe_put(&mut st, 5, 0, 1, SIDE_UNKNOWN, false);
+        probe_put(&mut st, 5, 0, 1, SIDE_BLUE, false);
         assert!(rules::flip(&mut st, cell_index(5, 0)));
         assert_eq!(st.cells[cell_index(5, 0)].side, SIDE_BLUE, "定色归翻子方");
     }
@@ -176,7 +176,7 @@ mod tests {
         probe_clear(&mut st);
         st.mode = crate::state::MODE_FLIP;
         st.turn = SIDE_BLUE;
-        probe_put(&mut st, 5, 0, 11, SIDE_UNKNOWN, false);
+        probe_put(&mut st, 5, 0, 11, SIDE_BLUE, false);
         assert!(rules::can_flip(&st, cell_index(5, 0)), "C3 雷可翻（白名单只排军旗）");
     }
 
@@ -188,7 +188,7 @@ mod tests {
         let mut st = State::new();
         probe_clear(&mut st);
         st.mode = crate::state::MODE_FLIP;
-        probe_put(&mut st, 5, 0, 11, SIDE_UNKNOWN, false); // 唯一暗子=地雷
+        probe_put(&mut st, 5, 0, 11, SIDE_BLUE, false); // 唯一暗子=地雷（预设蓝）
         let sm = rules::side_stalemated(&st, SIDE_BLUE);
         assert!(!sm, "C4 未翻地雷可翻 → 未困毙（ROUND_21 消除提前终局）");
     }
@@ -199,7 +199,7 @@ mod tests {
         let mut st = State::new();
         probe_clear(&mut st);
         st.mode = crate::state::MODE_FLIP;
-        probe_put(&mut st, 5, 0, 12, SIDE_UNKNOWN, false);
+        probe_put(&mut st, 5, 0, 12, SIDE_BLUE, false);
         let sm = rules::side_stalemated(&st, SIDE_BLUE);
         // ★ 规格：困毙扫描仅排地雷（军旗未翻仍算可翻）→ 蓝方未困毙=false
         assert!(!sm, "C4b 未翻军旗算可翻 → 未困毙（规格：困毙扫描仅排地雷）");
@@ -260,7 +260,7 @@ mod tests {
         st.cfg[4] = 1;
         st.total_moves = 5;
         st.moves_since_eat = 7;
-        probe_put(&mut st, 5, 0, 2, SIDE_UNKNOWN, false);
+        probe_put(&mut st, 5, 0, 2, SIDE_BLUE, false);
         st.turn = SIDE_BLUE;
         let _ = rules::flip(&mut st, cell_index(5, 0));
         assert_eq!(st.total_moves, 5, "D1 翻棋不计 total_moves");
@@ -301,7 +301,7 @@ mod tests {
         st.mode = crate::state::MODE_FLIP;
         st.cfg[4] = 1;
         st.turn = SIDE_BLUE;
-        probe_put(&mut st, 5, 0, 2, SIDE_UNKNOWN, false);
+        probe_put(&mut st, 5, 0, 2, SIDE_BLUE, false);
         let _ = rules::flip(&mut st, cell_index(5, 0));
         assert_eq!(st.cells[cell_index(5, 0)].side, SIDE_BLUE, "F1 首翻定色蓝");
         assert_eq!(st.turn, SIDE_RED, "F1 翻后切红");
@@ -316,7 +316,7 @@ mod tests {
         st.mode = crate::state::MODE_FLIP;
         st.cfg[4] = 1;
         st.turn = SIDE_BLUE;
-        probe_put(&mut st, 5, 0, 11, SIDE_UNKNOWN, false); // 暗地雷
+        probe_put(&mut st, 5, 0, 11, SIDE_BLUE, false); // 暗地雷
         probe_put(&mut st, 5, 1, 12, SIDE_RED, true);      // 红军旗（红方无其他子）
         let flipped = rules::flip(&mut st, cell_index(5, 0));
         assert!(flipped, "F2 暗地雷可翻（白名单只排军旗）");
@@ -333,10 +333,11 @@ mod tests {
         st.mode = crate::state::MODE_FLIP;
         st.cfg[4] = 1;
         st.turn = SIDE_BLUE;
-        probe_put(&mut st, 5, 0, 1, SIDE_BLUE, true); // 蓝司令 rank1
-        probe_put(&mut st, 5, 1, 1, SIDE_UNKNOWN, false); // side=0xFF 目标 rank1
-        let ev = rules::try_move(&mut st, cell_index(5, 0), cell_index(5, 1)).unwrap();
-        assert_eq!(ev, Ev::Eat, "G3 side=0xFF 目标=EV_EAT（规格：暗棋吃未翻敌暗子 → 翻开比大小）");
+        probe_put(&mut st, 5, 0, 1, SIDE_BLUE, true); // 蓝司令 rank1（蓝区）
+        // ★ ROUND_34：敌暗子预设红（红区），未翻。蓝司令吃它 = 吃未翻敌暗子。
+        probe_put(&mut st, 6, 0, 1, SIDE_RED, false); // 红区敌暗子 rank1（未翻）
+        let ev = rules::try_move(&mut st, cell_index(5, 0), cell_index(6, 0)).unwrap();
+        assert_eq!(ev, Ev::Eat, "G3 吃未翻敌暗子=EV_EAT（规格：暗棋吃未翻敌暗子 → 翻开比大小）");
     }
 
     #[test]

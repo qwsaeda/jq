@@ -446,15 +446,13 @@ pub fn can_flip(st: &State, idx: usize) -> bool {
     if c.is_empty() || c.revealed {
         return false;
     }
-    // ★ ROUND_20 P2 修复（softlock 根治）：删除旧"军旗不可翻"限制。
-    //   按原版 ruleflip 原文「两个玩家轮流翻棋…翻出第一个棋子定色」——暗棋 MODE_FLIP 下
-    //   所有背面子（含军旗/地雷）都可翻，翻开才知是什么。旧版 can_flip 排军旗，但
-    //   困毙扫描把未翻军旗算"还能翻"（SPEC §5.2）→ 仅剩暗军旗时：不可翻+不判困毙+
-    //   AI 无着 = softlock（子代理 Probe C 实证）。删此限制与困毙扫描自洽。
-    //   明棋 MODE_LAY 走不到这（line 449 已挡），故不影响明棋"军旗不可翻"（明棋军旗本就翻开）。
-    // 0xFF 未定色：当前回合方可翻（定色归翻子方）
-    if c.side == SIDE_UNKNOWN {
-        return side_valid(st.turn);
+    // ★ ROUND_34（用户"对方两个司令"）：翻子定色。
+    //   颜色**未定**（color_locked=false，热座首翻）：任意暗子可翻——先手翻出第一个子
+    //   后按预设颜色定色（ruleflip「先手玩家翻出第一个棋子后，则确定该玩家持此种颜色的棋子」）。
+    //   颜色**已定**（vs_ai 玩家=蓝/AI=红固定，或热座定色完成）：只翻己方颜色暗子
+    //   （翻对方颜色子归对方，不利且无意义）。
+    if !st.color_locked {
+        return true;
     }
     // 己方暗子可翻（回合门）
     c.side == st.turn
@@ -466,11 +464,20 @@ pub fn flip(st: &mut State, idx: usize) -> bool {
         return false;
     }
     let c = &mut st.cells[idx];
-    if c.side == SIDE_UNKNOWN {
-        c.side = st.turn; // 先手翻子定色（归翻子方）
-    }
+    // ★ ROUND_34：预设颜色（红区红/蓝区蓝），翻子只揭示、**不改归属**。
+    //   旧版 `c.side = st.turn` 把翻出的子动态赋给翻子方 → 一方可拿两个司令（BUG）。
+    let real = c.side;
     c.revealed = true;
-    st.turn = st.turn.opposite();
+    if !st.color_locked {
+        // 先手翻出第一个子定色：先手持翻出色，后手为对方色；turn 翻转为**后手颜色**
+        // （先手可能是红或蓝，不能简单 opposite）。
+        st.color_locked = true;
+        // ★ ROUND_34 防御：脏数据 real=UNKNOWN（手动构造/脏档）时不能把 turn 设成
+        //   UNKNOWN（后续 evaluate 里 Side as usize 越界）。回退正常 opposite。
+        st.turn = if real.is_valid() { real.opposite() } else { st.turn.opposite() };
+    } else {
+        st.turn = st.turn.opposite();
+    }
     stalemate_after(st); // 翻棋收口（和棋+困毙），不切计步（§4.2）
     true
 }
@@ -493,9 +500,11 @@ pub fn side_stalemated(st: &State, side: Side) -> bool {
         if can_flip_mode
             && !c.is_empty()
             && !c.revealed
-            && (c.side == SIDE_UNKNOWN || c.side == side)
+            // ★ ROUND_34：颜色未定（热座首翻）→ 任意暗子可翻；已定 → 只己方色暗子。
+            //   （0xFF 分支留作脏档防御，真实布局暗子已预设色。）
+            && (c.side == SIDE_UNKNOWN || c.side == side || !st.color_locked)
         {
-            return false; // 暗棋未翻己方/0xFF 子可翻 → 未困毙
+            return false; // 暗棋未翻己方/未定色子可翻 → 未困毙
         }
     }
     // 还有可动子（忽略回合扫描）→ 未困毙
@@ -538,7 +547,9 @@ pub fn side_has_normal(st: &State, side: Side) -> bool {
         if c.is_empty() {
             continue;
         }
-        if c.side == SIDE_UNKNOWN {
+        // ★ ROUND_34：未翻暗子 = 潜在普通子，一律续局（不透视预设 rank——暗棋未翻子
+        //   rank 保密，不能用它判雷/旗）。0xFF 分支留作脏档防御。
+        if !c.revealed || c.side == SIDE_UNKNOWN {
             return true; // 未翻暗子：潜在普通子，续局
         }
         if c.side != side {
@@ -876,9 +887,9 @@ fn base_gate_does_not_peek_hidden_rank() {
         let mut s = State::new();
         s.mode = MODE_FLIP;
         s.cfg[4] = 1;
-        s.cells[25] = Cell { rank: Rank(3), side: SIDE_UNKNOWN, revealed: false };
+        s.cells[25] = Cell { rank: Rank(3), side: SIDE_BLUE, revealed: false };
         s.turn = SIDE_BLUE;
-        assert!(can_flip(&s, 25), "0xFF 当前方可翻");
+        assert!(can_flip(&s, 25), "未定色当前方可翻");
         assert!(flip(&mut s, 25));
         assert_eq!(s.cells[25].side, SIDE_BLUE, "定色归翻子方（蓝）");
         assert!(s.cells[25].revealed);
@@ -892,7 +903,7 @@ fn base_gate_does_not_peek_hidden_rank() {
         //   旧口径"军旗不可翻"从明棋误继承，导致仅剩暗军旗时 softlock（Probe C 实证）。
         let mut s = State::new();
         s.mode = MODE_FLIP;
-        s.cells[25] = Cell { rank: RANK_FLAG, side: SIDE_UNKNOWN, revealed: false };
+        s.cells[25] = Cell { rank: RANK_FLAG, side: SIDE_BLUE, revealed: false };
         s.turn = SIDE_BLUE;
         assert!(can_flip(&s, 25), "暗棋下军旗背面必须可翻（防 softlock）");
         assert!(flip(&mut s, 25), "翻军旗应成功");
@@ -976,9 +987,9 @@ fn base_gate_does_not_peek_hidden_rank() {
         let mut s = State::new();
         s.mode = crate::state::MODE_FLIP;
         s.cfg[4] = 1;
-        s.cells[25] = Cell { rank: Rank(3), side: SIDE_UNKNOWN, revealed: false };
-        s.cells[30] = Cell { rank: Rank(5), side: SIDE_UNKNOWN, revealed: false };
-        assert_eq!(s.cells[25].side, SIDE_UNKNOWN, "暗棋开局未定色 0xFF");
+        s.cells[25] = Cell { rank: Rank(3), side: SIDE_BLUE, revealed: false };
+        s.cells[30] = Cell { rank: Rank(5), side: SIDE_RED, revealed: false };
+        assert_eq!(s.cells[25].side, SIDE_BLUE, "暗棋蓝区子预设蓝");
         assert!(flip(&mut s, 25));
         assert_eq!(s.cells[25].side, SIDE_BLUE, "蓝首翻定色蓝");
     }

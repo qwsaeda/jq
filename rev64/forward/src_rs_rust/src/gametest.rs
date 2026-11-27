@@ -116,7 +116,7 @@ pub fn run_game_selftest_mode(games: usize, dark: bool) -> (u32, u32, u32, u32) 
 /// 明棋 LAY：蓝 rank 原值/红 +0xc，revealed=1，side 已定
 /// 暗棋 FLIP：双方 side=SIDE_UNKNOWN(0xFF)，revealed=0，rank 统一 raw（不 +0xc）
 pub fn init_from_layout_30(layout: &[u8; 30], mode: u8) -> crate::state::State {
-    use crate::state::{Cell, State, SIDE_BLUE, SIDE_RED, SIDE_UNKNOWN, MODE_FLIP};
+    use crate::state::{Cell, State, SIDE_BLUE, SIDE_RED, MODE_FLIP};
     let mut st = State::new();
     st.mode = mode;
     st.turn = SIDE_BLUE;
@@ -132,8 +132,13 @@ pub fn init_from_layout_30(layout: &[u8; 30], mode: u8) -> crate::state::State {
         if v == 0 || v > 12 { continue; }
         let lrow = i / 5;
         let lcol = i % 5;
+        // ★ ROUND_34（用户"对方两个司令"）：暗棋子**预设颜色**（红区红/蓝区蓝），
+        //   翻子只揭示、不改归属。旧版 side=SIDE_UNKNOWN + flip 时 `c.side=st.turn`，
+        //   把翻出的子动态赋给翻子方 → 一方可抢到两个司令（违反 ruleflip「翻出第一个
+        //   子定色」）。红区 rank 保持 raw（未翻不加 0xc，rank_of 按 side=RED 还原）；
+        //   明棋红区才 +0xc。
         let (side, rank, rev) = if flip {
-            (SIDE_UNKNOWN, v, false) // 暗棋：未定色 + raw rank + 未翻
+            (SIDE_RED, v, false) // 暗棋红区：预设红 + raw rank + 未翻
         } else {
             (SIDE_RED, v + 0x0c, true) // 明棋红方：+0xc + 已翻
         };
@@ -141,7 +146,7 @@ pub fn init_from_layout_30(layout: &[u8; 30], mode: u8) -> crate::state::State {
         let (dev_row, dev_col) = (6 + lrow, 4 - lcol);
         st.cells[dev_row * 5 + dev_col] = Cell { rank: Rank(rank), side, revealed: rev };
         // 蓝方半区（布局同一字节镜像到蓝方）
-        let blue_side = if flip { SIDE_UNKNOWN } else { SIDE_BLUE };
+        let blue_side = SIDE_BLUE; // 暗棋蓝区预设蓝 / 明棋蓝方
         let blue_rank = v;
         st.cells[(5 - lrow) * 5 + lcol] = Cell { rank: Rank(blue_rank), side: blue_side, revealed: rev };
     }
@@ -273,9 +278,16 @@ mod tests {
         assert_eq!(st.mode, MODE_FLIP);
         let occupied: Vec<_> = st.cells.iter().filter(|c| !c.is_empty()).collect();
         assert!(!occupied.is_empty(), "暗棋布局有子");
-        assert!(occupied.iter().all(|c| c.side == SIDE_UNKNOWN), "暗棋全未定色 0xFF");
+        assert!(occupied.iter().all(|c| c.side != SIDE_UNKNOWN), "暗棋全预设色（红区红/蓝区蓝，非 0xFF）");
         assert!(occupied.iter().all(|c| !c.revealed), "暗棋全未翻");
         assert!(occupied.iter().all(|c| c.rank <= Rank(12)), "暗棋 rank 用 raw（不 +0xc）");
+        // ★ ROUND_34：预设色按半区——蓝区（row<6）全蓝、红区（row>=6）全红
+        for (i, c) in st.cells.iter().enumerate() {
+            if c.is_empty() { continue; }
+            let row = i / 5;
+            let expect = if row < 6 { SIDE_BLUE } else { SIDE_RED };
+            assert_eq!(c.side, expect, "cell{i} (row{row}) 预设色应为 {expect:?}");
+        }
     }
 
     #[test]

@@ -8315,3 +8315,53 @@ ROUND_32 交付的是"标称 depth4"。但桌面快机永远暴露不出真机�
 帧循环，不受影响；且 AI 应着本有 500ms 掩蔽（翻棋后 1000ms），玩家本就处于"等 AI"状态。
 **代价**：病态局面下 Java 线程最长可能阻塞 400ms。这是"AI 想得深"与"UI 不卡"的取舍——
 ROUND_32 的 120ms 阀让 AI 退化成贪心，比 400ms 的阻塞代价大得多。
+
+## ★ ROUND_34 用户"对方出现两个司令"真 bug → 暗棋翻子定色模型错误（2026-11-27）
+
+### A. 用户实锤 + 复现
+
+用户："对方出现两个司令"。真机截图 RED（对方）有两个司令 + 两个军旗。
+
+**复现（规则层，非猜测）**：`make_flip_layout` 布局两司令在 cell24（蓝区）+ cell35（红区）。
+旧实现翻子 `flip()` 里 `c.side = st.turn`（翻出的子**动态赋给翻子方**）+ 布局全 `side=SIDE_UNKNOWN`。
+模拟"先手翻红区司令(35)→后手翻某子→先手翻蓝区司令(24)"：**两个司令都归先手（Blue）**——
+`cell35=Blue cell24=Blue`，后手一个司令都没有。BUG 实锤。
+
+### B. 根因：违反原版规则文本
+
+ruleflip 原文（GBK 解码）：「两个玩家轮流翻棋，**先手玩家翻出第一个棋子后，则确定该玩家持
+此种颜色的棋子**」。颜色是**预设**的（红区红/蓝区蓝），翻子只**揭示**，不改变归属。
+旧实现"翻子归翻子方"让先手抢走任何翻到的子（含对方区域司令）→ 一方可拿两个司令。
+这是**规则层模型错误**，不是渲染/显示问题。
+
+### C. 修法（ROUND_34）
+
+1. **布局预设颜色**（`init_from_layout_30`）：暗棋红区子 `side=SIDE_RED`、蓝区子 `side=SIDE_BLUE`
+   （rank 保持 raw，未翻；明棋红区仍 +0xc）。
+2. **翻子揭示不改归属**（`flip()`）：删 `c.side = st.turn`；只 `c.revealed=true`。
+3. **State 新增 `color_locked: bool`**：
+   - `false` = 颜色未定（**热座**先手翻出第一个子定色：`turn = 翻出色.opposite()`，先手可能红或蓝）。
+   - `true` = 颜色已定（**vs_ai** 玩家=蓝/AI=红固定；或热座定色完成）。can_flip 只允许翻己方色暗子。
+   - `jni` 开局 `st.color_locked = u.vs_ai`（vs_ai=true 固定色；热座=false 走定色）。
+4. **can_flip**：`!color_locked` → 任意暗子可翻（定色）；`color_locked` → `c.side == st.turn`（只己方色）。
+5. **side_stalemated / side_has_normal** 适配：未定色时任意暗子算可翻（困毙扫描）；
+   **未翻暗子一律算潜在普通子**（不透视预设 rank——暗棋未翻 rank 保密）。
+6. **存档**：`serialize_state` 加 `color_locked` 字段（新档 17 头部字段）；`deserialize_state`
+   兼容旧档 16 字段（默认 `color_locked=false`）。
+
+### D. 顺带抓到的两层问题
+
+- **探针 `probe_adjacent_eat_preferred_over_flip` 越界**（`mines_cleared[UNKNOWN as usize=2]`）：
+  探针构造 `SIDE_UNKNOWN` 暗子 + `flip` 定色 `real.opposite()=UNKNOWN` → `st.turn=UNKNOWN` →
+  `evaluate` 里 `Side as usize` 越界。**两层修复**：① 探针改预设色（真实布局如此）；
+  ② `flip` 加防御——`real` 非法（UNKNOWN）时回退 `st.turn.opposite()`，不把 turn 设成 UNKNOWN。
+- **探针 `probe_adjacent` 断言过严（ROUND_33 教训第三次）**：改 `color_locked=true` 前，吃排长后
+  蓝方无子却不判困毙（`color_locked=false` 让对方暗子算"任意可翻"）→ AI 不选吃。
+  探针必须设 `color_locked=true` 匹配 vs_ai 场景（`State::new()` 默认 false=热座）。
+
+### E. 验证
+
+- 回归探针 `probe_two_commanders_split_by_preset_color`：玩家翻蓝区司令→归蓝，AI 翻红区司令→归红，
+  **两个司令必分属双方**（旧 bug 同归一方）；且玩家不能翻对方红区暗子（can_flip 己方色门）。
+- 全量：147 lib + 11 探针 + 8 桥接 + 7 + 7 + 1 + 2 全绿；clippy `-D warnings` 0 警；
+  android aarch64 0 警告 + 14 JNI 符号。

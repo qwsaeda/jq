@@ -201,6 +201,8 @@ impl Ui {
         st.turn = crate::state::SIDE_BLUE;
         st.stage = crate::state::Stage::Play;
         st.winner = crate::state::Winner::None;
+        // ★ ROUND_34：color_locked 由调用方（jni）按 vs_ai 设置——本函数不硬设，
+        //   因为难度弹窗（人机 vs_ai=true）与 新局弹窗确定（热座 vs_ai=false）都走这里。
         self.set_screen(Screen::Game);
     }
 
@@ -671,7 +673,7 @@ mod difficulty_init_tests {
         assert_eq!(st.mode, 1);
         let pieces: Vec<_> = st.cells.iter().filter(|c| !c.is_empty()).collect();
         assert!(!pieces.is_empty());
-        assert!(pieces.iter().all(|c| c.side == crate::state::SIDE_UNKNOWN), "暗棋全 0xFF");
+        assert!(pieces.iter().all(|c| c.side != crate::state::SIDE_UNKNOWN), "暗棋全预设色（红区红/蓝区蓝）");
         assert!(pieces.iter().all(|c| !c.revealed), "暗棋全未翻");
         // 明棋
         let mut st2 = crate::state::State::new();

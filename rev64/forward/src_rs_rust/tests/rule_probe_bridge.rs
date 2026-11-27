@@ -4,7 +4,7 @@
 //! 场景摆棋逐行对照 rev64/forward/src_rs/rule_probe_shared.inc，RANK 编码用 probe_red_rank。
 use junqi_rs::board::cell_index;
 use junqi_rs::rules;
-use junqi_rs::state::{Cell, Rank, Side, State, SIDE_BLUE, SIDE_RED, SIDE_UNKNOWN, MODE_LAY, MODE_FLIP};
+use junqi_rs::state::{Cell, Rank, Side, State, SIDE_BLUE, SIDE_RED, MODE_LAY, MODE_FLIP};
 
 fn clear(st: &mut State) {
     for c in st.cells.iter_mut() { *c = Cell::empty(); }
@@ -79,19 +79,20 @@ fn case_e9_worker_r6_around_to_c4() {
 #[test]
 fn case_f3_flip_both_sides() {
     let mut st = flip();
-    put(&mut st, 5, 0, 1, SIDE_UNKNOWN, false);
-    put(&mut st, 5, 1, 1, SIDE_UNKNOWN, false);
+    // ★ ROUND_34：暗子预设色（蓝区蓝/红区红），翻子揭示不改归属。
+    put(&mut st, 5, 0, 1, SIDE_BLUE, false); // 蓝区暗子（预设蓝）
+    put(&mut st, 6, 0, 1, SIDE_RED, false);  // 红区暗子（预设红）
     assert!(rules::flip(&mut st, cell_index(5,0)), "F3 首次 flip 成功");
-    assert_eq!(st.cells[cell_index(5,0)].side, SIDE_BLUE, "F3 先手定色=蓝");
-    assert!(rules::flip(&mut st, cell_index(5,1)), "F3 二次 flip 成功");
-    assert_eq!(st.cells[cell_index(5,1)].side, SIDE_RED, "F3 对方定色=红");
+    assert_eq!(st.cells[cell_index(5,0)].side, SIDE_BLUE, "F3 蓝区子翻出=蓝（预设不变）");
+    assert!(rules::flip(&mut st, cell_index(6,0)), "F3 二次 flip 成功");
+    assert_eq!(st.cells[cell_index(6,0)].side, SIDE_RED, "F3 红区子翻出=红（预设不变）");
 }
 
 // G1: 未定色暗子(side=0xFF)被己方(蓝)吃 → CM 1（64 位真值）
 #[test]
 fn case_g1_unrevealed_eat() {
     let mut st = flip();
-    put(&mut st, 5, 0, 1, SIDE_BLUE, true);
-    put(&mut st, 5, 1, 1, SIDE_UNKNOWN, false);
-    assert!(rules::can_move(&st, cell_index(5,0), cell_index(5,1)), "G1 真值 CM=1");
+    put(&mut st, 5, 0, 1, SIDE_BLUE, true);  // 蓝司令（蓝区）
+    put(&mut st, 6, 0, 1, SIDE_RED, false);  // 红区未翻敌暗子（预设红）
+    assert!(rules::can_move(&st, cell_index(5,0), cell_index(6,0)), "G1 真值 CM=1");
 }

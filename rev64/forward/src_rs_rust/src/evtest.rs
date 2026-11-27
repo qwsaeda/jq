@@ -239,12 +239,12 @@ mod tests {
         st.cfg[4] = 1;
         st.turn = SIDE_BLUE;
         // 0xFF 未定暗子（暗棋开局全 0xFF）
-        st.cells[49] = Cell { rank: Rank(2), side: SIDE_UNKNOWN, revealed: false };
+        st.cells[49] = Cell { rank: Rank(2), side: SIDE_RED, revealed: false }; // 红区暗子（预设红）
         assert!(crate::rules::can_flip(&st, 49), "0xFF 当前方可翻");
         assert!(crate::rules::flip(&mut st, 49));
-        assert_eq!(st.cells[49].side, SIDE_BLUE, "定色归翻子方（蓝）");
+        assert_eq!(st.cells[49].side, SIDE_RED, "翻出预设红（不改归属）");
         assert!(st.cells[49].revealed, "翻后 revealed=1");
-        assert_eq!(st.turn, SIDE_RED, "翻棋切回合");
+        assert_eq!(st.turn, SIDE_BLUE, "先手翻红子→先手红，后手蓝");
     }
 
     // C evverify run_case("mine-off", 49, 54, EV_DEAD, STG_OVER, SIDE_BLUE)（cfg2 关工兵被雷炸+红困毙）
