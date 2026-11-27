@@ -257,14 +257,53 @@
 - **军旗攻防距离** `FLAG_ATTACK_K=20/(1+到敌军旗曼哈顿距离)`：紧邻得 10，dist≥5 ≤3。
   敌我对称——敌方子逼近我方军旗时其 pst 从我方分里被减，自然产生防守价值。
 
+### 二-c.3c ROUND_33 "AI 挨强敌不退 / 有营不进"——真机实测根因是搜索只到 depth 2
+
+用户实锤："营长放对方团长旁边都不吃，有行营也不先进"。
+
+**ROUND_32 的 depth4 是"标称深度"，真机上根本没跑到。** 根因要靠真机实测才看得见——桌面快机
+永远暴露不出来，于是加了一个设备侧诊断钩子 `jq.aidiag`（每次深搜写节点数/静态搜索占比/实际完成
+深度/时间阀状态）+ `jq.aidiag_res`（稠密 24 子局面连搜 3 次的中位耗时）。
+
+**真机实测（10.0.182.152:5555，稠密 24 子局面）**：
+
+| 版本 | 节点预算 | 静态搜索占预算 | **实际完成深度** | 中位耗时 |
+|---|---|---|---|---|
+| ROUND_32 交付版 | 8192 | **95%**（7762/8192） | **depth 2** | 31ms |
+| 节点预算 4× | 32768 | 63%（20777/32768） | depth 3 | 93ms |
+| 节点预算 4× + 单次静态搜索限深 2 | 32768 | 60%（18373/30923） | **depth 4** | 92ms |
+
+**两处根因**：
+1. **节点预算是真天花板**（ROUND_32 已改 1200→8192，本轮再 4×）：8192 节点在稠密局面连 depth 3
+   都撑不满。
+2. **quiescence 抢预算**（本轮新发现）：静态搜索吃掉了 95% 的节点，主搜索只剩 ~430 节点——
+   depth 2 就是"贪心 + 1 层"，这正是"挨强敌不退、有营不进"的直接来源：**AI 根本没看到第 3、4 层**。
+
+**修法与撤回**：
+- 节点预算 8192 → **32768**（真机 depth 2→4，中位 92ms，远低于 AI 应着 500ms 掩蔽与 400ms 安全阀）。
+- **限制单次静态搜索深度** `Q_DEPTH=2`：2 层足以看穿"这个子会被白吃"+"吃我的子会被反吃"，
+  4 层以上的吃子链在军棋里极罕见；更深的棋形交给主搜索的 depth 4 负责。
+- **已撤回**"quiescence 全局节点封顶"（`q_nodes` 达上限后整局不再做静态搜索）：它会把 quiescence
+  整局关掉，等于**重开地平线效应**（ROUND_31 刚修好的挂子问题会回来）。正确杠杆是限深不是封顶。
+
+**顺带修掉的探针（教训复发）**：`probe_worker_eats_mine` 在深搜下 FAIL——深搜发现"退行营保住
+工兵"（搜索分 256）优于"立刻挖雷消耗工兵"（172）。**AI 没错，是探针断言了浅搜时代的结论**
+（与 ROUND_32 §D 同款）。修法：把局面改成挖雷**无歧义最优**（BLUE 团长紧邻工兵，不挖雷则下一步
+白白被吃），并加**探针前提自检**（`can_move(26,25)` 须为真，否则探针失去意义）。判据从
+"某个搜索深度下的落点偏好"改成**行为不变量**："受威胁时兑现挖雷"。
+
 ### 二-c.4 证明（全流程）
 
-- `cargo test`：**147 lib + 10 ai_behavior_probe + ... 全绿**（新增 3 项：`pst_position_terms`、
-  `pst_mine_progress_drives_evaluation`、`gen_moves_prefilter_is_equivalent_to_brute_force`）。
-- `cargo clippy --all-targets`：仅剩 3 项**存量** `needless_range_loop`（stash 基线同样 3 项，
-  本轮新增 0 警告）。
+- `cargo test`：**147 lib + 10 ai_behavior_probe + 7 ai_intelligence + 7 decision + ... 全绿**。
+  新增判据：`pst_position_terms`、`pst_mine_progress_drives_evaluation`、
+  `gen_moves_prefilter_is_equivalent_to_brute_force`（ROUND_32）；
+  `probe_worker_eats_mine` 重构为行为不变量 + 探针前提自检（ROUND_33）。
+- `cargo clippy --all-targets --release -- -D warnings`：**0 警告**（含顺手清掉的 3 处存量
+  `needless_range_loop`——它们在 clippy 1.100 下让 G1 基线就红）。
 - android aarch64：14 个 `Java_com_qwsaeda_App_*` 导出符号齐全。
-- `game_dev_pipeline.sh --device 10.0.182.152:5555`：G0–G7 全 PASS（见 EXPERIENCE_LOG ROUND_32）。
+- **真机 AI 深度实测**（ROUND_33 新增，`jq.ai_diag` / `jq.aidiag_res`）：稠密 24 子局面
+  `d=4 n=30923 ms_med=92 valve=0`——深度 2 → **4**，预算内完成、未触发安全阀。
+- `game_dev_pipeline.sh --device 10.0.182.152:5555`：G0–G7 全 PASS（见 EXPERIENCE_LOG ROUND_32/33）。
 
 ---
 

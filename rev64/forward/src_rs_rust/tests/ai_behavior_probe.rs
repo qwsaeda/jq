@@ -8,6 +8,7 @@
 //!     "冒进缓慢陷阱"受 depth3 地平线效应限制（risky_advance 记录当前行为）。
 //!   - 修复 = ai.rs `evaluate` 加 CAMP_BONUS（行营安全奖励），让 AI 珍惜安全岛。
 use junqi_rs::ai;
+use junqi_rs::rules;
 use junqi_rs::state::{Cell, Rank, MODE_LAY, SIDE_BLUE, SIDE_RED, SIDE_UNKNOWN, State};
 
 fn cell(rank: u8, side: junqi_rs::state::Side, rev: bool) -> Cell {
@@ -73,24 +74,39 @@ fn probe_protected_good_exchange_taken() {
 
 #[test]
 fn probe_worker_eats_mine() {
-    // 明棋：RED 工兵(9) 吃 BLUE 地雷(11)（工兵挖雷，cfg2=吃雷 ON），无保护 → AI 应吃。
-    // ★ ROUND_32 加深搜索后修探针：原局 RED 仅 1 子，挖雷后 RED 无普通子 → 轮到 RED 时
-    //   `side_stalemated(RED)`=true → RED 判负（规格 §4.1 当前方困毙对方胜）——深搜正确拒绝
-    //   "挖雷=送终"，浅搜（depth3）看不到才误吃。补 RED 第二子（团长 39）使局面真实：
-    //   挖雷净得 +120-85=+35 材料（去雷且保留子力），不再是自困毙。
+    // 明棋：RED 工兵(9) 吃 BLUE 地雷(11)（工兵挖雷，cfg2=吃雷 ON）。
+    //
+    // ★ ROUND_33 探针重构（用户"AI 挨强敌不退/有营不进"排查后的教训固化）：
+    //   旧探针只放 RED 工兵+BLUE 雷+RED 团长，AI 深搜后发现"退行营保住工兵"（搜索分 256）
+    //   优于"立刻挖雷消耗工兵"（172）——**AI 没错，探针断言了浅搜时代的结论**。
+    //   这是 AUDIT §"探针测结论而非行为"的复发：断言一个具体落点，就把某次搜索深度的
+    //   偏好写死成判据，搜索一变强判据就假 FAIL。
+    //
+    //   修法：把局面改成挖雷**无歧义最优**——BLUE 团长紧邻工兵，RED 不挖雷则下一步
+    //   工兵被白白吃掉（-85 材料，雷还在）。此时挖雷 = 用注定要丢的工兵换掉 120 材料的雷
+    //   + 挖雷进度，严格优于坐视。判据测的是**行为不变量**（受威胁时兑现挖雷），
+    //   而不是某个具体搜索深度下的落点偏好。
     let mut s = State::new();
     s.mode = MODE_LAY;
     s.cfg = [1, 1, 1, 1, 1]; // cfg2=吃雷 ON
     s.cells[25] = cell(9, SIDE_RED, true);   // RED 工兵 (5,0)
     s.cells[20] = cell(11, SIDE_BLUE, true); // BLUE 地雷 (4,0)
-    s.cells[39] = cell(5, SIDE_RED, true);    // RED 团长 (7,4)：保底子力，免自困毙
-    s.cells[55] = cell(7, SIDE_BLUE, true);  // BLUE 连长 (11,0) 可动，防困毙
+    s.cells[26] = cell(5, SIDE_BLUE, true); // BLUE 团长 (5,1) 紧邻工兵：不挖雷则下一步吃掉它
+    s.cells[39] = cell(5, SIDE_RED, true);   // RED 团长 (7,4)：保底子力免自困毙
     s.turn = SIDE_RED;
-    let can = junqi_rs::rules::can_move(&s, 25, 20);
-    assert!(can, "工兵应可挖雷");
+    // 前置条件自检：威胁真实存在（BLUE 团长确实能吃掉工兵），否则探针失去意义
+    let mut threat = s.clone();
+    threat.turn = SIDE_BLUE;
+    assert!(
+        rules::can_move(&threat, 26, 25),
+        "探针前提：BLUE 团长应能吃掉 RED 工兵（否则局面不构成威胁）"
+    );
     let mv3 = ai::ai_pick(&s, 3).unwrap();
-    println!("PROBE worker_eats_mine: ai_pick(level3) = {:?}（期望吃 25->20）", mv3);
-    assert_eq!((mv3.from, mv3.to), (25, 20), "工兵应挖雷");
+    println!(
+        "PROBE worker_eats_mine: ai_pick(level3) = {:?}（期望吃 25->20）",
+        mv3
+    );
+    assert_eq!((mv3.from, mv3.to), (25, 20), "受威胁工兵应挖雷（换掉雷优于白白送死）");
 }
 
 #[test]

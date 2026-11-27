@@ -711,6 +711,49 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
             };
             crate::log::setprop("jq.gametest_res", &result);
         }
+        // ★ 设备侧 AI 诊断探针：把当前局面（或稠密合成局面）喂给深搜 20 次，
+        //   报中位耗时/最大完成深度/时间阀触发次数。这是"AI 智力"在**真机**上的唯一
+        //   可观测量——桌面快机永远测不出"慢机被时间阀截断成 depth1 贪心"这类退化。
+        //   触发：setprop jq.aidiag_res NONE; touch /data/local/tmp/jq_hook_aidiag
+        if crate::log::hook_triggered("aidiag") {
+            crate::log::setprop("jq.aidiag_enter", "1");
+            // ★ 稠密局面（branching 最高档）连续 20 次深搜：设备侧"AI 想到多深"的唯一实测量。
+            let dense = crate::ai::dense_probe_position();
+            let mut secs: Vec<std::time::Duration> = Vec::with_capacity(3);
+            let mut depth_max = 0u32;
+            let mut valve_hits = 0u32;
+            let mut mv = String::new();
+            for _k in 0..3 {
+                let t = std::time::Instant::now();
+                let m = crate::ai::search_pick(&dense, 3);
+                secs.push(t.elapsed());
+                depth_max = depth_max.max(crate::ai::diag_depth());
+                valve_hits += u32::from(crate::ai::diag_valve());
+                // 只记第一次选着（属性值上限 92 字节，塞不下 Move 的 Debug 串）
+                if mv.is_empty() {
+                    mv = match m {
+                        Some(m) if !m.is_flip => format!(" f{}-t{}", m.from, m.to),
+                        Some(_) => " flip".to_string(),
+                        None => " none".to_string(),
+                    };
+                }
+            }
+            secs.sort();
+            // ★ Android 属性值上限 92 字节（超长 setprop 静默失败）→ 这里只放关键数字。
+            crate::log::setprop(
+                "jq.aidiag_res",
+                &format!(
+                    "ms_med={} ms_max={} n={} q={} d={} v={}/3{}",
+                    secs[1].as_millis(),
+                    secs[2].as_millis(),
+                    crate::ai::diag_nodes(),
+                    crate::ai::diag_q_nodes(),
+                    depth_max,
+                    valve_hits,
+                    mv
+                ),
+            );
+        }
     }
 
     /// ★ 审计 A10：快照同时返回屏态（渲染按 ui.screen 分屏合成）

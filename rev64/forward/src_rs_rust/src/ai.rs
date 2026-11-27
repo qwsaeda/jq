@@ -4,7 +4,7 @@
 
 use crate::board::N_CELLS;
 use crate::rules;
-use crate::state::{rank_of, RANK_BOMB, RANK_EMPTY, RANK_FLAG, RANK_MINE, RANK_TOP, RANK_WORKER, SIDE_RED, SIDE_UNKNOWN, State};
+use crate::state::{rank_of, Cell, MODE_LAY, Rank, RANK_BOMB, RANK_EMPTY, RANK_FLAG, RANK_MINE, RANK_TOP, RANK_WORKER, SIDE_BLUE, SIDE_RED, SIDE_UNKNOWN, State};
 
 /// 阵营感知 rank 还原（裸 rank_norm：>24 钳 RANK_TOP；>12 还原 -0xc）
 fn rank_norm(v: i32) -> i32 {
@@ -366,14 +366,40 @@ const POS_INF: i32 = 2_000_000;
 /// `TIME_HARD_CAP` 仅作安全阀：慢机/高负载下防异常停顿（正常路径由节点预算先绑）。
 /// 真机掩蔽：AI 应着本有 500ms（翻棋后 1000ms）应着延迟（jni.rs AI_REPLY_DELAY_MS），
 /// 且 `ai_pick` 在 OnTimer 线程执行、wgpu 渲染线程独立 33ms 帧循环 → 搜索耗时不卡渲染。
-const MAX_NODES: usize = 8_192;
-const TIME_HARD_CAP_MS: u64 = 120;
+const MAX_NODES: usize = 32_768;
+/// ★ ROUND_33（用户"AI 挨强敌不退/有营不进"）：单次静态搜索深度上限。
+///
+/// 真机实测（稠密 24 子局面，节点预算演进）：
+///   ① 旧版 `n=8192 q=7762 d=2` —— **95% 预算被静态搜索吃掉**，主搜索只剩 ~430 节点，
+///      迭代加深只能完成 depth 2（≈贪心+1 层）。这就是用户看到的"AI 挨着强敌不退、
+///      有行营不进"——它根本没看到第 3、4 层。
+///   ② 节点预算 4× 后 `n=32768 q=20777 d=3` —— 静态搜索仍占 63%，depth 3。
+///   ③ 限制单次静态搜索深度到 2 层 → 静态搜索节点降到千级，主搜索拿回预算 → depth 4。
+///
+/// 曾试"全局节点封顶"（q_nodes 达上限后整局不再做静态搜索）→ **已撤回**：它会把
+/// quiescence 整局关掉，等于重开地平线效应（ROUND_31 刚修好的挂子问题会回来）。
+/// 取 2 层的理由：2 层足以看穿"这个子会被白吃"（1 层）与"吃我的子会被反吃"（2 层），
+/// 4 层以上的吃子链在军棋里极罕见；更深的棋形交给主搜索的 depth 4 负责。
+const Q_DEPTH: i32 = 2;
+/// ★ ROUND_33：安全阀从 120ms 提到 400ms。
+///
+/// 120ms 是真机 depth2 的**共犯**：节点成本 ~2.9us/节点，120ms 只能跑 ~4000 节点，
+/// 而稠密局面 depth4 需 ~31000 节点。安全阀一旦先于节点预算触发，`poisoned` 置位、
+/// 置换表停写、迭代加深退回浅深度——AI 就退化成贪心。
+///
+/// 400ms 的依据：真机实测 depth4 稠密局面中位 78ms / 最差 132ms，距 400ms 有余量；
+/// 且 `ai_pick` 在 OnTimer 线程跑、渲染线程独立 33ms 帧循环，AI 应着本有 500ms 掩蔽
+/// （翻棋后 1000ms）。安全阀只在**异常**（病态局面/低配机）时兜底，不该参与正常决策。
+const TIME_HARD_CAP_MS: u64 = 400;
 /// 时间检查粒度（每 N 节点读一次时钟，摊薄 Instant::now 开销）。
 const TIME_CHECK_EVERY: usize = 32;
 
 struct NodeBudget {
     deadline: std::time::Instant,
     nodes: usize,
+    /// ★ quiescence 单独计数：主搜索与静态搜索争抢同一预算。若 q 吃掉大头，根迭代加深
+    ///   只能完成浅深度（AI 退化成贪心）——这个拆分是定位"AI 想得浅"的唯一入口。
+    q_nodes: usize,
     since_check: usize,
     valve_fired: bool,
 }
@@ -383,14 +409,18 @@ impl NodeBudget {
         NodeBudget {
             deadline: std::time::Instant::now() + std::time::Duration::from_millis(TIME_HARD_CAP_MS),
             nodes: 0,
+            q_nodes: 0,
             since_check: 0,
             valve_fired: false,
         }
     }
     /// 每节点计费。返回 true = 主预算耗尽 或 安全阀触发，调用方转 fail-soft。
     #[inline]
-    fn charge(&mut self) -> bool {
+    fn charge(&mut self, q: bool) -> bool {
         self.nodes += 1;
+        if q {
+            self.q_nodes += 1;
+        }
         if self.nodes >= MAX_NODES {
             return true;
         }
@@ -502,9 +532,90 @@ fn hash_state(st: &State) -> u64 {
     h
 }
 
-/// 迭代加深根搜索：对 st.turn（AI 方）选最优着法。
-/// level>=2 走深搜；返回 None 仅当无任何合法着法（调用方判困毙兜底）。
-fn search_pick(st: &State, level: u8) -> Option<Move> {
+/**
+ * 迭代加深根搜索：对 st.turn（AI 方）选最优着法。
+ * level>=2 走深搜；返回 None 仅当无任何合法着法（调用方判困毙兜底）。
+ */
+pub fn search_pick(st: &State, level: u8) -> Option<Move> {
+    search_pick_inner(st, level)
+}
+
+/// ★ 深搜统计（本次 search_pick 的节点数/时间阀是否触发/实际完成的最大深度）。
+struct AiDiag {
+    nodes: std::sync::atomic::AtomicUsize,
+    q_nodes: std::sync::atomic::AtomicUsize,
+    valve: std::sync::atomic::AtomicBool,
+    depth: std::sync::atomic::AtomicU32,
+}
+
+static AI_DIAG: AiDiag = AiDiag {
+    nodes: std::sync::atomic::AtomicUsize::new(0),
+    q_nodes: std::sync::atomic::AtomicUsize::new(0),
+    valve: std::sync::atomic::AtomicBool::new(false),
+    depth: std::sync::atomic::AtomicU32::new(0),
+};
+
+/// 诊断读取（设备侧 `jq.ai_diag` / `jq.aidiag_res` 用）。
+pub fn diag_nodes() -> usize {
+    AI_DIAG.nodes.load(std::sync::atomic::Ordering::Relaxed)
+}
+pub fn diag_q_nodes() -> usize {
+    AI_DIAG.q_nodes.load(std::sync::atomic::Ordering::Relaxed)
+}
+pub fn diag_valve() -> bool {
+    AI_DIAG.valve.load(std::sync::atomic::Ordering::Relaxed)
+}
+pub fn diag_depth() -> u32 {
+    AI_DIAG.depth.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn search_pick_inner(st: &State, level: u8) -> Option<Move> {
+    let t0 = std::time::Instant::now();
+    AI_DIAG.nodes.store(0, std::sync::atomic::Ordering::Relaxed);
+    AI_DIAG.q_nodes.store(0, std::sync::atomic::Ordering::Relaxed);
+    AI_DIAG.valve.store(false, std::sync::atomic::Ordering::Relaxed);
+    AI_DIAG.depth.store(0, std::sync::atomic::Ordering::Relaxed);
+    let res = inner_search(st, level);
+    crate::log::setprop(
+        "jq.ai_diag",
+        &format!(
+            "n={} q={} ms={} valve={} depth={} pc={}",
+            AI_DIAG.nodes.load(std::sync::atomic::Ordering::Relaxed),
+            AI_DIAG.q_nodes.load(std::sync::atomic::Ordering::Relaxed),
+            t0.elapsed().as_millis(),
+            u8::from(AI_DIAG.valve.load(std::sync::atomic::Ordering::Relaxed)),
+            AI_DIAG.depth.load(std::sync::atomic::Ordering::Relaxed),
+            st.cells.iter().filter(|c| !c.is_empty()).count()
+        ),
+    );
+    res
+}
+
+/// ★ 稠密合成中局（双方各 12 子，branching 最高档）——设备侧 AI 诊断探针专用。
+///   固定局面（不随机）：诊断要可复现，随机会让"中位耗时"随抽样漂移。
+pub fn dense_probe_position() -> State {
+    let mut s = State::new();
+    s.mode = MODE_LAY;
+    s.cfg = [1, 1, 1, 1, 1];
+    let blue: [(usize, u8); 12] = [
+        (7, 3), (10, 4), (16, 5), (24, 6), (25, 2), (27, 7), (34, 8),
+        (36, 4), (43, 9), (45, 5), (53, 6), (57, 7),
+    ];
+    let red: [(usize, u8); 12] = [
+        (39, 5), (40, 6), (41, 7), (42, 4), (44, 8), (46, 3), (48, 9),
+        (50, 5), (51, 6), (54, 7), (55, 4), (59, 8),
+    ];
+    for &(i, r) in blue.iter() {
+        s.cells[i] = Cell { rank: Rank(r), side: SIDE_BLUE, revealed: true };
+    }
+    for &(i, r) in red.iter() {
+        s.cells[i] = Cell { rank: Rank(r), side: SIDE_RED, revealed: true };
+    }
+    s.turn = SIDE_RED;
+    s
+}
+
+fn inner_search(st: &State, level: u8) -> Option<Move> {
     let max_depth = if level >= 3 { 4 } else { 2 };
     let mut budget = NodeBudget::new();
     let mut tt = Tt::new();
@@ -514,6 +625,7 @@ fn search_pick(st: &State, level: u8) -> Option<Move> {
     for depth in 1..=max_depth {
         let mut moves = gen_moves(st, true, false); // 根含不确定（吃未翻暗子）候选
         if moves.is_empty() {
+            record_diag(&budget);
             return best_move;
         }
         // ★ 迭代加深核心收益：上一轮最佳着法优先搜（先剪枝，后续着法易被 alpha-beta 剪掉）。
@@ -559,12 +671,22 @@ fn search_pick(st: &State, level: u8) -> Option<Move> {
             if let Some(m) = cur_best {
                 best_move = Some(m);
             }
+            // ★ 记录"实际完整完成的最大深度"——这才是 AI 真正的思考深度。
+            AI_DIAG.depth.store(depth as u32, std::sync::atomic::Ordering::Relaxed);
         }
         if poisoned {
             break; // 预算耗尽：保留上一轮完整深度最佳（fail-soft）
         }
     }
+    record_diag(&budget);
     best_move
+}
+
+/// 把本次搜索的节点数/静态搜索占比/时间阀状态写入诊断量。
+fn record_diag(budget: &NodeBudget) {
+    AI_DIAG.nodes.store(budget.nodes, std::sync::atomic::Ordering::Relaxed);
+    AI_DIAG.q_nodes.store(budget.q_nodes, std::sync::atomic::Ordering::Relaxed);
+    AI_DIAG.valve.store(budget.valve_fired, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// negamax（alpha-beta + 置换表 + TT-move 优先），返回 st.turn 视角分值。
@@ -582,7 +704,7 @@ fn negamax(
     if *poisoned {
         return evaluate(st);
     }
-    if budget.charge() {
+    if budget.charge(false) {
         *poisoned = true;
         return evaluate(st);
     }
@@ -590,7 +712,7 @@ fn negamax(
         return terminal(st);
     }
     if depth <= 0 {
-        return quiescence(st, alpha, beta, budget, poisoned, 8);
+        return quiescence(st, alpha, beta, budget, poisoned, Q_DEPTH);
     }
     let h = hash_state(st);
     let orig_alpha = alpha;
@@ -694,7 +816,7 @@ fn quiescence(
     if *poisoned {
         return evaluate(st);
     }
-    if budget.charge() {
+    if budget.charge(true) {
         *poisoned = true;
         return evaluate(st);
     }
