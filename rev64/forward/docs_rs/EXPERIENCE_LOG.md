@@ -8234,6 +8234,20 @@ E2E，app 冷启动渲染慢（MuMu 上 aarch64 走转译），首 tap 打在未
 `needless_range_loop`（rules.rs:492/538 + ai.rs evaluate），系 clippy 版本漂移引入，
 历史"G0–G7 全 PASS"早于该漂移。已机械改为按引用 / enumerate 遍历（纯等价），门禁转绿。
 
+**★ 漂移根因已 pin 固化（防复发）**：实测同一份代码在两个 clippy 下结论相反——
+
+| 工具链 | 基线 `c5e21448` clippy `-D warnings` |
+|---|---|
+| 1.96.0 | **0 error** |
+| 1.100.0（stable，2026-11-09 发布） | **5 error** |
+
+`rustup default` 从 1.96.0 漂到了 stable，而仓库**没有 `rust-toolchain.toml`** → G1 红/绿取决于
+机器上装了哪个 stable，与代码无关。**这是"判据不随代码变化"的假红来源**，与假绿同属判据不可复现。
+
+固化：`rev64/forward/src_rs_rust/rust-toolchain.toml` pin 到 `1.96.0`（本 crate 全部历史构建/
+测试/android 交叉编译所用版本，target 已装好）。任何机器、任何时间跑门禁都得到同一结论。
+**教训**：门禁口径必须随仓库走，不能随机器走；换版本 = 换门禁口径，须先复查所有 `-D warnings` 判据。
+
 ### H. 全流程证明
 
 - `cargo test`：**147 lib**（+3 新增：`pst_position_terms` / `pst_mine_progress_drives_evaluation` /

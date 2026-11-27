@@ -1,0 +1,14 @@
+# ★ ROUND_32 固化：工具链 pin（防 G1 编译门禁莫名转红）
+#
+# 背景（实测）：`rustup default` 曾从 1.96.0 漂到 stable 1.100.0（2026-11-09 发布）。
+#   同一份代码 `cargo clippy --all-targets --release -- -D warnings`：
+#     - clippy 1.96.0  → 0 error
+#     - clippy 1.100.0  → 5 error（3 处 needless_range_loop，新 lint 扩展）
+#   即 G1 门禁红/绿取决于机器上装了哪个 stable，与代码无关——这是"判据不随代码变化"的
+#   假绿/假红来源。pin 后门禁口径固定，任何机器、任何时间跑出同一结论。
+#
+# 选 1.96.0 而非 stable：它是本 crate 全部历史构建/测试/android 交叉编译所用的版本，
+#   `aarch64-linux-android` target 已确认装好；且已验证当前代码在其下 clippy 0 error。
+# 换版本 = 换门禁口径，须同步复查所有 `-D warnings` 判据后再改此文件。
+[toolchain]
+channel = "1.96.0"
