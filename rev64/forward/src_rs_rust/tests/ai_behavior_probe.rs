@@ -132,7 +132,6 @@ fn probe_adjacent_eat_preferred_over_flip() {
     //   吃排长后蓝方无子却不判困毙 → AI 不选吃。必须设 color_locked 匹配 vs_ai。
     let mut s = State::new();
     s.mode = 1;
-    s.color_locked = true;
     s.cells[25] = cell(3, SIDE_RED, true);
     s.cells[20] = cell(8, SIDE_BLUE, true);
     s.cells[30] = cell(5, SIDE_RED, false); // 红区未翻暗子（预设红，可翻）
@@ -204,10 +203,8 @@ fn probe_two_commanders_split_by_preset_color() {
     //   动态赋给翻子方 → 先手可抢走两个司令。违反 ruleflip「先手玩家翻出第一个棋子后，
     //   则确定该玩家持此种颜色的棋子」——颜色是**预设**的（红区红/蓝区蓝），翻子只揭示。
     //
-    //   正确语义（vs_ai，color_locked=true）：玩家=蓝/AI=红固定。
     //   玩家翻蓝区司令(24,预设蓝)归蓝；AI 翻红区司令(35,预设红)归红。两司令必分属双方。
     let mut s = junqi_rs::gametest::make_flip_layout();
-    s.color_locked = true; // vs_ai：玩家=蓝/AI=红固定
     s.turn = SIDE_BLUE;    // 玩家先手
     // 布局真值：蓝区司令 cell24=(4,4)，红区司令 cell35=(7,0)
     assert_eq!(junqi_rs::state::rank_of(&s.cells[24]), Rank(1), "cell24 应为司令");

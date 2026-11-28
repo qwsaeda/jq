@@ -91,11 +91,16 @@ pub fn ai_pick(st: &State, level: u8) -> Option<Move> {
             //   吃子/挖雷/扛旗分（700/1000）远大于空移偏好，吃子仍优先；不破坏难度分流。
             let move_dist = (crate::board::cell_row(t) as i32 - crate::board::cell_row(i) as i32).abs()
                 + (crate::board::cell_col(t) as i32 - crate::board::cell_col(i) as i32).abs();
-            // ★ 用户 2026-11-24 反馈"直线还是只能一步走和吃子"：AI 吃子评分（1000/900/700）
-            //   对同分目标恒取遍历先遇到的【最近格】→ 观感一步一挪。修：对真实吃子（sc≥100）
-            //   也加距离偏好——同分时优先沿铁路滑到【远】目标，有真人对局的走位感。
-            //   不碰 sc<100（空移2/吃暗子2/送死1）语义，避免改变"新手不吃暗子/不送死"基线。
-            let eff = if d.rank == RANK_EMPTY || sc >= 100 { sc + move_dist } else { sc };
+            // ★ 用户 2026-11-24 反馈"直线还是只能一步走和吃子"：同分目标恒取遍历先遇到的
+            //   【最近格】→ 观感一步一挪。修：加距离偏好——同分时优先沿铁路滑到【远】目标。
+            //
+            // ★ ROUND_34 修正旧尺度残留：门槛 `sc >= 100` 来自**旧扁平表**(1000/900/800/700)，
+            //   换材料表后「师长吃排长」= 82 **低于门槛**、「炸弹打司令」= 304、「挖雷」= 250
+            //   高于门槛 → 距离偏好只对高价值吃子生效（"选择性距离偏好" = 假调参）。
+            //   现改用【是否真实吃子】作判据（有敌子目标 = 吃子），而非某个魔法分值：
+            //   吃子一律加距离偏好，空移/暗子/送死维持原语义（新手不吃暗子/不送死基线）。
+            let is_real_capture = !d.is_empty() && d.revealed;
+            let eff = if d.rank == RANK_EMPTY || is_real_capture { sc + move_dist } else { sc };
             if eff > bs {
                 bs = eff;
                 bf = Some((i, t));
@@ -181,6 +186,23 @@ pub fn ai_enabled(st: &State, vs_ai: bool) -> bool {
 ///     ① 优先用廉价子吃高价值子（净得材料为正）
 ///     ② 不把司令/军长/炸弹浪费在排长/连长等低价值目标上（材料倒挂 → 低分/负分）
 ///     ③ 避免同级互杀亏子（双方同归于尽 = 我方也损失，低于空移）
+/// 棋子材料估值（**设计参数，无原版出处** —— 原版只给【战斗位阶】，不给材料分）。
+///
+/// ★ ROUND_34 修正（依据 = rulelay/ruleflip 吃子等级原文「司令 > 军长 > 师长 > 旅长 >
+///   团长 > 营长 > 连长 > 排长 > 工兵」）：
+///   旧版把工兵定成 85 > 排长 70，**与原文位阶直接倒置** —— AI 因此优先去杀"排长"
+///   之外的低价值目标时误判工兵（原文：排长吃工兵，排长 > 工兵），且
+///   `exchange_adjust` 的"净得"判定（victim-attacker）因该倒置只在"排长吃工兵"
+///   这一条路径上可达，其余吃子恒判净亏 → 大量合法吃子被 -400 否决
+///   （实证：师长吃排长 82 分 → 被判 -400 → AI 宁可空走 2 分，用户观感"有子不吃"）。
+///   现按原文位阶严格单调：工兵 60 < 排长 70。
+///
+/// 【数值口径说明（诚实边界）】
+///   - 战斗位阶**顺序**有原文依据；**绝对数值**无出处，是设计参数。
+///   - 炸弹/地雷/军旗的绝对值同为设计参数；它们的【战斗语义】有原文依据：
+///     炸弹遇任何子同归于尽（rulelay）、地雷仅工兵可挖（ruleflip）、军旗被扛即胜。
+///   - 工兵的挖雷/扛旗**战略**价值由 `MINE_CLEAR_BONUS`（挖雷进度）单独表达，
+///     不再靠抬高材料分——避免与战斗位阶混为一谈（原文位阶是排长 > 工兵）。
 fn material(rank: i32) -> i32 {
     match rank {
         1 => 300,   // 司令
@@ -191,10 +213,12 @@ fn material(rank: i32) -> i32 {
         6 => 130,   // 营长
         7 => 100,   // 连长
         8 => 70,    // 排长
-        9 => 85,    // 工兵（挖雷 + 机动，略高于排长）
+        9 => 60,    // 工兵（原文位阶：排长 > 工兵 → 战斗材料低于排长）
         10 => 240,  // 炸弹（可杀任何子，宝贵）
         11 => 120,  // 地雷（防御，不可动）
-        12 => 5000, // 军旗（扛旗即胜）
+        12 => 200,  // 军旗（★ ROUND_34：5000→200；扛旗=终局由 terminal() 的 MATE 表达，
+                    //   不再用材料分近似——旧 5000 单点支配全盘，且 cfg[3] 关时旗被移除
+                    //   会让评估永久偏移 +5000）
         _ => 0,
     }
 }
@@ -202,12 +226,21 @@ fn material(rank: i32) -> i32 {
 /// ★ 2026-11-26 AI 智力改进：落点安全 / 交换评估。
 ///
 /// 对【真实吃子】候选（目标已翻开且非空），模拟该步后检查对方能否白吃或换掉我方落子：
-///   - 对方能白吃/换掉（对方攻击子 rank 更小或为炸弹）且我方净材料为负（被反吃亏）→ 重罚 -400，
+///   - 对方能白吃/换掉（对方攻击子 rank 更小或为炸弹）→ 按【实际净材料损失】重罚，
 ///     让 AI 不把子送到对方嘴里（"挂子"是用户可见的"智力差"第二根因）。
-///   - 净得仍为正（用廉价子吃高价值子、被反吃仍赚）→ 不罚（是换子好棋）。
 ///   - 空移/暗子目标/非吃子 → 原分返回（不评估）。
 ///
-/// 返回调整后分数（只在"挂子"时 < base，其余 == base）。
+/// ★ ROUND_34 重写（旧版有两处**逻辑倒置**，是"AI 不肯吃子"的直接制造者）：
+///   ① 旧版 `net = victim - attacker` 且 `net > 0` 才免罚。但"大压小"吃子里
+///      **攻击方 rank 更小 = 更强 = 材料更高** → net 恒为负 → **所有可被反吃的
+///      合法吃子一律 -400**（注释描述的"廉价吃高价再被反吃仍净赚"在规则上不可达：
+///      能吃就意味着比对方强）。实测后果：AI 拒绝几乎所有吃子。
+///   ② 旧版 -400（挂子）< -300（送死）→ "被反吃"被判得比"直接自杀"更糟，
+///      材料意义上正好颠倒（挂子 = 换子 = 得 victim 亏 attacker；自杀 = 纯亏 attacker）。
+///   现改为：**罚额 = 实际净材料损失**（attacker - victim 的正部），按材料量纲，
+///   并保证"挂子损失 ≤ 送死损失"（同等交换下两者都不优于空移）。
+///   同时补上旧版缺失的**终局检查**：我这步已终局（扛旗即胜）→ 直接放行，
+///   不再被挂子罚否决（否则去掉大额军旗材料后 AI 会拒绝赢棋）。
 fn exchange_adjust(st: &State, from: usize, to: usize, me: crate::state::Side, base: i32) -> i32 {
     let d = &st.cells[to];
     // 只有"攻击已翻开敌子"才值得做交换评估（空移/暗子目标无信息，不评估）
@@ -216,6 +249,10 @@ fn exchange_adjust(st: &State, from: usize, to: usize, me: crate::state::Side, b
     }
     let mut st2 = st.clone();
     if rules::try_move(&mut st2, from, to).is_err() {
+        return base;
+    }
+    // ★ ROUND_34 补终局检查：扛旗即胜（cfg3 开）→ 这步已结束对局，无"被反吃"可言。
+    if st2.stage == crate::state::Stage::Over {
         return base;
     }
     let my = &st2.cells[to];
@@ -249,14 +286,18 @@ fn exchange_adjust(st: &State, from: usize, to: usize, me: crate::state::Side, b
     if !threat {
         return base;
     }
-    // 对方能换掉/白吃我：净 = 受害方材料 - 我方攻击方材料（被反吃损失攻击方）
+    // 对方能换掉/白吃我：实际净材料损失 = 我的攻击子材料 - 我吃到的敌子材料。
+    //   两者都是"材料"量纲 → 罚额与 ai_score 的吃子分同量纲，可直接相加比较。
     let victim = material(rank_of(&st.cells[to]).0 as i32);
     let attacker = material(myr);
-    let net = victim - attacker;
-    if net > 0 {
-        return base; // 廉价吃高价再被反吃仍净赚 → 是好交换，不罚
+    let loss = (attacker - victim).max(0);
+    if loss == 0 {
+        return base; // 换子不亏材料（吃到的 ≥ 亏掉的）→ 不罚
     }
-    -400 // 白吃/亏本换：重罚，避免挂子
+    // 罚额 = 净损失本身（不再额外放大），并夹在"不低于空移"的合理区间：
+    //   亏本交换至少不能优于空移（空移 base=2），故取 max(loss, base 之上界)。
+    //   用 base 自身做上界 → 挂子着法一定劣于同分支的空移，不会被"贪吃"选中。
+    base.saturating_sub(loss).min(base - 1)
 }
 
 pub fn ai_score(src_rank: i32, dst_rank: i32, dst_revealed: bool) -> Option<i32> {
@@ -387,7 +428,9 @@ const Q_DEPTH: i32 = 2;
 /// 而稠密局面 depth4 需 ~31000 节点。安全阀一旦先于节点预算触发，`poisoned` 置位、
 /// 置换表停写、迭代加深退回浅深度——AI 就退化成贪心。
 ///
-/// 400ms 的依据：真机实测 depth4 稠密局面中位 78ms / 最差 132ms，距 400ms 有余量；
+/// 400ms 的依据：真机实测 depth4 稠密局面（ROUND_32 批次）中位 78ms / 最差 132ms，
+///   距 400ms 有余量；（ROUND_33 批次改静态搜索深度后同一诊断局面中位 92ms，
+///   两个数字对应不同批次/局面，见 AI_INTELLIGENCE_IMPROVEMENT.md 表格）。
 /// 且 `ai_pick` 在 OnTimer 线程跑、渲染线程独立 33ms 帧循环，AI 应着本有 500ms 掩蔽
 /// （翻棋后 1000ms）。安全阀只在**异常**（病态局面/低配机）时兜底，不该参与正常决策。
 const TIME_HARD_CAP_MS: u64 = 400;
@@ -660,7 +703,10 @@ fn inner_search(st: &State, level: u8) -> Option<Move> {
                 if !apply(&mut child, *mv) {
                     continue;
                 }
-                -negamax(&child, depth - 1, -POS_INF, -alpha, &mut budget, &mut poisoned, &mut tt)
+                let base = -negamax(&child, depth - 1, -POS_INF, -alpha, &mut budget, &mut poisoned, &mut tt);
+                // ★ ROUND_34：根节点"破和"加权（原文：70 步无吃子判和 / 1000 步判和）。
+                //   和棋线逼近时吃子能重置计数器 → 给吃子着法加权（幅度受限，见 root_draw_bonus）。
+                base + root_draw_bonus(st, mv)
             };
             if score > alpha {
                 alpha = score;
@@ -892,9 +938,12 @@ fn evaluate(st: &State) -> i32 {
         //   只知前进，把子暴露在敌方攻击下）。奖励适中（< 一次好吃子），
         //   让 AI 偏好安全位但不牺牲吃子机会。
         let camp = crate::board::is_camp(row, crate::board::cell_col(i) as i32);
-        let bonus = if camp { CAMP_BONUS } else { 0 };
+        // ★ ROUND_34：ruleflip 原文「行营、**大本营**是个安全岛」——安全岛是两处并列，
+        //   旧版只给行营加分（大本营无奖励）→ 暗棋下 AI 不知道大本营也安全。
+        let base_safe = camp || crate::board::is_base(row, crate::board::cell_col(i) as i32);
+        let bonus = if base_safe { CAMP_BONUS } else { 0 };
         // ★ ROUND_32 位置价值表（铁路机动性 + 军旗攻防距离）
-        let pst = pst_position(c.side, i);
+        let pst = pst_position(c.side, i, rank_of(c).0 as i32);
         if c.side == me {
             s += m + advance_bonus(me, row) + bonus + pst;
         } else if c.side == opp {
@@ -905,9 +954,81 @@ fn evaluate(st: &State) -> i32 {
     //   （rules.rs cfg4 门控 mines_cleared>=3）——每挖掉一枚敌雷都是向胜利推进一步。
     //   旧评估完全没有这项 → AI 宁可把工兵留在原地也不挖雷（实测：挖雷净得 +35 材料，
     //   却输给"退行营 +40 行营奖"的静态分），把唯一通往胜利的通道当无价值动作。
-    s += MINE_CLEAR_BONUS
-        * (mine_progress(st, me) - mine_progress(st, opp));
+    // ★ ROUND_34 修正：**只在该项是胜棋路径时才计分**。原文依据：
+    //   ruleflip（翻棋玩法）「一方用工兵挖掉对方三颗地雷后再用工兵扛走对方的军旗，
+    //   也能获得胜利」→ 暗棋下挖雷进度 = 胜棋通道。
+    //   但 rulelay（布局玩法）「任何棋子都能扛军旗」→ 布局玩法下扛旗不看雷数，
+    //   挖雷进度与胜法无关（纯噪声，且会把 AI 往雷区推）。
+    //   故：仅 mode==FLIP 且 cfg4 开（暗棋门槛）时计此项。
+    if st.mode == crate::state::MODE_FLIP && st.cfg[4] == 1 {
+        s += MINE_CLEAR_BONUS
+            * (mine_progress(st, me) - mine_progress(st, opp));
+    }
+    // ★ ROUND_34 新增：**可动子数差**（原文依据 = rulelay/ruleflip「杀光对方所有能移动的
+    //   棋子则获得胜利」）。旧评估只算材料总额 → 同级互换（材料差 0）与"安全空走"同分，
+    //   AI 无杀子动机（"杀光"这条胜法在评估里完全不可见）。
+    //   权重用**一个普通子的材料量级**（连长 100）——不是新拍脑袋的数，
+    //   而是"少一个能动子 ≈ 少一个连长"的量纲换算（子数与材料同量纲时可加）。
+    s += KILL_PIECE_BONUS * (mobile_count(st, me) - mobile_count(st, opp));
     s
+}
+
+/// 某方仍可移动的子数（原文「杀光对方所有能移动的棋子则获得胜利」中的"能移动的"）。
+/// 旗/雷不可动（原文：军旗/地雷是布防子，非动子）；未翻暗子不算（公开信息外）。
+fn mobile_count(st: &State, side: crate::state::Side) -> i32 {
+    let mut n = 0;
+    for c in st.cells.iter() {
+        if c.is_empty() || !c.revealed || c.side != side {
+            continue;
+        }
+        let r = rank_of(c).0;
+        if r == RANK_FLAG.0 || r == RANK_MINE.0 {
+            continue; // 旗/雷不可动
+        }
+        n += 1;
+    }
+    n
+}
+
+/// 和棋迫近度（0 = 离和棋还远；越大越接近和棋线）。
+///
+/// 原文依据：连续 70 步没有吃子判和 / 双方总步数达 1000 步判和（rulelay/ruleflip）。
+/// 两条线取"更紧迫"的那条。已过线返回 0（规则层已判和，评估不再介入）。
+///
+/// ★ ROUND_34 说明（**这是共享量，不是双方差**）：`moves_since_eat` / `total_moves`
+/// 是**全局共享计数器**（谁吃子都重置），所以"和棋迫近度"两侧相同 —— 写成
+/// `pressure(me) - pressure(opp)` 恒为 0（在 negamax 里还会被整体抵消，等于死码）。
+/// 正确的表达位置是**根节点选着**：和棋线逼近时，"吃子"能重置计数器，
+/// 因此在根节点给吃子着法加权（见 `root_draw_bonus`）——那里才有区分度。
+fn draw_pressure(st: &State) -> i32 {
+    let by_total = crate::state::DRAW_TOTAL_MOVES - st.total_moves;
+    let by_silence = crate::state::DRAW_MOVES_SINCE_EAT - st.moves_since_eat;
+    let left = by_total.min(by_silence).max(0);
+    if left >= crate::state::DRAW_MOVES_SINCE_EAT {
+        return 0;
+    }
+    crate::state::DRAW_MOVES_SINCE_EAT - left
+}
+
+/// 根节点"破和"加权：和棋线逼近时，吃子着法额外加权（吃子会重置 `moves_since_eat`）。
+///
+/// 原文依据：rulelay/ruleflip「连续 70 步没有吃子，判和。双方总步数达到 1000 步，判和」
+///   —— AI 若一味空走不破和，会把对局走成和棋（双方都不赢）。
+///
+/// 权重口径：`DRAW_AVOID_BONUS`（设计参数）按"离和棋线的距离"线性放大，
+/// 上限不超过一次低值吃子的量级（连长 100）——即"宁可多吃一子破和"，
+/// 但不至于为破和而吃明显亏损的子（那种在 evaluate 层已被材料差否决）。
+fn root_draw_bonus(st: &State, mv: &Move) -> i32 {
+    let pressure = draw_pressure(st);
+    if pressure == 0 {
+        return 0;
+    }
+    // 只有真吃子（目标非空且已翻开）能重置计数器
+    let is_capture = !mv.is_flip && !st.cells[mv.to].is_empty() && st.cells[mv.to].revealed;
+    if !is_capture {
+        return 0;
+    }
+    (pressure * DRAW_AVOID_BONUS).min(DRAW_AVOID_BONUS_CAP)
 }
 
 /// 已挖敌雷数（0-3；脏档负值钳 0、超 3 钳 3——save.rs 另有界校验）。
@@ -916,16 +1037,23 @@ fn mine_progress(st: &State, side: crate::state::Side) -> i32 {
 }
 
 /// ★ ROUND_32 位置价值表（PST）：① 铁路机动性 ② 军旗攻防距离。
-///   依据 = 公开军棋 AI 评估特征口径（棋子所在位置的移动能力：铁路线上棋子可移动到
-///   铁路线上其他任意位置，公路上每次只能移动 1 格 → 铁路位价值更高；
-///   接近敌方军旗越近价值越高，按"该位置到军旗的最少步数"给分）。
-fn pst_position(side: crate::state::Side, i: usize) -> i32 {
+///
+/// ★ ROUND_34 依据陈述纠正（旧注释是**错的**，且错误陈述给自创常数"背书"使其长期免于复核）：
+///   旧注释称「铁路线上棋子可移动到铁路线上其他任意位置」——**与原版原文矛盾**。
+///   原文（rulelay/ruleflip）：「铁路上没有障碍时，**工兵**可在铁路线上任意行走，
+///   **其它棋子在铁路线上只能直走，不能转弯**」。即"任意行走"是**工兵专属**，
+///   其它棋子是"沿直线滑行多格、但不能转弯"。
+///   现按原文如实表述：铁路位对**非工兵**的价值 = 沿直线滑行多格（机动性优于公路
+///   每步 1 格）；对**工兵**额外有转弯能力（可换纵线，机动性最强）。
+fn pst_position(side: crate::state::Side, i: usize, rank: i32) -> i32 {
     let row = crate::board::cell_row(i) as i32;
     let col = crate::board::cell_col(i) as i32;
     let mut v = 0i32;
     // ① 铁路机动性（行营/大本营不在铁路网，天然不得分）
     if crate::board::is_rail(row, col) {
-        v += RAIL_BONUS;
+        // 工兵可拐弯（原文「工兵可在铁路线上任意行走」）→ 机动性最强，给满额；
+        // 其它子只能直走（原文「其它棋子在铁路线上只能直走，不能转弯」）→ 给较少。
+        v += if rank == RANK_WORKER.0 as i32 { RAIL_BONUS_WORKER } else { RAIL_BONUS };
     }
     // ② 军旗攻防距离：到敌方军旗（敌军大本营行）曼哈顿距离越小越有价值。
     //    敌我对称——敌方子逼近我方军旗时，其 pst 被减从我方分，自然产生防守价值。
@@ -948,18 +1076,37 @@ fn advance_bonus(side: crate::state::Side, row: i32) -> i32 {
     r * 2
 }
 
-/// ★ 2026-11-26 用户"有营不进"：行营安全奖励（驻营子被敌方保护，不可吃）。
+/// ★ 2026-11-26 用户"有营不进"：行营/大本营安全奖励（驻营子被敌方保护，不可吃）。
 ///   取值：适中（< 一次低值吃子 ~70），让 AI 珍惜安全岛但不牺牲吃子机会。
 ///   实测（行为探针）：①"行营是唯一安全退路"时 AI 退营（search 已看到丢子）；
 ///   ②"前进也安全"时 AI 偏好进攻（深搜给渐进攻击高值，> 本奖励）——合理取舍；
 ///   ③"冒进缓慢陷阱"受 depth3 地平线限制（已知局限，见 AI_INTELLIGENCE_IMPROVEMENT.md）。
 ///   本奖励保证 AI 不因"行营无分"而完全无视安全岛。
+/// ★ ROUND_34：覆盖**大本营**（ruleflip「行营、大本营是个安全岛」两处并列）。
 const CAMP_BONUS: i32 = 40;
 
 /// ★ ROUND_32 位置价值表常量。
-/// 铁路机动性加分：铁路线上可滑任意格（公路每步 1 格）→ 机动性更强的位置略优。
-/// 取值远小于一次吃子（≥70），只作同类局面 tie-breaker，不驱动送子/弃子。
+/// 铁路机动性加分（**设计参数**）：非工兵在铁路线上只能直走（原文），但可沿直线滑行多格，
+///   优于公路每步 1 格 → 铁路位价值略高。取值远小于一次吃子（≥60），只作同类局面
+///   tie-breaker，不驱动送子/弃子。
 const RAIL_BONUS: i32 = 6;
+/// 工兵在铁路上的机动性加分（**设计参数**）：原文「工兵可在铁路线上任意行走」——
+///   工兵可拐弯换线，机动性显著高于其它子，故给更高加成。
+const RAIL_BONUS_WORKER: i32 = 12;
+
+/// ★ ROUND_34 新增：可动子数差权重（**设计参数**，量纲锚定 = 一个连长的材料 100）。
+///   原文依据：rulelay/ruleflip「杀光对方所有能移动的棋子则获得胜利」——
+///   "杀光"这条胜法必须在评估里可见，否则 AI 无杀子动机。
+const KILL_PIECE_BONUS: i32 = 100;
+
+/// ★ ROUND_34 新增：根节点"破和"加权（**设计参数**）。
+///   原文依据：rulelay/ruleflip「连续 70 步没有吃子，判和。双方总步数达到 1000 步，判和」。
+///   越接近和棋线越该主动吃子破和（吃子重置 `moves_since_eat`）。
+///   单位 = 每逼近 1 步的加权；上限 `DRAW_AVOID_BONUS_CAP`（< 一次连长级吃子）。
+const DRAW_AVOID_BONUS: i32 = 3;
+/// 破和加权上限（设计参数）：不超过一次低价值吃子的量级，
+///   即"宁可多吃一子破和"，但不为破和吃明显亏损的子。
+const DRAW_AVOID_BONUS_CAP: i32 = 60;
 /// 军旗攻防距离分子：`FLAG_ATTACK_K / (1 + 到敌军旗曼哈顿距离)`。
 ///   紧邻军旗（dist=1）得 10，dist=2 得 6，dist=3 得 5，dist≥5 ≤3 —— 近旗位有分但不过强，
 ///   避免 AI 为"靠近军旗"而把子送到敌方大本营送死。
@@ -1222,46 +1369,104 @@ mod tests {
     }
 
     // ★ ROUND_32 位置价值表判据（改回"无 PST"即 FAIL，证明评估确实含机动性/军旗距离项）
+    // ★ ROUND_34：判据从"复述常数"改为"**不变量**"——不写死任何具体分值，
+    //   只断言**序关系**（这些序关系由原文规则事实支撑，不是拍出来的）。
     #[test]
     fn pst_position_terms() {
         // ① 铁路机动性：同距离下铁路格优于公路格
         //   36=(7,1) 公路，37=(7,2) 铁路（col2 纵线）——到敌军旗距离相近
+        //   判据用"非工兵"（原文：其它棋子在铁路线上只能直走，不能转弯）
         assert!(
-            pst_position(SIDE_RED, 37) > pst_position(SIDE_RED, 36),
-            "铁路位（可滑任意格）应优于公路位（每步 1 格）：37={a} > 36={b}",
-            a = pst_position(SIDE_RED, 37),
-            b = pst_position(SIDE_RED, 36)
+            pst_position(SIDE_RED, 37, 8) > pst_position(SIDE_RED, 36, 8),
+            "铁路位应优于公路位：37={a} > 36={b}",
+            a = pst_position(SIDE_RED, 37, 8),
+            b = pst_position(SIDE_RED, 36, 8)
+        );
+        // ①b 工兵在铁路上的机动性 > 其它子（原文「工兵可在铁路线上任意行走」——
+        //     可拐弯换线，机动性最强；其它子「只能直走，不能转弯」）
+        assert!(
+            pst_position(SIDE_RED, 37, 9) > pst_position(SIDE_RED, 37, 8),
+            "工兵铁路位应优于同格其它子（可拐弯）：工兵={a} > 排长={b}",
+            a = pst_position(SIDE_RED, 37, 9),
+            b = pst_position(SIDE_RED, 37, 8)
         );
         // ② 军旗攻防距离：两公路格，越接近敌军旗（RED 攻 row0）分越高
         //   16=(3,1) 距 (0,1) 为 3；36=(7,1) 距 (0,1) 为 7
         assert!(
-            pst_position(SIDE_RED, 16) > pst_position(SIDE_RED, 36),
+            pst_position(SIDE_RED, 16, 8) > pst_position(SIDE_RED, 36, 8),
             "近敌军旗位应优：16={a} > 36={b}",
-            a = pst_position(SIDE_RED, 16),
-            b = pst_position(SIDE_RED, 36)
+            a = pst_position(SIDE_RED, 16, 8),
+            b = pst_position(SIDE_RED, 36, 8)
+        );
+    }
+
+    /// ★ ROUND_34：材料位阶判据（**原文依据** = rulelay/ruleflip 吃子等级
+    ///   「司令 > 军长 > 师长 > 旅长 > 团长 > 营长 > 连长 > 排长 > 工兵」）。
+    ///   判据 = 材料值必须与原文位阶**严格同序**（不写死任何具体数值）。
+    ///   这条判据能抓住 ROUND_34 修掉的那个 bug（工兵 85 > 排长 70 的倒置）。
+    #[test]
+    fn material_order_follows_original_rank_order() {
+        // 原文位阶：rank 越小越强 → 材料值必须越大。
+        for r in 1..=9 {
+            for r2 in (r + 1)..=9 {
+                assert!(
+                    material(r) > material(r2),
+                    "材料序须与原文位阶同序（rank 小=强=材料高）：material({r})={} <= material({r2})={}",
+                    material(r), material(r2)
+                );
+            }
+        }
+    }
+
+    /// ★ ROUND_34：军旗材料不得单点支配全盘（否则整局评估被"追一个可能已废的
+    ///   胜利路径"接管）。判据 = 旗材料 < 一方全部非旗子材料之和（用材料表自算）。
+    #[test]
+    fn flag_material_does_not_dominate_total() {
+        let others: i32 = (1..=11).map(material).sum();
+        assert!(
+            material(12) < others,
+            "军旗材料({}) 须小于其余兵种材料之和({})，否则单点支配全盘评估",
+            material(12), others
         );
     }
 
     // ★ ROUND_32 挖雷进度判据（军棋赢棋唯一通道 = 挖满 3 雷后扛旗）
+    // ★ ROUND_34：改为**暗棋**场景（原文依据）：
+    //   ruleflip（翻棋）「一方用工兵挖掉对方三颗地雷后再用工兵扛走对方的军旗，也能获得胜利」
+    //     → 暗棋下挖雷进度 = 胜棋通道，评估须体现。
+    //   rulelay（布局）「任何棋子都能扛军旗」→ 布局玩法下挖雷与胜法**无关**，
+    //     挖雷进度项是纯噪声（旧实现无条件计分 → 把 AI 往雷区推）。故本项只在暗棋计分。
+    //   判据改为**不变量**（不写死具体分值）：暗棋下挖雷抬升评估、布局下不抬升。
     #[test]
     fn pst_mine_progress_drives_evaluation() {
-        let base = || {
+        let base = |mode: u8| {
             let mut s = State::new();
-            s.mode = MODE_LAY;
+            s.mode = mode;
+            s.cfg = [1, 1, 1, 1, 1];
             s.cells[25] = Cell { rank: Rank(9), side: SIDE_RED, revealed: true };
             s.cells[39] = Cell { rank: Rank(5), side: SIDE_RED, revealed: true };
             s.cells[55] = Cell { rank: Rank(7), side: SIDE_BLUE, revealed: true };
             s.turn = SIDE_RED;
             s
         };
-        let plain = evaluate(&base());
-        let mut cleared = base();
+        // ① 暗棋：挖雷进度应抬升评估（原文：暗棋挖雷是胜棋通道）
+        let plain = evaluate(&base(crate::state::MODE_FLIP));
+        let mut cleared = base(crate::state::MODE_FLIP);
         cleared.mines_cleared[SIDE_RED as usize] = 2;
         assert!(
-            evaluate(&cleared) > plain + MINE_CLEAR_BONUS,
-            "挖雷进度应抬升评估：cleared={c} > plain={p}",
+            evaluate(&cleared) > plain,
+            "暗棋下挖雷进度应抬升评估：cleared={c} > plain={p}",
             c = evaluate(&cleared),
             p = plain
+        );
+        // ② 布局玩法：挖雷与胜法无关（原文：任何棋子都能扛军旗）→ 不应因挖雷抬分
+        let plain_lay = evaluate(&base(crate::state::MODE_LAY));
+        let mut cleared_lay = base(crate::state::MODE_LAY);
+        cleared_lay.mines_cleared[SIDE_RED as usize] = 2;
+        assert_eq!(
+            evaluate(&cleared_lay),
+            plain_lay,
+            "布局玩法下挖雷进度不参与评估（原文：任何棋子都能扛军旗）"
         );
     }
 }

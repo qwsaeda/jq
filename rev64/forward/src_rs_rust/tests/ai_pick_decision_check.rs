@@ -47,8 +47,8 @@ fn c_level1_passive_prefers_empty_move() {
 #[test]
 fn c_fallback_to_flip_when_no_move() {
     let mut s = State::new(); s.mode = MODE_FLIP; s.cfg = [1,1,1,1,1]; clear(&mut s);
-    // 红方仅一枚未翻暗子（side=UNKNOWN），无已翻子可走 → 必翻棋
-    put(&mut s, 6, 0, 3, SIDE_UNKNOWN, false);
+    // ★ ROUND_34：暗子预设色（红方 AI 只能翻己方红区暗子）
+    put(&mut s, 6, 0, 3, SIDE_RED, false);
     let mv = ai_pick(&s, 3).unwrap();
     assert!(mv.is_flip, "无可走子时应翻棋");
     assert_eq!(mv.from, cell_index(6,0));
@@ -61,8 +61,8 @@ fn c_flip_all_hidden_including_flag() {
     // ★ ROUND_20 P2：暗棋下军旗/地雷都是背面，均可翻（ruleflip「轮流翻棋定色」）。
     //   旧口径"只排旗"导致仅剩暗军旗时 AI 无着 softlock（Probe C 实证），已删除该排除。
     let mut s = State::new(); s.mode = MODE_FLIP; s.cfg = [1,1,1,1,1]; clear(&mut s);
-    put(&mut s, 6, 0, 12, SIDE_UNKNOWN, false); // 未翻军旗（现在可翻）
-    put(&mut s, 6, 1, 11, SIDE_UNKNOWN, false); // 未翻地雷（可翻）
+    put(&mut s, 6, 0, 12, SIDE_RED, false); // 己方红区未翻军旗（预设红，可翻）
+    put(&mut s, 6, 1, 11, SIDE_RED, false); // 己方红区未翻地雷（可翻）
     let mv = ai_pick(&s, 3).unwrap();
     assert!(mv.is_flip, "AI 应有翻棋候选");
     // 军旗(6,0) 与地雷(6,1) 都可翻，AI 取遍历先到的 6,0

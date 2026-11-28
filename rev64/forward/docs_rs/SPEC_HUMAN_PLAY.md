@@ -240,29 +240,54 @@
 红方回合时，遍历所有合法 `(from, to)`，对每个候选按 `ai_score` 取最高分者。
 无合法着法 → 困局兜底（不推进，等待对方/判困毙）。
 
-### 9.2 评分表（`ai_score(src_rank_raw, dst_rank_raw, dst_revealed) -> i32`，对齐 C rules.c ai_score:1243）
+### 9.2 评分表（`ai_score(src_rank_raw, dst_rank_raw, dst_revealed) -> i32`）
+
+> ★ ROUND_34 更新（2026-11-28）：旧表（+1000/+900/+800/+700/2/1/-1/-2）是 2026-11-26
+>   **改材料感知前的旧实现**，且旧注释写"对齐 C rules.c ai_score:1243"——按 AGENTS.md，
+>   C 树不是合法正向依据，已删除该表述。下表是**当前实现**，依据口径见文末"设计参数"说明。
+
 入参为**裸 rank**（红方已翻开存 rank+0xc，内部 rank_norm 还原；>24 脏值拒）。
 ```
-+1000  吃子（rank_norm(src) < rank_norm(dst)；含炸弹撞旗 10<12）
- +900  同级互毁（rank_norm(src) == rank_norm(dst)，含炸弹撞炸弹）
- +800  炸弹同归（src 或 dst 为炸弹 10；炸弹撞普通子 1-9 / 炸弹撞雷 11）
- +700  工兵挖雷（src=9 工兵, dst=11 雷）
-    2  空移（dst 空）
-    2  暗棋未翻暗子目标（dst 非空 且 dst_revealed=0 → 不透视，恒 2）
-    1  送死（src 弱碰 dst 强 / 普通子撞雷 11）
-   -1  源为军旗/地雷（rank_norm=12/11 不可走）
-   -2  脏输入（rank<0 / src>24 / 空源）
++5000  扛旗（dr=军旗12）—— 但军旗材料值已降为 200（见下）；扛旗=终局由 terminal() 的 MATE 表达
+ +250  工兵挖雷（src=工兵9, dst=雷11）—— cfg2=1（吃雷开关）才有；暗棋挖雷是胜棋通道
+  +30  炸弹撞雷（炸弹与雷同归 = 亏）
+ +100+mv-(ma*4)/10  大压小吃子（mv=目标材料, ma=攻击子材料；材料感知，优先廉价吃高价值）
+   +1  同级互杀（双清，亏）
+  -40  炸弹打弱子（目标材料 < 炸弹材料*0.6 → 浪费）
+ -300  送死（攻击方更弱 / 普通子撞雷）
+    2  空移 / 暗棋未翻暗子目标（不透视，恒 2）
+ None  脏输入（rank<0 / src>24 / dst>24 / 空源 / 源为旗或雷）
 ```
-**暗棋不透视**：`dst_rank!=0 且 dst_revealed=0` → 恒给 2（不透视敌子真 rank）。
-**雷目标特判**（dst_revealed=1 已翻雷）：工兵 700 / 炸弹撞雷 800 / 普通子撞雷 1。
+**材料表**（ai.rs::material，★ 设计参数，无原版出处；**相对序**有原文依据「司令>军长>…>排长>工兵」）：
+```
+司令300 军长260 师长220 旅长190 团长160 营长130 连长100 排长70 工兵60
+炸弹240 地雷120 军旗200
+```
+- ★ ROUND_34 纠正：旧工兵 85 > 排长 70 与原文位阶倒置 → 改 60；
+  判据是"材料序须与原文位阶严格同序"（不写死数值）。
+- ★ ROUND_34 纠正：旧军旗 5000 单点支配全盘评估 → 改 200；终局性由 terminal() 表达。
+- 落地安全 `exchange_adjust`：真实吃子被反吃时按**实际净材料损失**罚（不再用恒 -400
+  的倒置判据，见 EXPERIENCE_LOG ROUND_34 §C）。
 
-### 9.3 AI 选着策略（对齐 C jni_bridge.c ai_pick:309）
+**依据口径（诚实边界）**：材料绝对值、挖雷/炸弹/送死等具体分值、位置项常量均为
+**设计参数（无原版出处）**；只有**相对序**（吃子等级）与**规则后果**（扛旗=胜、挖3雷、
+70/1000步和棋、行营/大本营安全岛）有原版规则文本依据。不得把设计参数伪称"原版依据"。
+
+### 9.3 AI 选着策略
 - **候选生成**：遍历 AI 方（turn=RED）已翻子（side==me 且 revealed），跳过旗/雷源；
-  对每个合法目标（`can_move`）算 ai_score；**暗棋下未翻暗子可作目标**（ROUND_22：删旧"不入候选"限制——
-  rules 允许撞暗子，ai_score 对暗目标恒返 2 不透视）。
-- **难度分流**：level==1（新手区）在**空移候选**中取 eff 最大（走远但不主动吃子，ROUND_18 修正）；
-  level>=2 取**最高分**（贪心，会主动吃子）。
-- **无走子 → 翻棋回退**：遍历未翻子，接受 `side==me || side==0xFF`（0xFF 定色归 me），
+  对每个合法目标（`can_move`）算 ai_score；暗棋下未翻暗子可作目标（ROUND_22）——
+  ai_score 对暗目标恒返 2 不透视。★ ROUND_34：暗棋**只翻己方暗子**（翻对方暗子=信息泄露）。
+- **难度分流**（★ ROUND_34 更新）：
+  - level==1（新手区）：贪心，空移候选优先（走远但不主动吃子，ROUND_18）；
+  - level==2（中级区）：depth 2 搜索；
+  - level>=3（高级区/好友区）：depth 4 搜索。
+  - ★ 登记（未改）：原版 datah_041 有 **4 档**（新手/中级/高级/好友区），本实现把高级区
+    与好友区压成同档 depth4 —— 原版最难档位无独立实现，属设计参数缺口。
+- **搜索层**：默认路径（level>=2）走 negamax（置换表/迭代加深/节点预算32768/Q_DEPTH2/
+  时间阀400ms）→ `evaluate()`（材料+推进+行营/大本营安全+铁路机动+近旗+挖雷进度[仅暗棋]
+  +可动子数差+破和加权）。这些常量均为**设计参数**，见 ai.rs 注释与 §9.2 依据口径。
+- **无走子 → 翻棋回退**：遍历**己方**未翻暗子（side==me）—— ★ ROUND_34：不再接受 0xFF，
+  暗棋颜色按半区预设（蓝半区=蓝方、红半区=红方，各恰 1 司令），杜绝"一方两司令"。
   **所有暗子含军旗/地雷均可翻**（ROUND_20/21 修正，ruleflip「轮流翻棋定色」），
   过 `can_flip` 者执行翻棋（from==to, is_flip=1）。
 - **兜底**：无候选返回 -1（困局，等待对方/判困毙）。
@@ -355,7 +380,10 @@
 | §0 数据模型 | `state::rank_of_red_encoded` / `save::rank_domain_is_side_aware` |
 | §4.2 计步真值表 | `rules::settle_*`（各分支 mse/total/turn/收口 真值，同上 §4） |
 | §5.3 开局初始化 | `rules::setup_ming` / `ui::difficulty_flip_inits_dark_board`（明棋/暗棋初态 + 0xFF） |
-| §9.2 AI 评分 | `ai::score_table` / `score_dirty_input`（1000/900/800/700/2/1/-1/-2 全档） |
+| §9.2 AI 评分 | `ai::score_table` / `score_dirty_input`（材料感知表，见 §9.2；原文依据只覆盖相对序/规则后果） |
+| §9.2 材料序判据 | `ai::material_order_follows_original_rank_order`（原文位阶严格同序，不写死数值） |
+| §9.2 军旗不支配 | `ai::flag_material_does_not_dominate_total`（旗材料 < 其余兵种之和） |
+| §9.2 挖雷项口径 | `ai::pst_mine_progress_drives_evaluation`（暗棋抬分/布局不抬分） |
 | §9.3 AI 选着 | `ai::pick_greedy_eat` / `ai_enabled_gate`（贪心/难度/翻棋回退） |
 | §10.2 输入事件迁移 | `ui::menu_to_difficulty` / `difficulty_start_game` / `newgame_outside_rollback` / `gameset_outside_rollback` |
 | §11 事件 | `evt::counter_by_code` / `ev_name_mapping` / `ev_code_values` / `names_73_count_and_key`（7 码 6 名） |

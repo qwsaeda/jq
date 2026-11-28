@@ -281,6 +281,40 @@ fn move_legal(st: &State, from: usize, to: usize, turn: Option<Side>) -> bool {
     rail_path_straight(st, fr, fc, tr, tc)
 }
 
+// ---- 布局限制校验（rulelay「棋子布局限制」三条）----
+/// 布局限制（rulelay 原文：炸弹不能放在第一行 / 地雷只能放在最后两行 / 军旗只能放在大本营）。
+///
+/// 【口径裁决（原文未定义行号基准，此为实现口径）】
+///  - "第一行" = 己方大本营所在行（蓝 row0 / 红 row11）——己方最后的防线；
+///  - "最后两行" = 己方大本营行及其相邻行（蓝 row0/1 / 红 row10/11）。
+///  - "大本营" = `board::is_base`（蓝(0,1)(0,3) / 红(11,1)(11,3)）。
+///
+/// 说明：原版有布阵编辑 + 校验流程（`strings.rs` 的 LEI_ERROR/QI_ERROR/LAY_ERROR），
+/// Rust 侧暂无 SETUP 编辑 API，故此函数用于：① 钉死固定布局合法（回归）；
+/// ② 为将来补布阵编辑提供唯一真值校验入口。
+/// 返回第一个违规的错误文案（与 `strings.rs` 文案一致），合法返回 None。
+pub fn validate_layout(st: &State) -> Option<&'static str> {
+    for (i, c) in st.cells.iter().enumerate() {
+        if c.is_empty() || !side_valid(c.side) {
+            continue;
+        }
+        let row = cell_row(i) as i32;
+        let r = rank_of(c);
+        let back_two = if c.side == crate::state::SIDE_BLUE { row <= 1 } else { row >= 10 };
+        let first_row = if c.side == crate::state::SIDE_BLUE { row == 0 } else { row == 11 };
+        if r == RANK_BOMB && first_row {
+            return Some("炸弹不能放在第一行");
+        }
+        if r == RANK_MINE && !back_two {
+            return Some(crate::strings::LEI_ERROR);
+        }
+        if r == RANK_FLAG && !is_base(cell_row(i) as i32, cell_col(i) as i32) {
+            return Some(crate::strings::QI_ERROR);
+        }
+    }
+    None
+}
+
 // ---- 公开 API ----
 
 /// 当前回合走子合法性（规格 §3）
@@ -446,15 +480,12 @@ pub fn can_flip(st: &State, idx: usize) -> bool {
     if c.is_empty() || c.revealed {
         return false;
     }
-    // ★ ROUND_34（用户"对方两个司令"）：翻子定色。
-    //   颜色**未定**（color_locked=false，热座首翻）：任意暗子可翻——先手翻出第一个子
-    //   后按预设颜色定色（ruleflip「先手玩家翻出第一个棋子后，则确定该玩家持此种颜色的棋子」）。
-    //   颜色**已定**（vs_ai 玩家=蓝/AI=红固定，或热座定色完成）：只翻己方颜色暗子
-    //   （翻对方颜色子归对方，不利且无意义）。
-    if !st.color_locked {
-        return true;
-    }
-    // 己方暗子可翻（回合门）
+    // ★ ROUND_34（用户"对方两个司令"）：暗棋只翻**己方**暗子。
+    //   依据 = ruleflip「两个玩家轮流翻棋，先手玩家翻出第一个棋子后，则确定该玩家持此种颜色的棋子」
+    //   + 固定布局（两半区兵种构成完全相同，各 25 子、各恰 1 司令/1 军旗）。
+    //   半区归属固定（蓝半区=蓝方、蓝半区恰 1 司令；红半区=红方、红半区恰 1 司令）
+    //   → **任一方永不可能拿到两个司令**（旧版"翻到的子归翻子方"才导致一方两司令）。
+    //   只能翻己方暗子：敌方暗子不可触碰（否则等于把敌子翻给自己看 = 信息泄露）。
     c.side == st.turn
 }
 
@@ -464,20 +495,10 @@ pub fn flip(st: &mut State, idx: usize) -> bool {
         return false;
     }
     let c = &mut st.cells[idx];
-    // ★ ROUND_34：预设颜色（红区红/蓝区蓝），翻子只揭示、**不改归属**。
-    //   旧版 `c.side = st.turn` 把翻出的子动态赋给翻子方 → 一方可拿两个司令（BUG）。
-    let real = c.side;
+    // ★ ROUND_34：颜色**预设**（蓝半区=蓝方、红半区=红方），翻子只揭示、**不改归属**。
+    //   旧版 `c.side = st.turn` 把翻出的子动态赋给翻子方 → 一方可拿两个司令（用户实锤）。
     c.revealed = true;
-    if !st.color_locked {
-        // 先手翻出第一个子定色：先手持翻出色，后手为对方色；turn 翻转为**后手颜色**
-        // （先手可能是红或蓝，不能简单 opposite）。
-        st.color_locked = true;
-        // ★ ROUND_34 防御：脏数据 real=UNKNOWN（手动构造/脏档）时不能把 turn 设成
-        //   UNKNOWN（后续 evaluate 里 Side as usize 越界）。回退正常 opposite。
-        st.turn = if real.is_valid() { real.opposite() } else { st.turn.opposite() };
-    } else {
-        st.turn = st.turn.opposite();
-    }
+    st.turn = st.turn.opposite();
     stalemate_after(st); // 翻棋收口（和棋+困毙），不切计步（§4.2）
     true
 }
@@ -500,9 +521,8 @@ pub fn side_stalemated(st: &State, side: Side) -> bool {
         if can_flip_mode
             && !c.is_empty()
             && !c.revealed
-            // ★ ROUND_34：颜色未定（热座首翻）→ 任意暗子可翻；已定 → 只己方色暗子。
-            //   （0xFF 分支留作脏档防御，真实布局暗子已预设色。）
-            && (c.side == SIDE_UNKNOWN || c.side == side || !st.color_locked)
+            // ★ ROUND_34：暗棋只翻己方暗子（与 can_flip 同口径）；0xFF 分支留作脏档防御。
+            && (c.side == SIDE_UNKNOWN || c.side == side)
         {
             return false; // 暗棋未翻己方/未定色子可翻 → 未困毙
         }
@@ -685,7 +705,8 @@ mod tests {
                 can_flip_n += 1;
             }
         }
-        assert!(can_flip_n >= 40, "暗棋开局可翻子数 {}", can_flip_n);
+        // ★ ROUND_34：暗棋只翻**己方**暗子（蓝方 turn=BLUE → 蓝半区可翻，红半区不可翻）
+        assert!(can_flip_n >= 20, "暗棋开局己方可翻子数 {}", can_flip_n);
         // 选中→翻棋链真执行（绕开 android-only 的 G_SEL，验证规则层可达）
         let first = (0..N_CELLS).find(|&i| can_flip(&st, i)).unwrap();
         let mut s = st.clone();
@@ -1065,4 +1086,31 @@ fn base_gate_does_not_peek_hidden_rank() {
             assert!(!s.cells[outside].is_empty(), "被吃的目标格应换成我方子");
         }
     }
+
+    /// ★ ROUND_34：布局限制三条（rulelay 原文）判据——用原版文案常量核对，
+    ///   不写死布局坐标（不变量：默认布局必须合法；三种违规各能被检出）。
+    #[test]
+    fn layout_restrictions_follow_original_text() {
+        let lay = crate::gametest::make_default_layout();
+        assert_eq!(validate_layout(&lay), None, "默认布局须满足三条布局限制");
+        let flip = crate::gametest::make_flip_layout();
+        assert_eq!(validate_layout(&flip), None, "暗棋布局同样须合法");
+
+        // 军旗移出大本营 -> 检出 QI_ERROR
+        let mut bad = lay.clone();
+        bad.cells[cell_index(0, 1)] = Cell::empty();
+        bad.cells[cell_index(4, 1)] = Cell { rank: RANK_FLAG, side: SIDE_RED, revealed: true };
+        assert_eq!(validate_layout(&bad), Some(crate::strings::QI_ERROR), "军旗不在大本营须被拒");
+
+        // 地雷移出后两行 -> 检出 LEI_ERROR
+        let mut bad = lay.clone();
+        bad.cells[cell_index(3, 0)] = Cell { rank: RANK_MINE, side: SIDE_BLUE, revealed: true };
+        assert_eq!(validate_layout(&bad), Some(crate::strings::LEI_ERROR), "地雷不在后两行须被拒");
+
+        // 炸弹放在己方第一行 -> 检出
+        let mut bad = lay.clone();
+        bad.cells[cell_index(0, 0)] = Cell { rank: RANK_BOMB, side: SIDE_BLUE, revealed: true };
+        assert_eq!(validate_layout(&bad), Some("炸弹不能放在第一行"), "炸弹放第一行须被拒");
+    }
+
 }

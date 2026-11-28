@@ -19,15 +19,21 @@ log(){ echo "[rebuild_rust_apk] $*"; }
 [ -d "$RUST" ] || { log "★ src_rs_rust 缺失"; exit 1; }
 [ -d "$DECRS" ] || { log "★ dec_rs 构建树缺失: $DECRS（需 apktool d 解包，包名 com.qwsaeda.junqirs）"; exit 1; }
 
-# ★ ROUND_26 D6-01：rm -f $RSO 在 cargo 锁外删共享 release 产物；与 G1/G2 并发 cargo build/test
-#   同 target 时可在对方链接瞬间删 so → 产物守卫假 FAIL 或注入旧 so。用 flock 串行化整个构建段
-#   （单实例即时获得；并行实例等待，不删对方正在链接的产物）。锁文件在 /tmp（跨进程共享）。
-exec 8>"$WORK/rebuild_rust.lock"
-if ! flock -n 8; then
-  log "★ 另一 rebuild/build 正在进行，等待（flock 串行）..."
-  flock 8
+# ★ ROUND_26 D6-01 / ROUND_35 D1-N1：rm -f $RSO 在 cargo 锁外删共享 release 产物；
+#   与 G1/G2 并发 cargo build/test 同 target 时可在对方链接瞬间删 so → 产物守卫假 FAIL。
+#   用 flock 串行化整个构建段。
+#
+# ★ ROUND_35 死锁根治（G4 超时 40 分钟实证）：旧版 `exec 8>lock; flock 8` 的锁 fd 8
+#   会被脚本内启动的 **adb fork-server 继承**（daemon 化继承父 fd）→ 锁永不释放 →
+#   后续 rebuild 在 flock 8 上无限死等。改用 **外层 flock self-reexec**：
+#   锁由外层 `flock` 进程持有，脚本主体（及其 adb 子进程）不持有锁 fd，
+#   故 adb daemon 继承不到 → 锁在脚本退出时释放。
+LOCK_FILE="$WORK/rebuild_rust.lock"
+if [ "${JQ_RUST_LOCKED:-}" != "1" ]; then
+  mkdir -p "$WORK"
+  exec flock -w 300 "$LOCK_FILE" env JQ_RUST_LOCKED=1 bash "$0" "$@"
 fi
-log "已获构建锁（flock 8）"
+log "已获构建锁（外层 flock self-reexec）"
 
 # [0/6] 交叉编译 Rust so（arm64 cdylib，14 JNI 符号）
 log "=== [0/6] 交叉编译 Rust so（aarch64-linux-android）==="

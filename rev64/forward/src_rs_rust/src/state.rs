@@ -214,17 +214,6 @@ pub struct State {
     /// ★ ROUND_12 D3-N1 注释更正：旧注释"开局快照语义"与 SPEC §2 相反——cfg 是 UI 层改开关
     ///   即写的【实时全局值】（规则引擎读当前值），不是开局快照；快照回滚由 Ui::cfg_snap 负责。
     pub cfg: [u8; 5],
-    /// ★ ROUND_34（用户"对方出现两个司令"真 bug）：暗棋翻子定色状态锁。
-    ///
-    ///   false = 颜色**未定**（热座双人：先手翻出第一个子后定色，之后锁定）。
-    ///   true  = 颜色**已定**（vs_ai：玩家=蓝 / AI=红 固定；或热座首翻定色完成）。
-    ///
-    ///   旧版暗棋无"预设颜色/定色"概念——`flip()` 把翻出的子动态赋给翻子方
-    ///   （`c.side = st.turn`），违反 ruleflip 原文「先手玩家翻出第一个棋子后，
-    ///   则确定该玩家持此种颜色的棋子」。后果：一方可翻到红区司令 + 蓝区司令，
-    ///   两个司令归同一方（用户实锤）。颜色应是**预设**的（红区红/蓝区蓝），
-    ///   翻子只揭示，不改变归属。
-    pub color_locked: bool,
     /// wgpu 出屏初始化标记（OnUpdate 首次 create_wgpu_device 后置 true）
     pub wgpu_init_done: bool,
     /// wgpu device 诊断日志只打一次
@@ -258,8 +247,6 @@ impl State {
             mode: MODE_FLIP,
             // 规则开关默认全开（对齐原版：和棋/大本营/吃雷/吃旗/暗棋门槛）
             cfg: [1, 1, 1, 1, 1],
-            // ★ ROUND_34：颜色未定（热座首翻定色）。vs_ai 开局由 jni 置 true（玩家=蓝/AI=红固定）。
-            color_locked: false,
             wgpu_init_done: false,
             wgpu_log_done: false,
         }
