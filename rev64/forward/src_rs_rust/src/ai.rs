@@ -332,8 +332,13 @@ pub fn ai_score(src_rank: i32, dst_rank: i32, dst_revealed: bool) -> Option<i32>
     }
     // 有目标子（已翻开）
     let dr = rank_norm(dst_rank);
-    // 军旗：扛旗即胜（任何可及子，含炸弹——炸弹撞旗同归但攻方胜）
+    // 军旗：扛旗即胜（普通子扛旗）
+    // ★ ROUND_39（用户裁决 R-04）：**旗不允许被撞毁** —— 炸弹撞旗是非法着法，
+    //   ai_score 不给胜分（返回 None → ai_pick 跳过该候选）。
     if dr == RANK_FLAG.0 as i32 {
+        if r == RANK_BOMB.0 as i32 {
+            return None; // 炸弹不可撞旗（非法着法，评分层也不推荐）
+        }
         return Some(5000);
     }
     if dr == RANK_MINE.0 as i32 {
@@ -1348,8 +1353,8 @@ mod tests {
         assert_eq!(ai_score(3, 8, false), Some(2), "暗棋未翻暗子不透视");
         assert_eq!(ai_score(6, 6, false), Some(2), "暗棋未翻同级不透视");
         assert_eq!(ai_score(RANK_BOMB.0 as i32, 8, false), Some(2), "暗棋未翻炸弹不透视");
-        // 炸弹撞旗（dr==FLAG → 5000 扛旗即胜档）
-        assert_eq!(ai_score(RANK_BOMB.0 as i32, RANK_FLAG.0 as i32, true), Some(5000), "炸弹撞旗=扛旗即胜 5000");
+        // ★ ROUND_39（用户裁决 R-04）：炸弹撞旗不允许 → ai_score=None
+        assert_eq!(ai_score(RANK_BOMB.0 as i32, RANK_FLAG.0 as i32, true), None, "炸弹撞旗非法（旗不可被撞毁）");
     }
 
     // 规格 §9.2 脏输入哨兵

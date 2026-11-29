@@ -8581,3 +8581,29 @@ R-02 未翻大本营暗子 / R-07 同级互杀 / R-09 翻棋计步 —— 原文
 ### 验证
 155 lib + 11 探针 + 7+7+1+2+8 全绿；clippy -D warnings 0 警；spec_trace 双向一致（✅47）；
 rail_probe --check 0 差异；hash 三处一致。
+
+
+## ★ ROUND_39（2026-11-29）用户裁决"旗被撞毁→不允许撞"→ R-04 落地
+
+用户明确裁决（覆盖原文歧义）：**军旗不可被炸弹撞毁**。按 SDD：先改规格裁决 → 改实现 → 判据 → 门禁。
+
+### 三处实现改动
+1. `move_legal`：已翻明军旗 + 攻击方是炸弹 → 拒（非法着法），try_move 不改盘。
+2. `try_move` 炸弹分支：删除旧"撞旗→双方消失+攻方胜"整段；并对**暗棋未翻暗旗**
+   做结算裁决——move_legal 不透视故放行撞暗子，但结算时若真 rank 为军旗：
+   **炸弹消失、军旗保留**（不双清、不判胜、不泄露预知信息）。
+3. `ai_score`：炸弹撞已翻旗 → None（评分层不推荐该非法着法）；普通子扛旗仍 5000。
+
+### 判据
+- `rules::bomb_cannot_destroy_flag`：move_legal 拒 + try_move Err + 不改盘 + 普通子扛旗仍合法。
+- `rules::bomb_vs_hidden_flag_keeps_flag`：暗棋未翻暗旗被撞 → 炸弹消失、旗保留。
+- `ai_score(bomb, flag, true) == None`（score_table 内）。
+- rprobe `b3_bomb_vs_flag` 从"撞旗胜"改为"撞旗非法"。
+
+### 待裁决收敛
+R-04 从台账移除（已裁决）。剩 R-02（未翻大本营暗子）/R-07（同级互杀）/R-09（翻棋计步）
+原文确实无定义或产品口径，保持登记不擅自实现（SDD 硬规则第 3 条）。
+
+### 验证
+156 lib + 11 探针 + 7+7+1+2+8 全绿；clippy -D warnings 0 警；spec_trace 双向一致；
+rail_probe --check 0 差异；hash 三处一致。

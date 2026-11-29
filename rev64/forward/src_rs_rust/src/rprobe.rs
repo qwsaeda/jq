@@ -116,7 +116,7 @@ mod tests {
         assert!(cm, "B2 暗棋工兵可吃雷");
     }
 
-    // B3：炸弹撞旗 → try_move 终局（EV_BOMB + winner 蓝 + stage OVER）
+    // B3：★ ROUND_39（用户裁决 R-04）旗不可被撞毁 —— 炸弹撞旗非法
     #[test]
     fn b3_bomb_vs_flag() {
         let mut st = State::new();
@@ -125,10 +125,10 @@ mod tests {
         probe_put(&mut st, 5, 0, 10, SIDE_BLUE, true);
         probe_put(&mut st, 5, 1, 12, SIDE_RED, true);
         st.cells[cell_index(5, 1)] = Cell { rank: Rank(probe_red_rank(12)), side: SIDE_RED, revealed: true };
-        let ev = rules::try_move(&mut st, cell_index(5, 0), cell_index(5, 1)).unwrap();
-        assert_eq!(ev, Ev::Bomb, "B3 炸弹撞旗=EV_BOMB");
-        assert_eq!(st.winner, Winner::Blue, "蓝方扛旗胜");
-        assert_eq!(st.stage, Stage::Over, "终局");
+        assert!(!rules::can_move(&st, cell_index(5, 0), cell_index(5, 1)),
+                "B3 炸弹撞旗非法（旗不可被撞毁）");
+        assert!(rules::try_move(&mut st, cell_index(5, 0), cell_index(5, 1)).is_err(),
+                "B3 非法着法应 Err");
     }
 
     // B4：普通子吃旗（cfg3 开）→ EV_FLAG + 终局

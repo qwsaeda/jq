@@ -220,6 +220,14 @@ fn move_legal(st: &State, from: usize, to: usize, turn: Option<Side>) -> bool {
     if !dst.is_empty() && dst.side == me {
         return false;
     }
+    // ★ ROUND_39（用户裁决 R-04）：**旗不允许被撞毁** —— 炸弹撞军旗为非法着法。
+    //   用户 2026-11-29 明确裁决：军旗不可被炸弹撞毁（覆盖原文"包括军旗"歧义）。
+    //   已翻明的军旗：sr==炸弹 直接拒；工兵/其它子扛旗不受影响（cfg3 门在 try_move）。
+    //   未翻暗旗：暗棋下不透视其真 rank（info-leak 契约），撞上去按现有规则结算——
+    //   但 try_move 炸弹分支已不再"撞旗判胜"，暗旗若真为旗则由下面 try_move 处理。
+    if sr == RANK_BOMB && !dst.is_empty() && dst.revealed && rank_of(dst) == RANK_FLAG {
+        return false;
+    }
     // 行营安全岛：敌方子不能吃行营中子（空行营可一步进入）
     let tr = cell_row(to) as i32;
     let tc = cell_col(to) as i32;
@@ -396,27 +404,20 @@ pub fn try_move(st: &mut State, from: usize, to: usize) -> Result<Ev, MoveError>
         st.moves_since_eat += 1;
         Ev::Move
     } else if sr == RANK_BOMB || dr == RANK_BOMB {
-        // 炸弹同归（含炸弹撞旗）—— RRULE-001：不再读 dst_side（见下方裁定注释）
+        // 炸弹同归 —— RRULE-001：不再读 dst_side（见下方裁定注释）
+        // ★ ROUND_39（用户裁决 R-04）：**旗不允许被撞毁** ——
+        //   ① 已翻明军旗在 move_legal 已被拒（非法着法），不会走到这里；
+        //   ② 暗棋**未翻暗旗**：move_legal 不透视（info-leak 契约）故放行，但结算时
+        //      若真 rank 是军旗 → **炸弹消失、军旗保留**（旗不可被撞毁），
+        //      不双清、不判胜。玩家撞到暗旗才会发现，不泄露预知信息。
         st.cells[from] = Cell::empty();
+        if dr == RANK_FLAG && !dst_cell.revealed {
+            // 未翻暗旗被炸弹撞：旗保留在 to
+            st.moves_since_eat = 0;
+            return Ok(Ev::Bomb);
+        }
         st.cells[to] = Cell::empty();
         st.moves_since_eat = 0;
-        // ★ 炸弹撞旗（依据 = rulelay 原文「炸弹与任何棋子相遇时，双方都消失，包括军旗」
-        //   +「任何棋子都能扛军旗」）：
-        //   炸弹与军旗相遇 → 双方消失 + 攻方胜（撞旗即胜），不受 cfg3「吃军旗」开关约束
-        //   （cfg3 管的是普通子扛旗，不是炸弹撞旗）。
-        //   旧 `side_valid(dst_side)` 守卫在暗棋未翻军旗(side=0xFF)恒假 → 漏判胜 = 真 bug。
-        //   （暗棋 cfg4=1 下炸弹撞旗本就不可达——move_legal 仅放工兵攻击雷/旗；
-        //     cfg4=0 下可达，此时应判胜。）
-        if dr == RANK_FLAG {
-            // ★ ROUND_13 D5-N1：炸弹撞旗零守卫修复——对齐 on_draw/on_flag_capture 双守卫。
-            //   move_legal 正常路径已挡终局后走子，但脏档 stage=Play+winner 已决时
-            //   若无 winner 守卫会被炸旗覆盖已决胜负。
-            if st.stage == Stage::Play && matches!(st.winner, Winner::None) {
-                st.winner = winner_from_side(me);
-                st.stage = Stage::Over;
-                st.total_moves += 1;
-            }
-        }
         Ev::Bomb
     } else if dr == RANK_FLAG {
         // 吃旗
@@ -947,22 +948,24 @@ fn base_gate_does_not_peek_hidden_rank() {
         assert!(s.cells[25].is_empty() && s.cells[30].is_empty());
     }
 
-    // §3.2 C-04 炸弹撞军旗（rulelay 明写「炸弹与任何棋子相遇时，双方都消失，**包括军旗**」）
+    // ★ ROUND_39（用户裁决 R-04）：旗不允许被撞毁 —— 炸弹撞军旗为非法着法。
     #[test]
-    fn bomb_vs_flag_both_removed() {
+    fn bomb_cannot_destroy_flag() {
         let mut s = State::new();
         s.mode = MODE_LAY;
-        s.cfg[4] = 0; // 明棋：不限兵种扛旗
+        s.cfg[4] = 0; // 明棋
         s.cfg[3] = 1;
         s.cells[25] = Cell { rank: RANK_BOMB, side: SIDE_BLUE, revealed: true };
         s.cells[30] = Cell { rank: RANK_FLAG, side: SIDE_RED, revealed: true };
         s.turn = SIDE_BLUE;
-        let ev = try_move(&mut s, 25, 30).unwrap();
-        assert_eq!(ev, Ev::Bomb, "炸弹撞军旗 = EV_BOMB（双方消失）");
-        assert!(s.cells[25].is_empty(), "炸弹与军旗同归于尽（两格皆清）");
-        assert!(s.cells[30].is_empty(), "军旗被撞消失");
-        // 攻方与旗同归于尽 → 攻方亦不能存活；胜负按原文「军旗被扛判负」口径见 SPEC_RULES R-04
-        //   （撞旗是否等同"被扛"待裁决），此处只钉死"双方消失"这一条原文事实。
+        // ① move_legal 拒炸旗
+        assert!(!can_move(&s, 25, 30), "炸弹撞军旗必须被拒（旗不可被撞毁）");
+        assert!(try_move(&mut s, 25, 30).is_err(), "非法着法 try_move 必须 Err");
+        // ② 双方子仍在（旗未被毁）
+        assert!(!s.cells[25].is_empty() && !s.cells[30].is_empty(), "拒着法不改盘");
+        // ③ 普通子扛旗不受影响
+        s.cells[25] = Cell { rank: Rank(3), side: SIDE_BLUE, revealed: true };
+        assert!(can_move(&s, 25, 30), "普通子扛旗仍合法");
     }
 
     // §4.1 吃旗胜（cfg3 开：扛旗即胜，stage=Over）
@@ -1036,6 +1039,24 @@ fn base_gate_does_not_peek_hidden_rank() {
         assert!(!side_has_normal(&s, SIDE_RED), "红无普通子");
         stalemate_after(&mut s);
         assert_eq!(s.winner, Winner::Draw, "双方无普通子=和棋");
+    }
+
+    // ★ ROUND_39（用户裁决 R-04）：未翻暗旗被炸弹撞 → 炸弹消失、旗保留（旗不可撞毁）
+    #[test]
+    fn bomb_vs_hidden_flag_keeps_flag() {
+        let mut s = State::new();
+        s.mode = MODE_FLIP;
+        s.cfg = [1, 1, 1, 1, 1];
+        for c in s.cells.iter_mut() { *c = Cell::empty(); }
+        s.cells[25] = Cell { rank: RANK_BOMB, side: SIDE_BLUE, revealed: true };
+        // 红区未翻暗旗（暗棋 raw rank，未翻 → move_legal 不透视故放行）
+        s.cells[30] = Cell { rank: RANK_FLAG, side: SIDE_RED, revealed: false };
+        s.turn = SIDE_BLUE;
+        assert!(can_move(&s, 25, 30), "暗棋未翻暗子可撞（move_legal 不透视）");
+        let ev = try_move(&mut s, 25, 30).unwrap();
+        assert_eq!(ev, Ev::Bomb, "撞暗旗事件仍为 EV_BOMB");
+        assert!(s.cells[25].is_empty(), "炸弹消失");
+        assert_eq!(rank_of(&s.cells[30]), RANK_FLAG, "★ 军旗保留（不可被撞毁）");
     }
 
     // ★ ROUND_37 R-10 判据：原文条款顺序 = 胜负句在和棋句之前
