@@ -48,6 +48,12 @@ fn walkable(st: &State, row: i32, col: i32) -> bool {
 }
 
 /// 工兵铁路滑行（可拐弯，BFS 铁路网）
+///
+/// ★ ROUND_36（SDD）：BFS 的**邻接判定改为按铁路边**（`board::rail_edge_v` / `rail_edge_h`），
+///   不再按"相邻格是否 is_rail"隐式连通 —— 原实现会把 col2 的上下半区、col0/4 的
+///   row0↔1 与 row10↔11 段误连成铁路（这些段原版是单细线公路）。
+///   原文：「工兵可在铁路线上任意行走，其它棋子在铁路线上只能直走，不能转弯」
+///   → 工兵沿**真实铁路边**网络拐弯，非工兵只能沿一条直线。
 fn rail_path_engineer(st: &State, fr: i32, fc: i32, tr: i32, tc: i32) -> bool {
     // 目标格自身须可走（可通行 or 可吃子）；滑行终点须为空格（规格 §3：工兵滑行不吃子）
     if !is_rail(tr, tc) {
@@ -84,6 +90,17 @@ fn rail_path_engineer(st: &State, fr: i32, fc: i32, tr: i32, tc: i32) -> bool {
             if !(0..12).contains(&nr) || !(0..5).contains(&nc) {
                 continue;
             }
+            // ★ ROUND_36：该方向上 (r,c)→(nr,nc) 必须是**真实铁路边**
+            //   （横边或竖边）——按"相邻格是否 is_rail"隐式连通会把 col2 上下半区等
+            //   原版公路段误连成铁路。
+            let edge_ok = if dr == 0 {
+                crate::board::rail_edge_h(r, c.min(nc))
+            } else {
+                crate::board::rail_edge_v(r.min(nr), c)
+            };
+            if !edge_ok {
+                continue; // 非铁路边 → 只能走一步公路，不能滑行/拐弯
+            }
             if visited.contains(&(nr, nc)) || !is_rail(nr, nc) {
                 continue;
             }
@@ -102,8 +119,13 @@ fn rail_path_engineer(st: &State, fr: i32, fc: i32, tr: i32, tc: i32) -> bool {
     false
 }
 
-/// 非工兵沿铁路直走（不拐弯）——2026-11-25 架构重写：方向线归属由 board::is_rail 统一给出，
-///   不再手写 row∈{0,5,6,11}/col==2（那是旧错误拓扑，漏 col0/4、漏 row1/10、错含 row0/11）。
+/// 非工兵沿铁路直走（不拐弯）——2026-11-25 架构重写 + 2026-11-28（ROUND_36）按**段**修正。
+///
+/// 依据 = SPEC_RULES §1.2 像素实测真值：
+///   - 横向铁路边：row 1/5/6/10 的相邻列对；
+///   - 纵向铁路边：**仅 col0/col4** 的 row1↔2 … row4↔5 与 row6↔7 … row9↔10；
+///     row0↔1、row5↔6（中缝）、row10↔11 **不是**铁路竖边。
+///   - **col2 不是纵向铁路**（旧实现按"整列"判定 → 非工兵可在 col2 竖直滑行，原版不允许）。
 fn rail_path_straight(st: &State, fr: i32, fc: i32, tr: i32, tc: i32) -> bool {
     if fr != tr && fc != tc {
         return false; // 必须同行或同列
@@ -111,17 +133,28 @@ fn rail_path_straight(st: &State, fr: i32, fc: i32, tr: i32, tc: i32) -> bool {
     if !is_rail(fr, fc) || !is_rail(tr, tc) {
         return false;
     }
-    // 中间格须可通行（空格），且每一格须在铁路线上（is_rail 统一真值）。
-    let sr = if tr > fr { 1 } else if tr < fr { -1 } else { 0 };
-    let sc = if tc > fc { 1 } else if tc < fc { -1 } else { 0 };
-    let mut r = fr + sr;
-    let mut c = fc + sc;
-    while r != tr || c != tc {
-        if !is_rail(r, c) || !walkable(st, r, c) {
-            return false; // 中途非铁路（行营/大本营/细线格）或有子 → 阻断
+    // 竖向：逐段判定该段是否为铁路竖边 + 中途格须可通行（不能穿子）
+    if fr != tr {
+        let (lo, hi) = if fr < tr { (fr, tr) } else { (tr, fr) };
+        for r in lo..hi {
+            if !crate::board::rail_edge_v(r, fc) {
+                return false; // 该段非铁路竖边 → 一步公路，不能滑行
+            }
+            if r > lo && !walkable(st, r, fc) {
+                return false; // 中途有子 → 阻断
+            }
         }
-        r += sr;
-        c += sc;
+        return true;
+    }
+    // 横向：逐段判定该段是否为铁路横边 + 中途格须可通行
+    let (lo, hi) = if fc < tc { (fc, tc) } else { (tc, fc) };
+    for c in lo..hi {
+        if !crate::board::rail_edge_h(fr, c) {
+            return false; // 该段非铁路横边 → 一步公路
+        }
+        if c > lo && !walkable(st, fr, c) {
+            return false; // 中途有子 → 阻断
+        }
     }
     true
 }
@@ -884,6 +917,24 @@ fn base_gate_does_not_peek_hidden_rank() {
         let ev = try_move(&mut s, 25, 30).unwrap();
         assert_eq!(ev, Ev::Bomb, "炸弹同归 = EV_BOMB");
         assert!(s.cells[25].is_empty() && s.cells[30].is_empty());
+    }
+
+    // §3.2 C-04 炸弹撞军旗（rulelay 明写「炸弹与任何棋子相遇时，双方都消失，**包括军旗**」）
+    #[test]
+    fn bomb_vs_flag_both_removed() {
+        let mut s = State::new();
+        s.mode = MODE_LAY;
+        s.cfg[4] = 0; // 明棋：不限兵种扛旗
+        s.cfg[3] = 1;
+        s.cells[25] = Cell { rank: RANK_BOMB, side: SIDE_BLUE, revealed: true };
+        s.cells[30] = Cell { rank: RANK_FLAG, side: SIDE_RED, revealed: true };
+        s.turn = SIDE_BLUE;
+        let ev = try_move(&mut s, 25, 30).unwrap();
+        assert_eq!(ev, Ev::Bomb, "炸弹撞军旗 = EV_BOMB（双方消失）");
+        assert!(s.cells[25].is_empty(), "炸弹与军旗同归于尽（两格皆清）");
+        assert!(s.cells[30].is_empty(), "军旗被撞消失");
+        // 攻方与旗同归于尽 → 攻方亦不能存活；胜负按原文「军旗被扛判负」口径见 SPEC_RULES R-04
+        //   （撞旗是否等同"被扛"待裁决），此处只钉死"双方消失"这一条原文事实。
     }
 
     // §4.1 吃旗胜（cfg3 开：扛旗即胜，stage=Over）

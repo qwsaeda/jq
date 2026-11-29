@@ -177,17 +177,34 @@
 | 雷/旗攻击 | 明棋任意子可扛旗 | cfg4 下仅工兵（雷无门槛，旗需挖满 3 雷） |
 | 大本营安全岛 | 不适用 | 敌方不可吃大本营内普通子（雷/旗例外） |
 
-### 5.3 开局初始化（30 字节布局 → 初始 jq_state，对齐 C layout.c:43-97/214-238）
+### 5.3 开局初始化（30 字节布局 → 初始 state）
 输入 30 字节布局（蓝方 15 字节 × 镜像红方 15 字节），产出：
 - **明棋 LAY**：全 60 格按布局镜像落子；蓝方 rank 原值（1-12），红方 rank+0xc（编码域 13-24）；非空格 `revealed=1`；`side` 蓝=0/红=1；`turn=BLUE(0), stage=PLAY, winner=NONE, mode=LAY`；`moves_since_eat=total_moves=0, mines_cleared=[0,0], pieces_left=[0,0]`
-- **暗棋 FLIP**：同几何镜像；**双方 `side=SIDE_UNKNOWN(0xFF)`**（先手翻子定色，非开局预分配）；rank 用蓝方原值（暗棋红方不 +0xc，统一 raw 编码）；非空格 `revealed=0`；`turn=BLUE(0), mode=FLIP`
-- 0xFF 未定色：暗棋开局全子 side=0xFF，首翻定色（翻子方归 side，见 §5.2/§9.3 翻棋候选）
+- **暗棋 FLIP**：同几何镜像；**双方 `side` 按半区预设**（蓝半区 row0-5 = `SIDE_BLUE`，红半区 row6-11 = `SIDE_RED`）；rank 统一用 raw 编码（暗棋红方不 +0xc）；非空格 `revealed=0`；`turn=BLUE(0), mode=FLIP`
+- ★ ROUND_34 语义修正（旧版"全 0xFF + 首翻定色"已废）：
+  - 依据 = ruleflip 原文「两个玩家轮流翻棋，先手玩家翻出第一个棋子后，则确定该玩家持此种颜色的棋子」
+    ＋ 固定布局事实（两半区兵种构成完全相同：各 25 子、各恰 1 司令 / 1 军旗 / 3 地雷 / 2 炸弹 / 3 工兵）。
+  - 颜色**按半区预设**，翻子只**揭示**、**不改归属**；因此**任一方永不可能拿到两个司令**
+    （每半区恰 1 司令）——旧版"翻到的子归翻子方"正是用户实锤"对方两个司令"的根因。
+  - **只翻己方暗子**（`can_flip` 要求 `c.side == st.turn`）：翻对方暗子 = 把敌子翻给自己看 = 信息泄露。
+
+### 5.4 布局限制（rulelay「棋子布局限制」三条）
+- **炸弹不能放在第一行** —— "第一行" = 己方大本营所在行（蓝 row0 / 红 row11）。
+- **地雷只能放在最后两行** —— "最后两行" = 己方大本营行及其相邻行（蓝 row0-1 / 红 row10-11）。
+- **军旗只能放在大本营** —— 大本营 = `board::is_base`（蓝(0,1)(0,3) / 红(11,1)(11,3)）。
+- 实现入口：`rules::validate_layout(st) -> Option<&'static str>`（返回首个违规的原版文案，
+  合法返回 `None`）；文案常量取自 `strings.rs`（`LEI_ERROR` / `QI_ERROR`，原版布阵校验用）。
+- 说明：原版有布阵编辑 + 校验流程（`strings.rs` 存有 `LEI_ERROR`/`QI_ERROR`/`LAY_ERROR`），
+  Rust 侧暂无 SETUP 编辑 API，故该函数当前用于**钉死固定布局合法**（回归判据）
+  并为将来补布阵编辑预留唯一真值校验入口。
 
 ### 5.2 困毙 vs 可翻 集合分层（原版设计）
 - ★ ROUND_20 P2 修正（消除 softlock）：暗棋 MODE_FLIP 下**所有背面子（含军旗/地雷）均可翻**
-  ——依据 ruleflip 原文「两个玩家轮流翻棋…翻出第一个棋子定色」，暗棋开局全背面不知哪个是军旗，
+  ——依据 ruleflip 原文「两个玩家轮流翻棋…」，暗棋开局全背面不知哪个是军旗，
   必须都能翻。旧版"军旗不可翻"从明棋误继承，与困毙扫描（军旗算可翻）矛盾 → 仅剩暗军旗时
   `can_flip=false` + 不判困毙 + AI 无着 = softlock（子代理 Probe C 实证），已删除该限制。
+- ★ ROUND_34 追加：可翻集合额外受**归属门**约束——只翻**己方**暗子（`c.side == st.turn`），
+  对方暗子不可触碰（翻它 = 信息泄露）。困毙扫描的"可翻集合"用同一口径（§5.2 集合 = can_flip 集合）。
 - `can_flip`：暗棋下军旗/地雷**均可翻**（只排已翻开/空格）
 - 困毙"可翻"扫描 = can_flip 集合（所有未翻己方/0xFF 子）——ROUND_21 P1：删旧 `cn != RANK_MINE`，
   使仅剩暗地雷时不再误判困毙（曾 can_flip=true 却判困毙→提前终局，Probe B2/B3 实证）。
@@ -370,20 +387,30 @@
 
 | 规格条目 | Rust 测试锚点（真实函数名） |
 |---|---|
+| §0 数据模型 | `state::rank_of_red_encoded` / `save::rank_domain_is_side_aware` |
+| §1.1 棋子等级 | `ai::material_order_follows_original_rank_order`（材料序须与原文位阶严格同序） |
+| §2 规则开关 | `rules::flip_0xff_fix_side` / `ai::pst_mine_progress_drives_evaluation`（开关+模式影响评分口径） |
 | §3 走子合法性 | `rules::move_legal_adjacent` / `move_legal_turn_gate`（相邻/回合门） |
-| §4 结算 | `rules::settle_eat` / `settle_tie` / `settle_bomb` / `settle_mine_dead_mse_unchanged` / `settle_normal_dead_mse_zero` |
+| §4 结算 | `rules::settle_eat` / `settle_tie` / `settle_bomb` / `bomb_vs_flag_both_removed` / `settle_mine_dead_mse_unchanged` / `settle_normal_dead_mse_zero` |
 | §4.1 终局优先级 | `rules::flag_capture_win` / `draw_no_normal` / `stalemate_no_moves`（吃旗>和>困毙） |
+| §4.2 计步真值表 | `rules::settle_*`（各分支 mse/total/turn/收口 真值，同上 §4） |
+| §4.3 回合流转 | `rules::move_legal_turn_gate`（回合门 = turn 切分派） |
+| §5 翻棋（暗棋） | `rules::flip_0xff_fix_side` / `flip_flag_allowed_in_dark`（暗棋翻子语义：只翻己方暗子、揭示不改归属） |
+| §5.1 明暗棋差异 | `ai::pst_mine_progress_drives_evaluation`（挖雷项仅暗棋）/ `rules::flip_flag_allowed_in_dark` |
 | §5.2 可翻分层 | `rules::flip_0xff_fix_side` / `flip_flag_allowed_in_dark` / `touch_select_dark_chess_first_flip` |
+| §5.3 开局初始化 | `gametest::flip_layout_all_unknown` / `ui::difficulty_flip_inits_dark_board`（明棋/暗棋初态 + 半区预设色） |
+| §5.4 布局限制 | `rules::layout_restrictions_follow_original_text`（炸弹/地雷/军旗三条） |
 | §6 悔棋 | `state::undo_roundtrip` / `save::undo_replay_cursor_sync` |
 | §7 复盘 | `save::replay_rewind_mingqi` / `dark_game_replay_with_flip_step` / `real_move_sequence_record_rewind` |
 | §8 存档 | `save::sjg_domain_check` / `sjg_cells_domain` / `sjg_count_clamp` / `full_state_roundtrip` / `corrupt_save_rejected_or_purified` |
-| §0 数据模型 | `state::rank_of_red_encoded` / `save::rank_domain_is_side_aware` |
-| §4.2 计步真值表 | `rules::settle_*`（各分支 mse/total/turn/收口 真值，同上 §4） |
-| §5.3 开局初始化 | `rules::setup_ming` / `ui::difficulty_flip_inits_dark_board`（明棋/暗棋初态 + 0xFF） |
+| §9.1 决策模型 | `ai::pick_greedy_eat`（贪心选着） |
 | §9.2 AI 评分 | `ai::score_table` / `score_dirty_input`（材料感知表，见 §9.2；原文依据只覆盖相对序/规则后果） |
 | §9.2 材料序判据 | `ai::material_order_follows_original_rank_order`（原文位阶严格同序，不写死数值） |
 | §9.2 军旗不支配 | `ai::flag_material_does_not_dominate_total`（旗材料 < 其余兵种之和） |
 | §9.2 挖雷项口径 | `ai::pst_mine_progress_drives_evaluation`（暗棋抬分/布局不抬分） |
 | §9.3 AI 选着 | `ai::pick_greedy_eat` / `ai_enabled_gate`（贪心/难度/翻棋回退） |
+| §9.3 4 档难度 | `ai::level4_budget_exceeds_level3`（原版 4 档：好友区预算 > 高级区） |
+| §9.4 AI 介入门控 | `ai::ai_enabled_gate`（仅 AI 方+PLAY+vs_ai 介入） |
+| §10.1 面板外取消 | `ui::outside_panel_detect` / `newgame_outside_rollback` / `gameset_outside_rollback` |
 | §10.2 输入事件迁移 | `ui::menu_to_difficulty` / `difficulty_start_game` / `newgame_outside_rollback` / `gameset_outside_rollback` |
 | §11 事件 | `evt::counter_by_code` / `ev_name_mapping` / `ev_code_values` / `names_73_count_and_key`（7 码 6 名） |

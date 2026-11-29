@@ -22,21 +22,65 @@ pub fn is_base(row: i32, col: i32) -> bool {
     (row == 0 || row == 11) && (col == 1 || col == 3)
 }
 
-/// ★ 2026-11-25 架构级重写（用户指正"修补问题而非整体规则设计"）：
-///   铁路拓扑不再手写散落常量，而是以【原版棋盘底图 d095_aligned.png 实测】为唯一真值。
-///   实测（像素扫描黑白虚线）：纵铁路 = col 0/2/4 三条贯穿线；横铁路 = row 1/5/6/10 四条整行；
-///   row0/row11 是大本营细线行（非铁路）；行营/大本营不在铁路上。
-///   旧实现 `col==2 || row==0/5/6/11` 漏 col0/4、漏 row1/10、错把 row0/11 当铁路——
-///   导致 col0/4/row1/10 上的子"直线只能一步走"（认知到的 bug 根源）。
-///   行营/大本营判定沿用 is_camp/is_base，此处只管铁路 membership。
+/// ★ 2026-11-25 架构级重写 + 2026-11-28（ROUND_36 SDD）像素实测修正：
+///   铁路拓扑**不再手写散落常量**，唯一真值 = 原版运行时棋盘底图
+///   `assets/board_bg.png`（= 原版 pak datax_177 的无损 PNG 重编码）的像素实测，
+///   规格见 `docs_rs/SPEC_RULES.md §1.2`（可复现：`tools/board_rail_probe.py`）。
+///
+/// 实测真值（判据 = 粗黑/双线轨道 vs 单细线）：
+///   横向铁路 = row 1 / 5 / 6 / 10（双线轨道，暗带 2 条）
+///   纵向铁路 = col 0 / 4 的 row1..row5 与 row6..row10 段（14px 粗黑）
+///               （row0↔1、row10↔11 段是单线公路，不互通）
+///   col 1 / 2 / 3 **全高均为单细线** → col2 不是纵向铁路
+///
+/// ★ 旧实现的历史错误（ROUND_36 更正）：旧版声明 `col==0||col==2||col==4` 为纵铁路、
+///   且 row0/row11 因 col∈{0,2,4} 被误判为铁路——那是**取错图**导致的
+///   （当时测的是 `spak_res/d095_aligned.png`，其行距 63px ≠ 运行时 71px，
+///   按 71px 采样会错位打到别的元素）。后果：非工兵可在 col2 竖直滑行（原版不允许）、
+///   且大本营行的子被当成在铁路上。
+///   行营/大本营判定沿用 is_camp/is_base，不属铁路。
 pub fn is_rail(row: i32, col: i32) -> bool {
     if row < 0 || row >= BOARD_ROWS as i32 || col < 0 || col >= BOARD_COLS as i32 {
         return false;
     }
     if is_camp(row, col) || is_base(row, col) {
+        return false; // 行营/大本营不在铁路上
+    }
+    // 横向铁路：row 1/5/6/10 整行
+    if matches!(row, 1 | 5 | 6 | 10) {
+        return true;
+    }
+    // 纵向铁路：col 0/4 的 row1..5 与 row6..10（不含 row0/11 两端段）
+    if (col == 0 || col == 4) && ((1..=5).contains(&row) || (6..=10).contains(&row)) {
+        return true;
+    }
+    false
+}
+
+/// 纵向铁路边：格 (row,col) 与 (row+1,col) 之间是否为铁路竖边。
+///
+/// 真值（SPEC_RULES §1.2）：仅 col0/col4 的 row1↔2 … row4↔5 与 row6↔7 … row9↔10
+/// 为铁路竖边；row0↔1、row5↔6（中缝）、row10↔11 为公路。
+/// 中缝（row5↔row6）不是铁路 —— 原版两半区之间靠**横铁路 row5/row6** 联络。
+pub fn rail_edge_v(row: i32, col: i32) -> bool {
+    if row < 0 || row >= BOARD_ROWS as i32 - 1 || col < 0 || col >= BOARD_COLS as i32 {
         return false;
     }
-    col == 0 || col == 2 || col == 4 || row == 1 || row == 5 || row == 6 || row == 10
+    if col != 0 && col != 4 {
+        return false;
+    }
+    // 竖边段：1↔2,2↔3,3↔4,4↔5 与 6↔7,7↔8,8↔9,9↔10
+    matches!(row, 1 | 2 | 3 | 4 | 6 | 7 | 8 | 9)
+}
+
+/// 横向铁路边：格 (row,col) 与 (row,col+1) 之间是否为铁路横边。
+///
+/// 真值（SPEC_RULES §1.2）：row 1/5/6/10 的所有相邻列对为铁路横边。
+pub fn rail_edge_h(row: i32, col: i32) -> bool {
+    if row < 0 || row >= BOARD_ROWS as i32 || col < 0 || col >= BOARD_COLS as i32 - 1 {
+        return false;
+    }
+    matches!(row, 1 | 5 | 6 | 10)
 }
 
 /// 公路线一步相邻（含行营斜线）。原版棋盘细线分两类：
@@ -104,22 +148,50 @@ mod tests {
         assert!(!is_base(0, 0) && !is_base(11, 2) && !is_base(6, 1));
     }
 
-    // §1.1 铁路拓扑（原版底图实测：col0/2/4 纵 + row1/5/6/10 横，行营/大本营外）
+    // §1.2 铁路拓扑（原版运行时底图像素实测真值，见 SPEC_RULES §1.2）
+    //
+    // ★ ROUND_36 修正：旧判据断言"col0/2/4 三条纵铁路"——那是**取错图**（测了
+    //   spak_res/d095_aligned.png，行距 63px ≠ 运行时 board_bg.png 的 71px）导致的错拓扑。
+    //   现按 SPEC_RULES §1.2 的像素实测真值重写。
     #[test]
     fn rail() {
-        // 三条纵铁路 col0/2/4（贯穿；与横线交点如 (5,0)(5,2)(5,4) 亦 true）
-        assert!(is_rail(0, 0) && is_rail(5, 0) && is_rail(11, 4));
-        assert!(is_rail(0, 2) && is_rail(5, 2) && is_rail(11, 2));
-        assert!(is_rail(0, 4) && is_rail(6, 4) && is_rail(11, 4));
-        // 四条横铁路 row1/5/6/10（整行）
+        // 纵向铁路：col0/col4 的 row1..5 与 row6..10（不含大本营行 row0/row11）
+        assert!(is_rail(1, 0) && is_rail(5, 0) && is_rail(6, 0) && is_rail(10, 0));
+        assert!(is_rail(1, 4) && is_rail(5, 4) && is_rail(6, 4) && is_rail(10, 4));
+        // 大本营行（row0/row11）**不是**铁路（旧实现因 col∈{0,2,4} 误判为铁路）
+        assert!(!is_rail(0, 0) && !is_rail(0, 2) && !is_rail(0, 4));
+        assert!(!is_rail(11, 0) && !is_rail(11, 2) && !is_rail(11, 4));
+        // **col2 不是纵向铁路**（全高皆单细线）——旧实现多算，导致非工兵可在 col2 竖直滑行。
+        // 注：col2 上落在**横铁路行**（row1/5/6/10）的格仍属铁路网（横线经过该格），
+        //     但**竖向**不可沿 col2 滑行 —— 竖向由 rail_edge_v 判定（见下方 rail_edges 判据）。
+        assert!(!is_rail(0, 2) && !is_rail(2, 2) && !is_rail(3, 2) && !is_rail(8, 2));
+        // col1/col3 全高皆非纵向铁路（只取非横铁路行断言；横铁路行上的格属横线网）
+        assert!(!is_rail(2, 1) && !is_rail(3, 1) && !is_rail(8, 3) && !is_rail(9, 3));
+        // 横向铁路：row1/5/6/10 整行
         assert!(is_rail(1, 1) && is_rail(10, 3));
         assert!(is_rail(5, 1) && is_rail(6, 3));
-        // 非铁路格：(3,1) col1 非纵线、row3 非横线 → 细线普通格；(2,0) 是 col0 纵线 → 铁路
+        // 非铁路横行的格：(3,1) row3 非横线 → 普通格；(2,0) col0 纵向铁路 → 仍是铁路
         assert!(!is_rail(3, 1) && is_rail(2, 0));
         // 行营阻断
         assert!(!is_rail(3, 2) && !is_rail(8, 2) && !is_rail(2, 1) && !is_rail(7, 3));
         // 大本营阻断
         assert!(!is_rail(0, 1) && !is_rail(0, 3) && !is_rail(11, 1) && !is_rail(11, 3));
+    }
+
+    /// ★ ROUND_36：铁路**边**判定（按段而非按格）——SPEC_RULES §1.2 实现约定。
+    #[test]
+    fn rail_edges_follow_pixel_truth() {
+        // 横向铁路边：row1/5/6/10 的相邻列对
+        assert!(rail_edge_h(1, 0) && rail_edge_h(1, 3) && rail_edge_h(5, 1) && rail_edge_h(10, 2));
+        assert!(!rail_edge_h(0, 0) && !rail_edge_h(2, 0) && !rail_edge_h(11, 0));
+        // 纵向铁路边：仅 col0/col4 的 row1..4 与 row6..9 段
+        assert!(rail_edge_v(1, 0) && rail_edge_v(4, 0) && rail_edge_v(6, 4) && rail_edge_v(9, 4));
+        // ★ 大本营行两端段不是铁路边（原版是单细线公路）
+        assert!(!rail_edge_v(0, 0) && !rail_edge_v(10, 0) && !rail_edge_v(0, 4) && !rail_edge_v(10, 4));
+        // ★ 中缝（row5↔row6）不是铁路边 —— 两半区靠 row5/row6 横铁路联络
+        assert!(!rail_edge_v(5, 0) && !rail_edge_v(5, 4));
+        // col2 全高无铁路边
+        assert!(!rail_edge_v(1, 2) && !rail_edge_v(5, 2) && !rail_edge_v(9, 2));
     }
 
     // 公路线一步相邻（正交 + 行营斜线）—— 用户"棋子对角不进行营"根因

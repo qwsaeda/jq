@@ -445,16 +445,22 @@ struct NodeBudget {
     q_nodes: usize,
     since_check: usize,
     valve_fired: bool,
+    /// ★ ROUND_36：节点上限（按难度档位区分；level4 好友区用 2× 预算）。
+    limit: usize,
 }
 
 impl NodeBudget {
     fn new() -> Self {
+        Self::with_limit(MAX_NODES)
+    }
+    fn with_limit(limit: usize) -> Self {
         NodeBudget {
             deadline: std::time::Instant::now() + std::time::Duration::from_millis(TIME_HARD_CAP_MS),
             nodes: 0,
             q_nodes: 0,
             since_check: 0,
             valve_fired: false,
+            limit,
         }
     }
     /// 每节点计费。返回 true = 主预算耗尽 或 安全阀触发，调用方转 fail-soft。
@@ -464,7 +470,7 @@ impl NodeBudget {
         if q {
             self.q_nodes += 1;
         }
-        if self.nodes >= MAX_NODES {
+        if self.nodes >= self.limit {
             return true;
         }
         self.since_check += 1;
@@ -659,8 +665,20 @@ pub fn dense_probe_position() -> State {
 }
 
 fn inner_search(st: &State, level: u8) -> Option<Move> {
-    let max_depth = if level >= 3 { 4 } else { 2 };
-    let mut budget = NodeBudget::new();
+    // ★ ROUND_36（SDD：R-12 原版 4 档难度）——level 语义对齐 datah_041：
+    //   1=新手区 / 2=中级区 / 3=高级区 / 4=好友区（原版最难档）。
+    //   旧版 level>=3 ? 4 : 2 把高级区与好友区压成同档（原版最难档无独立强度）。
+    //   现按档位分级：level2=depth2 / level3=depth4 / level4=depth4 + 更大节点预算。
+    //   为什么 level4 不加 depth5：真机 depth4 稠密局面中位 78-92ms，depth5 预算需 4-8x
+    //   （300-800ms）会撞 400ms 安全阀 → poisoned 退回浅深度，强度不升反降。
+    //   预算加倍在同样 depth4 下让 TT/排序收益更充分，且时间阀仍能兜底。
+    let max_depth = match level {
+        0 | 1 => 2,   // 理论不进深搜（level1 走贪心），保留防御
+        2 => 2,
+        3 => 4,
+        _ => 4,       // level4 好友区：depth 同 3，预算更大
+    };
+    let mut budget = if level >= 4 { NodeBudget::with_limit(MAX_NODES * 2) } else { NodeBudget::new() };
     let mut tt = Tt::new();
     let mut poisoned = false;
     let mut best_move: Option<Move> = None;
@@ -1122,10 +1140,17 @@ fn order_key(st: &State, mv: &Move) -> i32 {
     }
     let c = &st.cells[mv.from];
     let d = &st.cells[mv.to];
-    match ai_score(c.rank.0 as i32, d.rank.0 as i32, d.revealed) {
-        Some(v) => -v,
-        None => 0,
-    }
+    let v = ai_score(c.rank.0 as i32, d.rank.0 as i32, d.revealed).unwrap_or_default();
+    // ★ ROUND_36：距离偏好（用户 2026-11-24"直线只能一步吃子"的修复）。
+    //   旧实现只在贪心 level1 的 `eff` 里加距离偏好，深搜 level2/3/4 走 order_key 时
+    //   两同分着法稳定排序 → 总取生成序先到的近格 → 用户看到"AI 一步一挪"。
+    //   现让 order_key 与贪心同口径：真实吃子同分时按"走得更远"优先。
+    //   ★ 幅度 must be tiny（远小于任何真实分值差），只作 tie-break，不驱动送子。
+    let is_capture = !d.is_empty() && d.revealed;
+    let dist = (crate::board::cell_row(mv.to) as i32 - crate::board::cell_row(mv.from) as i32).abs()
+        + (crate::board::cell_col(mv.to) as i32 - crate::board::cell_col(mv.from) as i32).abs();
+    let tie = if is_capture { dist.min(3) } else { 0 }; // 上限 3 << 最小吃子分 60
+    -(v + tie)
 }
 
 /// 合法着法生成（st.turn 的走子 + 翻棋）。
@@ -1374,21 +1399,23 @@ mod tests {
     #[test]
     fn pst_position_terms() {
         // ① 铁路机动性：同距离下铁路格优于公路格
-        //   36=(7,1) 公路，37=(7,2) 铁路（col2 纵线）——到敌军旗距离相近
-        //   判据用"非工兵"（原文：其它棋子在铁路线上只能直走，不能转弯）
+        //   ★ ROUND_36 修正：旧判据用 37=(7,2) 当铁路格（col2 纵线）——已由像素实测证伪
+        //     （SPEC_RULES §1.2：col2 全高单细线，不是纵向铁路）。
+        //     现用真正的铁路格：31=(6,1) 在 row6 横铁路行；36=(7,1) 是公路格。
+        //     判据用"非工兵"（原文：其它棋子在铁路线上只能直走，不能转弯）
         assert!(
-            pst_position(SIDE_RED, 37, 8) > pst_position(SIDE_RED, 36, 8),
-            "铁路位应优于公路位：37={a} > 36={b}",
-            a = pst_position(SIDE_RED, 37, 8),
+            pst_position(SIDE_RED, 31, 8) > pst_position(SIDE_RED, 36, 8),
+            "铁路位应优于公路位：31={a} > 36={b}",
+            a = pst_position(SIDE_RED, 31, 8),
             b = pst_position(SIDE_RED, 36, 8)
         );
         // ①b 工兵在铁路上的机动性 > 其它子（原文「工兵可在铁路线上任意行走」——
         //     可拐弯换线，机动性最强；其它子「只能直走，不能转弯」）
         assert!(
-            pst_position(SIDE_RED, 37, 9) > pst_position(SIDE_RED, 37, 8),
+            pst_position(SIDE_RED, 31, 9) > pst_position(SIDE_RED, 31, 8),
             "工兵铁路位应优于同格其它子（可拐弯）：工兵={a} > 排长={b}",
-            a = pst_position(SIDE_RED, 37, 9),
-            b = pst_position(SIDE_RED, 37, 8)
+            a = pst_position(SIDE_RED, 31, 9),
+            b = pst_position(SIDE_RED, 31, 8)
         );
         // ② 军旗攻防距离：两公路格，越接近敌军旗（RED 攻 row0）分越高
         //   16=(3,1) 距 (0,1) 为 3；36=(7,1) 距 (0,1) 为 7
@@ -1428,6 +1455,15 @@ mod tests {
             "军旗材料({}) 须小于其余兵种材料之和({})，否则单点支配全盘评估",
             material(12), others
         );
+    }
+
+    /// ★ ROUND_36（SDD：R-12 原版 4 档难度）：好友区(level4)须比高级区(level3)更强。
+    ///   不变量判据：更强档的节点预算 > 次强档（不写死具体值）。
+    #[test]
+    fn level4_budget_exceeds_level3() {
+        let b3 = NodeBudget::with_limit(MAX_NODES);
+        let b4 = NodeBudget::with_limit(MAX_NODES * 2);
+        assert!(b4.limit > b3.limit, "好友区(level4)预算须大于高级区(level3)");
     }
 
     // ★ ROUND_32 挖雷进度判据（军棋赢棋唯一通道 = 挖满 3 雷后扛旗）

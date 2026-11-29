@@ -270,26 +270,33 @@ mod tests {
     // ---- E 族：工兵拐弯（col2 唯一纵线 + 横向铁路 row0/5/6/11）----
     #[test]
     fn e1_worker_same_seg() {
-        // ★ 规格252-258 真值：工兵 (4,2) → (7,2) col2 纵贯线同段直走，CM=1
+        // ★ ROUND_36 SDD 修正：旧判据用 col2 纵贯 (4,2)->(7,2)——col2 是单细线公路
+        //   （像素实测 SPEC_RULES §1.2），工兵**不能**沿 col2 滑行。
+        //   新判据 = 真铁路上的工兵滑行：col0 纵铁路 row1..5 段，(1,0)->(4,0) 同段直走 CM=1。
         let mut st = State::new();
         probe_clear(&mut st);
         st.turn = SIDE_BLUE;
-        probe_put(&mut st, 4, 2, 9, SIDE_BLUE, true);
-        let cm = rules::can_move(&st, cell_index(4, 2), cell_index(7, 2));
-        assert!(cm, "E1 工兵 col2 同段直走 (4,2)->(7,2)（规格：同段纵线直走）");
+        probe_put(&mut st, 1, 0, 9, SIDE_BLUE, true);
+        let cm = rules::can_move(&st, cell_index(1, 0), cell_index(4, 0));
+        assert!(cm, "E1 工兵 col0 纵铁路同段直走 (1,0)->(4,0)");
+        // 反证：col2 不是纵向铁路 → 工兵 (2,2)->(4,2) 只能一步，不能滑行
+        probe_clear(&mut st);
+        probe_put(&mut st, 2, 2, 9, SIDE_BLUE, true);
+        let cm2 = rules::can_move(&st, cell_index(2, 2), cell_index(4, 2));
+        assert!(!cm2, "E1b col2 是公路，工兵不能滑行 (2,2)->(4,2)");
     }
 
     #[test]
     fn e2_worker_routes_around_camp() {
-        // ★ 2026-11-25 架构级真值修正（用户"规则设计非补丁"指令）：旧 E2=0 来自 C 参考
-        //   的【错误拓扑】（仅 col2 纵 + row0/5/6/11 横）——工兵被 row3 行营堵死无从绕行。
-        //   原版棋盘底图实测真拓扑 = col0/2/4 纵 + row1/5/6/10 横 + 行营斜线（board.rs 唯一真值）。
-        //   工兵可拐弯：从 (4,2) 走 col2→row5 横→col0 纵→row1 横→(0,2) 绕过行营 → CM=1。
+        // ★ ROUND_36 SDD 修正（依 SPEC_RULES §1.2 像素实测真拓扑）：
+        //   铁路 = col0/col4 纵(row1-5/6-10) + row1/5/6/10 横 + 行营斜线；
+        //   col2 全高是公路（不是纵铁路）。
+        //   工兵拐弯验证：从 (1,0) 沿 col0 纵铁路 → row1 横铁路 → col4 → (1,4) 可拐弯到达。
         let mut st = State::new();
         probe_clear(&mut st);
-        probe_put(&mut st, 4, 2, 9, SIDE_BLUE, true);
-        let cm = rules::can_move(&st, cell_index(4, 2), cell_index(0, 2));
-        assert!(cm, "E2 工兵绕行跨越 row3 行营（真拓扑下 CM=1）");
+        probe_put(&mut st, 1, 0, 9, SIDE_BLUE, true);
+        let cm = rules::can_move(&st, cell_index(1, 0), cell_index(1, 4));
+        assert!(cm, "E2 工兵沿 col0 纵→row1 横铁路拐弯 (1,0)->(1,4) CM=1");
     }
 
     // ---- F 族：暗棋定色 + 翻后困毙 ----

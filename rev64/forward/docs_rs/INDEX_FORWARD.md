@@ -37,6 +37,8 @@ Crate `junqi_rs` v1.0.0，cdylib+rlib；Android 依赖 jni0.21/wgpu30(gles)/poll
 | 类别 | 文档 |
 |---|---|
 | **业务规格** | `SPEC_BUSINESS.md`(330, src_rs 基准) / `SPEC_HUMAN_PLAY.md`(341, Rust 基准,13章) |
+| `SPEC_RULES.md` | **规则正本（原文驱动 · SDD）**——原版 `rulelay/ruleflip` 逐条对账：ID + 原文条款 + 实现 + 判据 + 状态（✅一致/⚠️偏差/❌缺失/❓待裁决）+ 待裁决台账 |
+| `SDD_WORKFLOW.md` | **正向开发约定 · Spec-Driven**——三份规格文件职责、6 条写规格硬规则、4 项机器门禁、工作流顺序、判据质量红线 |
 | **开发规范** | `CODE_STYLE.md`(179, 假绿四型/JNI反射/链接安全) / `GAME_DEV_GUIDELINE.md`(221) / `PIPELINE.md`(221, 四段流水线) |
 | **经验库** | `EXPERIENCE_LOG.md`(7483, 单一经验源) / `RUST_IDIOM_REFACTOR.md`(190) |
 | **对齐/UI** | `UI_COMPARE.md`(563) / `AUDIT_LAYOUT_ALIGN.md`(1353) / `UI_BUTTON_LEDGER.md`(203) / `UI_SELF_DRAWN_AUDIT.md`(155) / `BUSINESS_COVERAGE_MATRIX.md`(164) / `ASSET_PROVENANCE.md`(29) / `uicmp/`(25 PNG 原版对照) |
@@ -65,7 +67,7 @@ Crate `junqi_rs` v1.0.0，cdylib+rlib；Android 依赖 jni0.21/wgpu30(gles)/poll
 | **工具清单** | `rev64/tools/TOOLS.md`（唯一权威清单，逆向专用工具已删）|
 
 ## 6. 交付物 `dist/`
-- `phase_rs_rust.apk`（27MB，md5 `6c3ca1fb…`，包名 com.qwsaeda.junqirs，arm64 so `8de73074…`，v1+v2+v3）
+- `phase_rs_rust.apk`（27MB，md5 `ab575faa…`，包名 com.qwsaeda.junqirs，arm64 so `e472d0d4…`，v1+v2+v3）
 - phase0-3.apk（四阶段）、`MANIFEST.md`（57 行，哈希基准 + 真机五判据）
 
 ## 规模汇总

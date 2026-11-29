@@ -63,6 +63,8 @@ gate_G0(){
     rev64/forward/docs_rs/SPEC_BUSINESS.md \
     rev64/forward/docs_rs/GAME_DEV_GUIDELINE.md \
     rev64/forward/docs_rs/UI_AUTONOMOUS_DESIGN.md \
+    rev64/forward/docs_rs/SPEC_RULES.md \
+    rev64/forward/docs_rs/SDD_WORKFLOW.md \
     rev64/forward/docs_rs/INDEX_FORWARD.md; do
     [ -s "$WS/$f" ] || { echo "缺文档: $f"; ok=1; }
   done
@@ -71,6 +73,15 @@ gate_G0(){
   # ★ 2026-11-26：挂全仓逆向纯净度门禁（结构层：逆向产物/工具回流 + 悬空引用）。
   #   forward_purity 只扫正向代码/文档，对 tools/ 根脚本/顶层逆向报告/已删工具的死调用不可见。
   python3 $TOOLS/reverse_purity_check.py || { echo "全仓逆向纯净度 FAIL（逆向资料回流或悬空引用）"; ok=1; }
+  # ★ ROUND_36 SDD 落地：规格↔实现**双向**一致性门禁。
+  #   为什么放 G0（需求/设计冻结）：SDD 的核心是"规格驱动"，若规格与实现漂移，
+  #   后面所有门禁（G1 编译 / G2 行为对齐 / G5 设备验收）都在给漂移的实现背书——
+  #   这正是用户 2026-11-28 指正"你的正向也没做好"的机制性根因：
+  #   旧追溯矩阵只是文档里的一张表，没人校验 → 矩阵写虚的照样全绿。
+  #   机器判定：① 追溯矩阵锚点必须真实存在 ② 规格相关模块的测试必须被追溯
+  #   ③ 规格章节必须有追溯行 ④ 规则正本(SPEC_RULES.md)每条款判据必须真实存在
+  #   ⑤ 规格正本里的过时数值表残留检测。
+  python3 $TOOLS/spec_trace_check.py || { echo "规格↔实现一致性 FAIL（规格漂移，见上）"; ok=1; }
   return $ok
 }
 # G1 编译门禁（rust_all 的 [1][2][3]）
@@ -91,6 +102,9 @@ gate_G3(){
   python3 $TOOLS/ui_offline_check.py >/tmp/gdp_G3_ui.log 2>&1 || { cat /tmp/gdp_G3_ui.log >>/tmp/gdp_G3_full.log; return 1; }
   python3 $TOOLS/ui_color_check.py >>/tmp/gdp_G3_ui.log 2>&1 || { cat /tmp/gdp_G3_ui.log >>/tmp/gdp_G3_full.log; return 1; }
   python3 $TOOLS/geometry_const_check.py >>/tmp/gdp_G3_ui.log 2>&1 || { cat /tmp/gdp_G3_ui.log >>/tmp/gdp_G3_full.log; return 1; }
+  # ★ ROUND_36 SDD：铁路拓扑像素判据——board.rs 的铁路声明必须与运行时原版底图一致。
+  #   取错图（d095_aligned.png）曾导致 col2 被误判为纵向铁路，非工兵可竖直滑行（原版不允许）。
+  python3 $TOOLS/board_rail_probe.py --check >>/tmp/gdp_G3_ui.log 2>&1 || { cat /tmp/gdp_G3_ui.log >>/tmp/gdp_G3_full.log; return 1; }
   python3 $TOOLS/layout_align_check.py --baseline >>/tmp/gdp_G3_ui.log 2>&1 || { cat /tmp/gdp_G3_ui.log >>/tmp/gdp_G3_full.log; return 1; }
   # ★ 用户 2026-11-24 指正"声音设置UI是屎UI"后新增：界面控件对账门禁——
   #   把原版 datah XML（业务第一手）的控件清单与正向实现逐控件比对，

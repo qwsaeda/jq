@@ -8460,3 +8460,61 @@ adb daemon 继承不到 → 脚本退出即释放锁。`-w 300` 限时兜底，�
 - `adb kill-server` 释放旧锁后，连续两次 `rebuild_rust_apk.sh --no-install` 均在秒级完成，
   `fuser` 显示 rebuild 后无锁持有者。
 - 哈希基准同步后三处一致（实算=MANIFEST=INDEX + phase3 两处）。
+
+## ★ ROUND_36（2026-11-29）用户"先做SDD"→ 规格驱动落地 + 铁路拓扑根治
+
+### A. 用户指令解读
+用户先说"你少SDD这个环节，先自己做，规格先不告诉你"，后改口"正向开发，先做SDD"。
+执行后者：**按 Spec-Driven Development 顺序**——先写规格正本 → 再由规格驱动实现 → 判据 → 机器门禁。
+
+### B. 机制性根因（为什么要 SDD）
+用户"你的正向也没做好"的根因不是某个 bug，而是**闭环自证**：
+我写实现 → 我写测试断言我的实现 → 门禁全绿，但断言的是"我的行为"不是"业务事实"。
+旧 `SPEC_HUMAN_PLAY.md §13 追溯矩阵` 只是文档里的一张表，**没人校验**：
+- 写错/不存在的测试名照样全绿（如 `settle_*` 通配符、`setup_ming` 其实是辅助函数非测试）
+- 规格正文写的旧扁平表（+1000/900/800/700）与实现（材料感知表）无关
+- 规格 §5.3 写"暗棋全 0xFF 首翻定色"而实现早已改"半区预设色"——**漂移无人发现**
+
+### C. SDD 三件套（本轮落地）
+1. **`SPEC_RULES.md`（规则正本）**：原文条款驱动，`B/L/C/F/M/W/S/U` 编号 +
+   原文条款 + 实现 + 判据 + 状态（✅一致/⚠️偏差/❌缺失/❓待裁决）+ 附录 A/B 存 rulelay/ruleflip 全文。
+   含 **R-01..R-12 待裁决台账**（原文未定义，不擅自实现）。
+2. **`SDD_WORKFLOW.md`（开发约定）**：三份文件职责 / 6 条写规格硬规则 /
+   4 项机器门禁 / "改代码前先改规格"工作流顺序 / 判据质量红线 / 待裁决处理。
+3. **`spec_trace_check.py`（机器门禁，挂 G0）**：
+   ① 追溯矩阵锚点必须真实存在 ② 规格相关模块测试必须被追溯 ③ 规格章节必须有追溯行
+   ④ 规则正本每条款判据必须真实存在 + 状态合法 + ❓必须登记 R-xx
+   ⑤ 过时数值表残留检测（如 §9.2 旧扁平表）。
+   **首次运行抓到 153 项漂移**（矩阵写虚 + 6 个规格小节无追溯 + 过时扁平表）→ 全修后 0 项。
+   当前统计：✅44 ⚠️2 ❌1 ❓2，待裁决登记 12 项。
+
+### D. SDD 驱动的关键实现修复：铁路拓扑根治（R-01）
+- `board.rs` 旧声明"col0/2/4 纵铁路 + row1/5/6/10 横铁路"，声称实测自 `spak_res/d095_aligned.png`。
+- **发现取错图**：运行时渲染用 `assets/board_bg.png`（= 原版 pak datax_177，见 ASSET_PROVENANCE），
+  d095_aligned.png 行距 63px ≠ board_bg 的 71px（= coord.rs 的 BG_ROW_H）→ 按 71px 在 d095 上采样
+  会错位打到别的元素，得出"col2 是铁路"的错误结论。
+- **像素实测真值**（`tools/board_rail_probe.py`，两图独立复核 + 剖面图确认）：
+  - 横铁路 = row 1/5/6/10（**双细带轨道**，2 条 3-4px 暗带）
+  - 纵铁路 = **col0/col4** 的 row1-5、row6-10 段（14px 粗黑）；**col1/2/3 全高单细线**
+  - row0↔1、row5↔6（中缝）、row10↔11 段不是铁路边
+- 修 `board.rs::is_rail`（改为按段）+ 新增 `rail_edge_v` / `rail_edge_h`；
+  `rules.rs` 的工兵 BFS 和直走改为**按铁路边**判定（不再按"相邻格 is_rail"隐式连通）。
+- **旧判据建立在错拓扑上**：`board::rail` / `rprobe::e1/e2/e3` / `ai::pst_position_terms` / 
+  `rule_probe_bridge::case_e3` 全按"col2 纵铁路"断言 → 按新规格重写（含反证"col2 工兵不能滑行"）。
+- `board_rail_probe.py --check` 挂 G3（几何门禁），当前 **0 差异**（规格=实现=像素真值）。
+
+### E. SDD 驱动的其它修复
+- **C-04 炸弹撞军旗**：原文明写"包括军旗"但无判据 → 补 `bomb_vs_flag_both_removed`，状态 ⚠️→✅
+  （"双方消失"钉死；撞旗是否等同"被扛"仍 R-04 待裁决）。
+- **U-01 同分吃子取更远目标**（用户 2026-11-24 指正"一步一挪"）：距离偏好旧版只在贪心 level1 的
+  `eff` 里，深搜 level2/3 走 `order_key` 时两同分着法稳定排序 → 总取近格 → 用户看到的"一步一挪"
+  在**默认难度下依然存在**。修 `order_key` 加 tie-break（幅度 << 最小吃子分）。
+- **R-12 原版 4 档难度**（datah_041 新手/中级/高级/好友区）：旧 `level>=3?4:2` 把高级区与好友区
+  压成同档 → level4 改为 depth4 + 2× 节点预算（NodeBudget 加 `limit` 字段）。
+  不选 depth5：真机 depth4 中位 78-92ms，depth5 需 4-8x 预算会撞 400ms 阀 → 反而退化。
+  判据 `level4_budget_exceeds_level3`（不变量：更强档预算 > 次强档，不写死数值）。
+- G0 文档清单加 SPEC_RULES.md + SDD_WORKFLOW.md；INDEX_FORWARD 同步。
+
+### F. 验证
+cargo test 153 lib + 11 探针 + 7+7+1+2+8 全绿；clippy -D warnings 0 警；
+android 14 符号；spec_trace_check 双向一致（✅44）；board_rail_probe --check 0 差异。
