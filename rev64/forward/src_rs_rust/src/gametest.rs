@@ -128,25 +128,31 @@ pub fn init_from_layout_30(layout: &[u8; 30], mode: u8) -> crate::state::State {
     st.mines_cleared = [0, 0];
     st.pieces_left = [0, 0];
     let flip = mode == MODE_FLIP;
+    // ★ ROUND_40（用户裁决「暗棋只有翻棋后才有业务」+ 选「任意暗子可先翻·贴原文」）：
+    //   暗棋开局**全 SIDE_UNKNOWN / 全未翻**（翻棋前无任何阵营业务），ai_side=UNKNOWN
+    //   待首翻定色。暗藏色不写进 side 字段，而由**半区位置**隐含（state::hidden_side_of）：
+    //   蓝半区 row0-5 藏蓝、红半区 row6-11 藏红；未翻子不可移动，故位置=原始半区。
+    //   这样既贴 ruleflip「首翻任意子定色」，又因两半区各恰 1 司令→任方不可能两司令。
+    if flip {
+        st.ai_side = crate::state::SIDE_UNKNOWN;
+    } else {
+        st.ai_side = SIDE_RED; // 明棋沿用"AI 持红"历史口径
+    }
     for (i, &v) in layout.iter().enumerate() {
         if v == 0 || v > 12 { continue; }
         let lrow = i / 5;
         let lcol = i % 5;
-        // ★ ROUND_34（用户"对方两个司令"）：暗棋子**预设颜色**（红区红/蓝区蓝），
-        //   翻子只揭示、不改归属。旧版 side=SIDE_UNKNOWN + flip 时 `c.side=st.turn`，
-        //   把翻出的子动态赋给翻子方 → 一方可抢到两个司令（违反 ruleflip「翻出第一个
-        //   子定色」）。红区 rank 保持 raw（未翻不加 0xc，rank_of 按 side=RED 还原）；
-        //   明棋红区才 +0xc。
+        // 明棋：红方 +0xc 编码、蓝方 raw、双方已翻；暗棋：双方 raw + UNKNOWN + 未翻
         let (side, rank, rev) = if flip {
-            (SIDE_RED, v, false) // 暗棋红区：预设红 + raw rank + 未翻
+            (crate::state::SIDE_UNKNOWN, v, false)
         } else {
-            (SIDE_RED, v + 0x0c, true) // 明棋红方：+0xc + 已翻
+            (SIDE_RED, v + 0x0c, true)
         };
         // 红方半区（i>=15 布局红方 15 字节 → device row6-10）
         let (dev_row, dev_col) = (6 + lrow, 4 - lcol);
         st.cells[dev_row * 5 + dev_col] = Cell { rank: Rank(rank), side, revealed: rev };
         // 蓝方半区（布局同一字节镜像到蓝方）
-        let blue_side = SIDE_BLUE; // 暗棋蓝区预设蓝 / 明棋蓝方
+        let blue_side = if flip { crate::state::SIDE_UNKNOWN } else { SIDE_BLUE };
         let blue_rank = v;
         st.cells[(5 - lrow) * 5 + lcol] = Cell { rank: Rank(blue_rank), side: blue_side, revealed: rev };
     }
@@ -278,15 +284,16 @@ mod tests {
         assert_eq!(st.mode, MODE_FLIP);
         let occupied: Vec<_> = st.cells.iter().filter(|c| !c.is_empty()).collect();
         assert!(!occupied.is_empty(), "暗棋布局有子");
-        assert!(occupied.iter().all(|c| c.side != SIDE_UNKNOWN), "暗棋全预设色（红区红/蓝区蓝，非 0xFF）");
+        assert!(occupied.iter().all(|c| c.side == SIDE_UNKNOWN), "★ ROUND_40：暗棋全 SIDE_UNKNOWN（翻棋前零业务）");
         assert!(occupied.iter().all(|c| !c.revealed), "暗棋全未翻");
         assert!(occupied.iter().all(|c| c.rank <= Rank(12)), "暗棋 rank 用 raw（不 +0xc）");
-        // ★ ROUND_34：预设色按半区——蓝区（row<6）全蓝、红区（row>=6）全红
+        assert_eq!(st.ai_side, SIDE_UNKNOWN, "首翻前 ai_side=UNKNOWN（无阵营业务）");
+        // ★ ROUND_40：暗藏色按半区隐含（非 side 字段）——蓝区 row<6 藏蓝、红区 row>=6 藏红
         for (i, c) in st.cells.iter().enumerate() {
             if c.is_empty() { continue; }
             let row = i / 5;
             let expect = if row < 6 { SIDE_BLUE } else { SIDE_RED };
-            assert_eq!(c.side, expect, "cell{i} (row{row}) 预设色应为 {expect:?}");
+            assert_eq!(crate::state::State::hidden_side_of(i), expect, "cell{i} (row{row}) 暗藏色应为 {expect:?}");
         }
     }
 

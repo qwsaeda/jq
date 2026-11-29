@@ -113,6 +113,13 @@ impl Replay {
         // ② turn/mode 还原开局快照
         st.turn = self.turn_init;
         st.mode = self.mode_init;
+        // ★ ROUND_40：ai_side 回到开局态（FLIP=UNKNOWN 待首翻定色；LAY=RED 固定），
+        //   后续逐条重放的 flip() 会在首翻时重新定 ai_side（确定性重建）。
+        st.ai_side = if self.mode_init == crate::state::MODE_FLIP {
+            SIDE_UNKNOWN
+        } else {
+            SIDE_RED
+        };
         // ③ winner 重置 + 计数器归零（重放链自计数）
         st.winner = crate::state::Winner::None;
         st.moves_since_eat = 0;
@@ -474,7 +481,7 @@ mod domain_side_tests {
 // ★ F4 存档全量序列化 / 反序列化（SPEC §8：全字段快照 + 分层校验 + 原子语义）
 // ============================================================================
 
-const SAVE_MAGIC: &str = "JQRS1";
+const SAVE_MAGIC: &str = "JQRS2"; // ★ ROUND_40：头部新增 ai_side(16)，旧格式 JQRS1 拒读
 
 /// 全量序列化 State → 文本（60 格 + turn/stage/winner/计数/mode/cfg）。
 /// 格式：magic|turn|stage|winner|mse|tm|mc0|mc1|pl0|pl1|mode|cfg0..4|60×(rank,side,revealed)
@@ -483,10 +490,10 @@ pub fn serialize_state(st: &State) -> String {
     let stage = st.stage.to_raw();
     let winner = st.winner.to_raw();
     let mut s = format!(
-        "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+        "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
         SAVE_MAGIC, st.turn.to_raw(), stage, winner, st.moves_since_eat, st.total_moves,
         st.mines_cleared[0], st.mines_cleared[1], st.pieces_left[0], st.pieces_left[1],
-        st.mode, st.cfg[0], st.cfg[1], st.cfg[2], st.cfg[3], st.cfg[4]
+        st.mode, st.cfg[0], st.cfg[1], st.cfg[2], st.cfg[3], st.cfg[4], st.ai_side.to_raw()
     );
     for c in st.cells.iter() {
         s.push_str(&format!("|{},{},{}", c.rank.0, c.side.to_raw(), if c.revealed { 1 } else { 0 }));
@@ -501,8 +508,8 @@ pub fn serialize_state(st: &State) -> String {
 pub fn deserialize_state(text: &str) -> Option<State> {
     use crate::state::{Stage, Winner};
     let parts: Vec<&str> = text.split('|').collect();
-    if parts.len() != 16 + N_CELLS || parts[0] != SAVE_MAGIC { return None; }
-    let hdr = 16;
+    if parts.len() != 17 + N_CELLS || parts[0] != SAVE_MAGIC { return None; }
+    let hdr = 17; // ★ ROUND_40：头部新增 ai_side(16) → cells 起点 16→17
     let p = |i: usize| parts[i].parse::<i32>().ok();
     // ★ P2 根治：严格 u8 范围解析——旧 `p(i)? as u8` 会把 256 截断成 0、257 截断成 1
     //   静默接受越域枚举（SPEC §8 要求拒读）。现在解析 i32 后显式判 0..=255 再转。
@@ -516,13 +523,14 @@ pub fn deserialize_state(text: &str) -> Option<State> {
     let mode = pu8(10)?; // 头部字段：magic(0) turn(1) stage(2) winner(3) mse(4) tm(5) mc0(6) mc1(7) pl0(8) pl1(9) mode(10) cfg(11..16)
     if mode > 1 { return None; }
     let cfg: [u8; 5] = [pu8(11)?, pu8(12)?, pu8(13)?, pu8(14)?, pu8(15)?];
+    let ai_side = crate::state::Side::from_raw(pu8(16)?).unwrap_or(SIDE_UNKNOWN);
     let mut st = State {
         cells: [Cell::empty(); N_CELLS],
         enter_base: [false; N_CELLS], // W-08：不持久化，读档视为"本局未移动进入"
         turn, stage, winner,
         moves_since_eat: p(4)?, total_moves: p(5)?,
         mines_cleared: [p(6)?, p(7)?], pieces_left: [p(8)?, p(9)?],
-        mode, cfg, wgpu_init_done: false, wgpu_log_done: false,
+        mode, ai_side, cfg, wgpu_init_done: false, wgpu_log_done: false,
     };
     // ★ ROUND_09 D1-N1 修复：cells 逐格【就地净化】（与 SPEC §8 / validate_state 契约一致）——
     //   旧版对非法 side / revealed="2" / parse 失败走 ? / return None = 硬拒整档，
@@ -570,6 +578,7 @@ mod save_roundtrip_tests {
         st.turn = SIDE_RED; st.stage = Stage::Over; st.winner = Winner::Blue;
         st.cfg = [1, 0, 1, 0, 1]; st.total_moves = 42;
         st.moves_since_eat = 33; st.mines_cleared = [2, 3]; st.pieces_left = [17, 21];
+        st.ai_side = SIDE_RED; // ROUND_40：ai_side 非默认，验证持久化
         let text = serialize_state(&st);
         let got = deserialize_state(&text).expect("合法存档应可读");
         assert_eq!(got.cells.iter().map(|c|(c.rank.0,c.side.to_raw(),c.revealed)).collect::<Vec<_>>(),
@@ -580,6 +589,7 @@ mod save_roundtrip_tests {
         assert_eq!(got.winner, st.winner);
         assert_eq!(got.mode, st.mode);
         assert_eq!(got.cfg, st.cfg);
+        assert_eq!(got.ai_side, st.ai_side, "ROUND_40 ai_side 须持久化");
         assert_eq!(got.moves_since_eat, st.moves_since_eat);
         assert_eq!(got.total_moves, st.total_moves);
         assert_eq!(got.mines_cleared, st.mines_cleared);
@@ -591,7 +601,7 @@ mod save_roundtrip_tests {
         let st = make_flip_layout();
         let text = serialize_state(&st);
         // magic 损坏 → 拒读
-        assert!(deserialize_state(&text.replace("JQRS1", "BAD!!")).is_none());
+        assert!(deserialize_state(&text.replace("JQRS2", "BAD!!")).is_none());
         // turn 越域 → 拒读（不改调用方，函数返回 None）
         let mut parts: Vec<&str> = text.split('|').collect();
         parts[1] = "2"; // turn=2 非法
@@ -606,19 +616,19 @@ mod save_roundtrip_tests {
         // ★ ROUND_09 D1-N1：cells 单格脏字段【就地净化不拒读】——与 SPEC §8 / validate_state 契约一致。
         //   整档仍可读，仅该格归零；全局元字段（magic/turn/mode/cfg）仍严格拒读（上方断言）。
         let mut parts: Vec<String> = text.split('|').map(str::to_string).collect();
-        let cell_parts: Vec<String> = parts[16].split(',').map(str::to_string).collect();
+        let cell_parts: Vec<String> = parts[17].split(',').map(str::to_string).collect();
         assert_eq!(cell_parts.len(), 3);
         let (rank_s, side_s, _reveal_s) = (&cell_parts[0], &cell_parts[1], &cell_parts[2]);
         // revealed=2 → 净化为 false，整档可读
-        parts[16] = format!("{},{},2", rank_s, side_s);
+        parts[17] = format!("{},{},2", rank_s, side_s);
         let purified = deserialize_state(&parts.join("|")).expect("单格 revealed 越域不应拒整档");
         assert!(!purified.cells[0].revealed, "revealed 越域应净化为 false");
         // side=9（非法阵营）→ 净化为 UNKNOWN，整档可读
-        parts[16] = format!("{},9,{}", rank_s, _reveal_s);
+        parts[17] = format!("{},9,{}", rank_s, _reveal_s);
         let purified = deserialize_state(&parts.join("|")).expect("单格 side 越域不应拒整档");
         assert_eq!(purified.cells[0].side, SIDE_UNKNOWN, "side 越域应净化为 UNKNOWN");
         // rank parse 失败 → 净化该格为空，整档可读
-        parts[16] = format!("bad,{},{}", side_s, _reveal_s);
+        parts[17] = format!("bad,{},{}", side_s, _reveal_s);
         let purified = deserialize_state(&parts.join("|")).expect("单格 rank parse 失败不应拒整档");
         assert_eq!(purified.cells[0].rank.0, RANK_EMPTY.0, "rank parse 失败应净化为空格");
     }

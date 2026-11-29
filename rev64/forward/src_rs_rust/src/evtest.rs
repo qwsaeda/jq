@@ -233,24 +233,25 @@ mod tests {
 
     // ★ ROUND_34：暗棋翻棋（预设色揭示 + revealed + 切 turn）
     //   旧语义（0xFF 归翻子方）已废：会让一方拿到两个司令（用户实锤）。
-    //   新语义：暗子**预设颜色**（蓝半区=蓝方、红半区=红方），翻只揭示、不改归属；
-    //   且只能翻**己方**暗子（翻对方暗子 = 把敌子翻给自己看 = 信息泄露）。
+    //   ★ ROUND_40（用户裁决）：暗子开局全 UNKNOWN（零业务），任意暗子可翻；
+    //   翻出子按**暗藏色**（半区固定）定 side，首翻定 ai_side=反色。
     #[test]
     fn dark_flip() {
         let mut st = State::new();
         st.mode = crate::state::MODE_FLIP;
         st.cfg[4] = 1;
         st.turn = SIDE_BLUE;
-        st.cells[49] = Cell { rank: Rank(2), side: SIDE_RED, revealed: false }; // 红区暗子（预设红）
-        // ★ 对方暗子不可翻（信息边界）
-        assert!(!crate::rules::can_flip(&st, 49), "对方暗子不可翻（防信息泄露）");
-        // 己方暗子可翻
-        st.cells[25] = Cell { rank: Rank(3), side: SIDE_BLUE, revealed: false };
-        assert!(crate::rules::can_flip(&st, 25), "己方暗子可翻");
-        assert!(crate::rules::flip(&mut st, 25));
-        assert_eq!(st.cells[25].side, SIDE_BLUE, "翻出预设蓝（不改归属）");
+        assert_eq!(st.ai_side, crate::state::SIDE_UNKNOWN, "首翻前无阵营业务");
+        st.cells[49] = Cell { rank: Rank(2), side: crate::state::SIDE_UNKNOWN, revealed: false }; // 红半区暗子（藏红）
+        st.cells[25] = Cell { rank: Rank(3), side: crate::state::SIDE_UNKNOWN, revealed: false }; // 蓝半区暗子（藏蓝）
+        // ★ 任意暗子可翻（首手不限颜色，贴 ruleflip 原文）
+        assert!(crate::rules::can_flip(&st, 49), "红半区暗子可翻（任意暗子可先翻）");
+        assert!(crate::rules::can_flip(&st, 25), "蓝半区暗子可翻");
+        assert!(crate::rules::flip(&mut st, 25)); // 首翻蓝半区 → 先手=蓝、AI=红
+        assert_eq!(st.cells[25].side, SIDE_BLUE, "翻出按暗藏色定蓝");
         assert!(st.cells[25].revealed, "翻后 revealed=1");
-        assert_eq!(st.turn, SIDE_RED, "翻后切红方（AI/对手应着）");
+        assert_eq!(st.ai_side, SIDE_RED, "首翻蓝 → AI 持红（动态）");
+        assert_eq!(st.turn, SIDE_RED, "翻后切 AI 方（对手应着）");
     }
 
     // C evverify run_case("mine-off", 49, 54, EV_DEAD, STG_OVER, SIDE_BLUE)（cfg2 关工兵被雷炸+红困毙）

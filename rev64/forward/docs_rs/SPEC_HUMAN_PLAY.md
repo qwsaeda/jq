@@ -164,9 +164,9 @@
 
 ## 5. 翻棋（暗棋 FLIP 模式）
 
-- 翻子对象：己方未翻暗子（`side==turn 且 !revealed`）或 0xFF 未定子（定色归当前 turn）
+- 翻子对象（★ ROUND_40 贴 ruleflip 原文）：**任意**未翻暗子（`!revealed`，首手不限颜色）；翻出时按该子**暗藏色**（半区固定）定 side
 - ★ 暗棋所有背面子（含军旗/地雷）均可翻（ruleflip「轮流翻棋定色」，ROUND_20/21 修正；明棋无翻子）
-- 翻后 `revealed=1`，0xFF 子定色为当前 `turn` 阵营
+- 翻后 `revealed=1`，暗子 `side` 从 UNKNOWN 定为暗藏色；**首翻**时先手方=`暗藏色`、`ai_side`=反色（人机 AI 持反色，动态）
 - 翻棋后**切 turn**（`turn = 1 - turn`）+ 调终局收口（和棋/困毙判定），**不计步**（`moves_since_eat`/`total_moves` 不变，见 §4.2）；收口对象=切换后的当前行棋方（见 §4.1/S7）
 
 ### 5.1 暗棋 vs 明棋 关键差异
@@ -180,13 +180,20 @@
 ### 5.3 开局初始化（30 字节布局 → 初始 state）
 输入 30 字节布局（蓝方 15 字节 × 镜像红方 15 字节），产出：
 - **明棋 LAY**：全 60 格按布局镜像落子；蓝方 rank 原值（1-12），红方 rank+0xc（编码域 13-24）；非空格 `revealed=1`；`side` 蓝=0/红=1；`turn=BLUE(0), stage=PLAY, winner=NONE, mode=LAY`；`moves_since_eat=total_moves=0, mines_cleared=[0,0], pieces_left=[0,0]`
-- **暗棋 FLIP**：同几何镜像；**双方 `side` 按半区预设**（蓝半区 row0-5 = `SIDE_BLUE`，红半区 row6-11 = `SIDE_RED`）；rank 统一用 raw 编码（暗棋红方不 +0xc）；非空格 `revealed=0`；`turn=BLUE(0), mode=FLIP`
-- ★ ROUND_34 语义修正（旧版"全 0xFF + 首翻定色"已废）：
-  - 依据 = ruleflip 原文「两个玩家轮流翻棋，先手玩家翻出第一个棋子后，则确定该玩家持此种颜色的棋子」
+- **暗棋 FLIP**（★ ROUND_40 用户裁决「暗棋只有翻棋后才有业务」）：同几何镜像；
+  **所有非空格 `side=SIDE_UNKNOWN(0xFF)`、`revealed=0`、rank 用 raw（红方不 +0xc）**；
+  `turn=BLUE(0), mode=FLIP, ai_side=SIDE_UNKNOWN`（首翻前无阵营业务）
+- ★ ROUND_40 语义（贴 ruleflip 原文「先手翻出第一个棋子后确定该玩家持此种颜色」）：
+  - 首手可翻**任意**暗子；翻出子按**暗藏色**（半区固定：row0-5 藏蓝、row6-11 藏红）定 side
+  - 先手方阵营 = 首翻暗藏色；`ai_side`=反色（人机 AI 方动态，不再硬编码红方）
+  - 暗藏色按半区固定 → 每方恰 1 司令（杜绝旧"翻到的子归翻子方"的一方两司令 bug）
+  - ★ ROUND_34 旧版"半区预设色"（未翻子开局即带归属）**已废**——违背"翻棋后才有业务"
     ＋ 固定布局事实（两半区兵种构成完全相同：各 25 子、各恰 1 司令 / 1 军旗 / 3 地雷 / 2 炸弹 / 3 工兵）。
-  - 颜色**按半区预设**，翻子只**揭示**、**不改归属**；因此**任一方永不可能拿到两个司令**
+  - ★ ROUND_40：暗藏色**按半区位置隐含**（蓝半区 row0-5 藏蓝、红半区 row6-11 藏红），
+    翻子把该子从 UNKNOWN 定为暗藏色、**不随翻子方改变**；因此**任一方永不可能拿到两个司令**
     （每半区恰 1 司令）——旧版"翻到的子归翻子方"正是用户实锤"对方两个司令"的根因。
-  - **只翻己方暗子**（`can_flip` 要求 `c.side == st.turn`）：翻对方暗子 = 把敌子翻给自己看 = 信息泄露。
+  - ★ ROUND_40：**任意暗子可翻**（含首手翻对方半区）——翻棋前无阵营，不存在"己方/敌方"；
+    翻出后按暗藏色归属（`can_flip` 不再按 side 过滤）。
 
 ### 5.4 布局限制（rulelay「棋子布局限制」三条）
 - **炸弹不能放在第一行** —— "第一行" = 己方大本营所在行（蓝 row0 / 红 row11）。
@@ -293,7 +300,7 @@
 ### 9.3 AI 选着策略
 - **候选生成**：遍历 AI 方（turn=RED）已翻子（side==me 且 revealed），跳过旗/雷源；
   对每个合法目标（`can_move`）算 ai_score；暗棋下未翻暗子可作目标（ROUND_22）——
-  ai_score 对暗目标恒返 2 不透视。★ ROUND_34：暗棋**只翻己方暗子**（翻对方暗子=信息泄露）。
+  ai_score 对暗目标恒返 2 不透视。★ ROUND_40：暗棋**任意暗子可翻**（贴 ruleflip 原文，含首手翻对方半区）。
 - **难度分流**（★ ROUND_34 更新）：
   - level==1（新手区）：贪心，空移候选优先（走远但不主动吃子，ROUND_18）；
   - level==2（中级区）：depth 2 搜索；
@@ -396,10 +403,10 @@
 | §4.1 终局优先级 | `rules::flag_capture_win` / `draw_no_normal` / `stalemate_no_moves` / `stalemate_beats_draw_when_both_hit`（吃旗即时>双困毙和>单方困毙>70/1000步和） |
 | §4.2 计步真值表 | `rules::settle_*`（各分支 mse/total/turn/收口 真值，同上 §4） |
 | §4.3 回合流转 | `rules::move_legal_turn_gate`（回合门 = turn 切分派） |
-| §5 翻棋（暗棋） | `rules::flip_0xff_fix_side` / `flip_flag_allowed_in_dark`（暗棋翻子语义：只翻己方暗子、揭示不改归属） |
+| §5 翻棋（暗棋） | `rules::flip_0xff_fix_side` / `flip_flag_allowed_in_dark`（暗棋翻子语义：★ ROUND_40 任意暗子可翻、按暗藏色定归属） |
 | §5.1 明暗棋差异 | `ai::pst_mine_progress_drives_evaluation`（挖雷项仅暗棋）/ `rules::flip_flag_allowed_in_dark` |
 | §5.2 可翻分层 | `rules::flip_0xff_fix_side` / `flip_flag_allowed_in_dark` / `touch_select_dark_chess_first_flip` |
-| §5.3 开局初始化 | `gametest::flip_layout_all_unknown` / `ui::difficulty_flip_inits_dark_board`（明棋/暗棋初态 + 半区预设色） |
+| §5.3 开局初始化 | `gametest::flip_layout_all_unknown` / `ui::difficulty_flip_inits_dark_board`（明棋全揭示/红+0xc；★ ROUND_40 暗棋全 UNKNOWN 未翻 + ai_side UNKNOWN） |
 | §5.4 布局限制 | `rules::layout_restrictions_follow_original_text`（炸弹/地雷/军旗三条） |
 | §6 悔棋 | `state::undo_roundtrip` / `save::undo_replay_cursor_sync` |
 | §7 复盘 | `save::replay_rewind_mingqi` / `dark_game_replay_with_flip_step` / `real_move_sequence_record_rewind` |

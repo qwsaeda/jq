@@ -8607,3 +8607,42 @@ R-04 从台账移除（已裁决）。剩 R-02（未翻大本营暗子）/R-07�
 ### 验证
 156 lib + 11 探针 + 7+7+1+2+8 全绿；clippy -D warnings 0 警；spec_trace 双向一致；
 rail_probe --check 0 差异；hash 三处一致。
+
+
+## ★ ROUND_40（2026-11-30）用户裁决"暗棋只有翻棋后才有业务"→ 首翻定色模型根治
+
+用户裁决：暗棋未翻子不该带归属，翻棋这个动作才产生业务。第一手依据 ruleflip 原文
+「两个玩家轮流翻棋，**先手玩家翻出第一个棋子后，则确定该玩家持此种颜色的棋子**」。
+用户进一步拍板口径 = **任意暗子可先翻（贴原文）**。按 SDD：规格裁决 → 实现 → 判据 → 门禁。
+
+### 核心模型（替换 ROUND_34"半区预设色"）
+- **翻棋前零业务**：暗棋开局所有子 `side=SIDE_UNKNOWN` / `revealed=false` / `ai_side=UNKNOWN`；
+  不归属任一方、不可走、不参与 AI 评估/困毙归属判定。
+- **暗藏色按半区位置隐含**（不写进 side 字段）：蓝半区 row0-5 藏蓝、红半区 row6-11 藏红。
+  未翻子不可移动，故位置=原始半区、藏色稳定；两半区各恰 1 司令 → 任方不可能两司令
+  （保住 ROUND_34 修的"两个司令"bug，不回退）。
+- **任意暗子可翻**（含首手翻对方半区，贴 ruleflip 原文）；翻时把该子从 UNKNOWN 定为暗藏色，
+  不随翻子方改变。
+- **首翻定双方阵营**：先手方=翻出暗藏色，`ai_side`=反色（人机 AI 持反色，动态，
+  不再硬编码红方）。之后 `turn` 交替；`ai_enabled` 按 `ai_side` 动态判断，首翻前恒 false。
+
+### 改动面
+- `state.rs`：State 加 `ai_side` 字段 + `hidden_side_of(idx)` 辅助。
+- `gametest.rs` `init_from_layout_30`：暗棋全 UNKNOWN；明棋 ai_side=RED。
+- `rules.rs` `can_flip`（去掉 side 过滤）/ `flip`（暗藏色定 side + 首翻定 ai_side）。
+- `ai.rs` 加 `ai_turn()`，`ai_enabled` 改为动态；`jni.rs` 两处硬编码 turn==RED → `ai_enabled`。
+- `save.rs`：存档头 16→17 字段（新增 ai_side），MAGIC JQRS1→JQRS2（旧格式拒读）；
+  `Replay::rewind_to` 重置 ai_side 后重放 flip 确定性重建。
+- 规格 SPEC_RULES §3.1 F-01..F-04 + SPEC_HUMAN_PLAY §5/§5.1/§9.3/追溯矩阵全量更新，
+  清掉所有"预设色/只翻己方/定色归翻子方"过时表述。
+
+### 判据
+- `rules::first_flip_any_hidden_assigns_sides`（翻前零业务 + 首翻红半区定红/AI蓝 + 两司令分属双方）
+- `rules::ai_reply_gate_follows_first_flip_dynamic_side`（首翻前 AI 不介入→首翻后介入→轮转退出）
+- `ai_behavior_probe::probe_two_commanders_split_by_hidden_color`（重写 ROUND_34 旧判据）
+- 更新：ai_enabled_gate / evtest::dark_flip / flip_0xff_fix_side / flip_layout_all_unknown /
+  difficulty_flip_inits_dark_board / save roundtrip（含 corrupt 的 cell 索引 16→17）。
+
+### 验证
+158 lib + 11 探针 + 7+7+1+2+8 全绿；clippy -D warnings 0 警；spec_trace 双向一致；
+rail_probe --check 0 差异；hash 三处一致。G0-G7 全流程 PASS。

@@ -100,13 +100,21 @@
 
 ### 3.1 暗棋翻棋定色（ruleflip）
 > 原文：「两个玩家轮流翻棋，先手玩家翻出第一个棋子后，则确定该玩家持此种颜色的棋子。」
+>
+> ★ ROUND_40（用户裁决「暗棋只有翻棋后才有业务」+ 选「任意暗子可先翻·贴原文」）：
+> **翻棋前无任何阵营业务**——开局所有子 `side=SIDE_UNKNOWN`、`revealed=false`（背面），
+> 不归属任何一方、不参与走子/AI 评估/困毙归属判断；首手可翻**任意**背面子，
+> 翻出子的**暗藏颜色**（半区固定：row0-5 藏蓝、row6-11 藏红）决定先手方阵营，
+> `ai_side` = 反色（人机时 AI 持反色）。之后每次翻子把该子从 UNKNOWN 定为暗藏色。
+> **暗藏色按半区固定**保证每方恰 1 司令——杜绝旧版「翻到的子动态归翻子方」导致
+> 一方抢两司令的 bug，同时满足「翻棋后才有业务」。
 
 | ID | 条款 | 实现位置 | 判据 | 状态 |
 |---|---|---|---|---|
 | F-01 | 两个玩家**轮流**翻棋（翻一次切回合） | `rules::flip` | `rules::flip_0xff_fix_side` | ✅ |
-| F-02 | **先手翻出第一个棋子后确定该玩家持此种颜色** | `rules::flip` + `gametest::init_from_layout_30`（半区预设色） | `ai_behavior_probe::probe_two_commanders_split_by_preset_color` | ✅ |
-| F-03 | 推论：任一方**不可能拿到两个司令**（每半区恰 1 司令） | 同上 | 同上（回归判据） | ✅ |
-| F-04 | 只翻**己方**暗子（翻对方暗子 = 信息泄露） | `rules::can_flip` | `evtest::dark_flip` | ✅ |
+| F-02 | **先手翻出第一个棋子后确定该玩家持此种颜色**（★ ROUND_40 用户裁决：贴 ruleflip 原文——未翻子 SIDE_UNKNOWN 零业务，首手可翻**任意**暗子，翻出的暗藏色定先手阵营，AI 方=反色） | `gametest::init_from_layout_30`（暗棋全 UNKNOWN）+ `rules::flip`（首翻定 ai_side） | `rules::first_flip_any_hidden_assigns_sides` + `ai_behavior_probe::probe_two_commanders_split_by_hidden_color` | ✅ |
+| F-03 | 推论：任一方**不可能拿到两个司令**（暗藏色按半区固定：蓝半区藏蓝、红半区藏红，每半区恰 1 司令；翻只揭示不改藏色） | 同上 | 同上（回归判据） | ✅ |
+| F-04 | ★ ROUND_40：任意暗子可翻（含首手翻对方半区）——翻棋前无阵营，不存在"己方/敌方"；翻出子按暗藏色定归属，不随翻子方改变 | `rules::can_flip` | `evtest::dark_flip` | ✅ |
 
 ### 3.2 吃子等级（两份原文共有）
 > 原文：「司令 > 军长 > 师长 > 旅长 > 团长 > 营长 > 连长 > 排长 > 工兵」

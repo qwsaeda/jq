@@ -671,8 +671,9 @@ mod difficulty_init_tests {
         assert_eq!(st.mode, 1);
         let pieces: Vec<_> = st.cells.iter().filter(|c| !c.is_empty()).collect();
         assert!(!pieces.is_empty());
-        assert!(pieces.iter().all(|c| c.side != crate::state::SIDE_UNKNOWN), "暗棋全预设色（红区红/蓝区蓝）");
+        assert!(pieces.iter().all(|c| c.side == crate::state::SIDE_UNKNOWN), "★ ROUND_40：暗棋全 UNKNOWN（翻棋前零业务）");
         assert!(pieces.iter().all(|c| !c.revealed), "暗棋全未翻");
+        assert_eq!(st.ai_side, crate::state::SIDE_UNKNOWN, "首翻前 ai_side=UNKNOWN");
         // 明棋
         let mut st2 = crate::state::State::new();
         ui.difficulty_select(2, 0, &mut st2);

@@ -50,7 +50,7 @@ pub fn ai_pick(st: &State, level: u8) -> Option<Move> {
         }
         // 深搜无着（预算内无合法着）→ 回退贪心兜底（极少）
     }
-    let me = st.turn; // 调用方须传 AI 方（RED）
+    let me = st.turn; // 调用方须传 AI 方（ROUND_40 起由首翻定 ai_side，可能红/蓝）
     let mut bf = None; // 贪心最优走子 (from, to)
     let mut bs: i32 = -1;
     let mut wf = None; // 新手档走子（★ ROUND_18：改为取 eff 最大=走远，不再取最小）
@@ -158,10 +158,16 @@ pub fn ai_pick(st: &State, level: u8) -> Option<Move> {
 }
 
 /// AI 介入门控（规格 §9.3：仅人机 vs_ai 且 AI 方回合且 PLAY 阶段）
-pub fn ai_enabled(st: &State, vs_ai: bool) -> bool {
-    st.turn == SIDE_RED
+/// ★ ROUND_40：AI 是否该走——按首翻确定的动态 `ai_side`（不再硬编码红方）。
+///   首翻前 `ai_side=UNKNOWN` → 恒 false（无阵营业务，等玩家翻子定色）。
+pub fn ai_turn(st: &State) -> bool {
+    st.ai_side != crate::state::SIDE_UNKNOWN
+        && st.turn == st.ai_side
         && matches!(st.stage, crate::state::Stage::Play)
-        && vs_ai
+}
+
+pub fn ai_enabled(st: &State, vs_ai: bool) -> bool {
+    vs_ai && ai_turn(st)
 }
 
 /// 贪心单步评分（规格 §9.2）。
@@ -1389,8 +1395,13 @@ mod tests {
     #[test]
     fn ai_enabled_gate() {
         let mut s = State::new();
+        s.ai_side = SIDE_RED; // ROUND_40：AI 方由首翻定（此处模拟已定红方）
         s.turn = SIDE_RED;
         assert!(ai_enabled(&s, true), "AI 方+PLAY+vs_ai=1 介入");
+        s.turn = SIDE_RED;
+        s.ai_side = crate::state::SIDE_UNKNOWN;
+        assert!(!ai_enabled(&s, true), "首翻前 ai_side=UNKNOWN → AI 不介入（无阵营业务）");
+        s.ai_side = SIDE_RED;
         s.turn = SIDE_BLUE;
         assert!(!ai_enabled(&s, true), "非 AI 方不介入");
         s.turn = SIDE_RED;

@@ -9,7 +9,7 @@
 //!   - 修复 = ai.rs `evaluate` 加 CAMP_BONUS（行营安全奖励），让 AI 珍惜安全岛。
 use junqi_rs::ai;
 use junqi_rs::rules;
-use junqi_rs::state::{Cell, Rank, MODE_LAY, SIDE_BLUE, SIDE_RED, State};
+use junqi_rs::state::{Cell, Rank, MODE_LAY, SIDE_BLUE, SIDE_RED, SIDE_UNKNOWN, State};
 
 fn cell(rank: u8, side: junqi_rs::state::Side, rev: bool) -> Cell {
     // 红方已翻开存 rank+0xc（state.rs rank_of 契约）
@@ -197,37 +197,29 @@ fn probe_camp_risky_advance_declined() {
 // ═══════════════ ROUND_34 用户"对方两个司令"真 bug 回归 ═══════════════
 
 #[test]
-fn probe_two_commanders_split_by_preset_color() {
-    // 用户实锤：暗棋一方翻到两个司令（红区司令 + 蓝区司令都归同一方）。
-    // ★ 根因：旧版暗棋布局 side=SIDE_UNKNOWN + flip 时 `c.side=st.turn` 把翻出的子
-    //   动态赋给翻子方 → 先手可抢走两个司令。违反 ruleflip「先手玩家翻出第一个棋子后，
-    //   则确定该玩家持此种颜色的棋子」——颜色是**预设**的（红区红/蓝区蓝），翻子只揭示。
-    //
-    //   玩家翻蓝区司令(24,预设蓝)归蓝；AI 翻红区司令(35,预设红)归红。两司令必分属双方。
+fn probe_two_commanders_split_by_hidden_color() {
+    // ★ ROUND_40（用户裁决「暗棋只有翻棋后才有业务」+ 选「任意暗子可先翻·贴原文」）：
+    //   旧 ROUND_34 用"半区预设色"修两司令 bug，但让未翻子开局即带归属 → 违背用户裁决。
+    //   新模型：未翻子全 UNKNOWN（零业务），任意暗子可翻；翻出子按**暗藏色**（半区固定）
+    //   定 side，首翻定先手方颜色 + AI 反色。两半区各恰 1 司令 → 仍不可能一方两司令。
     let mut s = junqi_rs::gametest::make_flip_layout();
-    s.turn = SIDE_BLUE;    // 玩家先手
-    // 布局真值：蓝区司令 cell24=(4,4)，红区司令 cell35=(7,0)
+    assert_eq!(s.ai_side, SIDE_UNKNOWN, "首翻前无阵营业务");
+    assert!(s.cells.iter().filter(|c| !c.is_empty()).all(|c| c.side == SIDE_UNKNOWN),
+            "暗棋开局所有子 UNKNOWN（翻棋后才有业务）");
+    // 布局真值：蓝区司令 cell24=(4,4) 藏蓝，红区司令 cell35=(7,0) 藏红
     assert_eq!(junqi_rs::state::rank_of(&s.cells[24]), Rank(1), "cell24 应为司令");
     assert_eq!(junqi_rs::state::rank_of(&s.cells[35]), Rank(1), "cell35 应为司令");
-    assert_eq!(s.cells[24].side, SIDE_BLUE, "蓝区司令预设蓝");
-    assert_eq!(s.cells[35].side, SIDE_RED, "红区司令预设红");
-    // 玩家翻蓝区司令 → 归蓝（玩家）
-    assert!(junqi_rs::rules::flip(&mut s, 24), "玩家应能翻己方蓝区司令");
-    assert_eq!(s.cells[24].side, SIDE_BLUE, "蓝区司令翻出归蓝");
-    // AI 翻红区司令 → 归红（AI）
-    assert!(junqi_rs::rules::flip(&mut s, 35), "AI 应能翻己方红区司令");
-    assert_eq!(s.cells[35].side, SIDE_RED, "红区司令翻出归红");
-    // ★ 判据：两个司令分属双方（旧 bug 是同归一方）
-    assert_ne!(s.cells[24].side, s.cells[35].side, "两个司令必须分属双方（修复后）");
-    // 玩家不能再翻对方色暗子（can_flip 按己方色）
-    s.turn = SIDE_BLUE;
-    // 找一个蓝区未翻子，玩家可翻；红区未翻子玩家不可翻
-    let blue_hidden = (0..30).find(|&i| !s.cells[i].is_empty() && !s.cells[i].revealed && s.cells[i].side == SIDE_BLUE);
-    let red_hidden = (0..60).find(|&i| !s.cells[i].is_empty() && !s.cells[i].revealed && s.cells[i].side == SIDE_RED);
-    if let Some(i) = blue_hidden {
-        assert!(junqi_rs::rules::can_flip(&s, i), "玩家应能翻己方蓝区暗子");
-    }
-    if let Some(i) = red_hidden {
-        assert!(!junqi_rs::rules::can_flip(&s, i), "玩家不能翻对方红区暗子（归对方，不利）");
-    }
+    // ★ 先手可翻任意暗子——此处先翻红半区司令 → 先手持红、AI 持蓝
+    assert!(junqi_rs::rules::flip(&mut s, 35), "先手可翻任意暗子（红半区司令）");
+    assert_eq!(s.cells[35].side, SIDE_RED, "翻出按暗藏色定红");
+    assert_eq!(s.ai_side, SIDE_BLUE, "先手翻红 → AI 持反色蓝");
+    assert_eq!(s.turn, SIDE_BLUE, "切到 AI 方");
+    // AI 翻蓝半区司令 → 定蓝
+    assert!(junqi_rs::rules::flip(&mut s, 24), "AI 可翻蓝半区司令");
+    assert_eq!(s.cells[24].side, SIDE_BLUE, "蓝区司令定蓝");
+    // ★ 判据：两个司令分属双方（无论谁先翻哪半区）
+    assert_ne!(s.cells[24].side, s.cells[35].side, "两个司令必须分属双方");
+    // 翻后才有业务：任意已翻明子可选走，未翻子 side 仍 UNKNOWN
+    assert!(s.cells.iter().any(|c| !c.is_empty() && !c.revealed && c.side == SIDE_UNKNOWN),
+            "仍有未翻子零业务");
 }

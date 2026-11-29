@@ -514,7 +514,7 @@ pub fn can_select_for_touch(st: &State, cell: usize) -> bool {
     false
 }
 
-/// 翻棋合法性（规格 §5.2：暗棋所有背面子含军旗/地雷均可翻，0xFF 当前方定色）
+/// 翻棋合法性（规格 §5.2 / SPEC_RULES §3.1：暗棋所有背面子含军旗/地雷均可翻）
 pub fn can_flip(st: &State, idx: usize) -> bool {
     use crate::state::Stage;
     if idx >= N_CELLS || st.stage != Stage::Play {
@@ -530,25 +530,32 @@ pub fn can_flip(st: &State, idx: usize) -> bool {
     if c.is_empty() || c.revealed {
         return false;
     }
-    // ★ ROUND_34（用户"对方两个司令"）：暗棋只翻**己方**暗子。
-    //   依据 = ruleflip「两个玩家轮流翻棋，先手玩家翻出第一个棋子后，则确定该玩家持此种颜色的棋子」
-    //   + 固定布局（两半区兵种构成完全相同，各 25 子、各恰 1 司令/1 军旗）。
-    //   半区归属固定（蓝半区=蓝方、蓝半区恰 1 司令；红半区=红方、红半区恰 1 司令）
-    //   → **任一方永不可能拿到两个司令**（旧版"翻到的子归翻子方"才导致一方两司令）。
-    //   只能翻己方暗子：敌方暗子不可触碰（否则等于把敌子翻给自己看 = 信息泄露）。
-    c.side == st.turn
+    // ★ ROUND_40（用户裁决「暗棋只有翻棋后才有业务」+ 贴 ruleflip 原文）：
+    //   **任意暗子可翻**（含首手），不按 side 过滤——首翻前所有子 side=UNKNOWN，
+    //   本就没有己方/敌方概念（零业务）。翻出子按**暗藏色**（半区固定）定 side：
+    //   暗藏色不随翻子方改变 → 两半区各恰 1 司令，任方不可能两司令。
+    true
 }
 
-/// 翻棋执行（规格 §5：定色 + revealed + 切 turn + 收口，不计步）
+/// 翻棋执行（规格 §5：首翻定色 + revealed + 切 turn + 收口，不计步）
 pub fn flip(st: &mut State, idx: usize) -> bool {
     if !can_flip(st, idx) {
         return false;
     }
-    let c = &mut st.cells[idx];
-    // ★ ROUND_34：颜色**预设**（蓝半区=蓝方、红半区=红方），翻子只揭示、**不改归属**。
-    //   旧版 `c.side = st.turn` 把翻出的子动态赋给翻子方 → 一方可拿两个司令（用户实锤）。
-    c.revealed = true;
-    st.turn = st.turn.opposite();
+    // ★ ROUND_40：暗藏色按半区固定（未翻子不可移动，位置即原始半区）
+    let hidden = crate::state::State::hidden_side_of(idx);
+    {
+        let c = &mut st.cells[idx];
+        c.side = hidden; // 从 UNKNOWN 定为暗藏色（翻棋后才"有业务"）
+        c.revealed = true;
+    }
+    // ★ ROUND_40：首翻定双方阵营——先手方=翻出暗藏色，AI 方=反色（动态，不再硬编码红方）
+    if st.ai_side == crate::state::SIDE_UNKNOWN {
+        st.ai_side = hidden.opposite();
+        st.turn = st.ai_side; // 切到对手（人机=AI 方）行动
+    } else {
+        st.turn = st.turn.opposite();
+    }
     stalemate_after(st); // 翻棋收口（和棋+困毙），不切计步（§4.2）
     true
 }
@@ -984,19 +991,53 @@ fn base_gate_does_not_peek_hidden_rank() {
         assert_eq!(s.winner, Winner::Blue, "蓝方扛旗胜");
     }
 
-    // §5 翻棋（暗棋 0xFF 定色 + revealed）
+    // §5 翻棋（★ ROUND_40：暗子 UNKNOWN → 翻出按暗藏色定色 + revealed）
     #[test]
     fn flip_0xff_fix_side() {
         let mut s = State::new();
         s.mode = MODE_FLIP;
         s.cfg[4] = 1;
-        s.cells[25] = Cell { rank: Rank(3), side: SIDE_BLUE, revealed: false };
+        s.cells[25] = Cell { rank: Rank(3), side: SIDE_UNKNOWN, revealed: false };
         s.turn = SIDE_BLUE;
-        assert!(can_flip(&s, 25), "未定色当前方可翻");
+        assert!(can_flip(&s, 25), "未翻暗子可翻（任意暗子可先翻）");
         assert!(flip(&mut s, 25));
-        assert_eq!(s.cells[25].side, SIDE_BLUE, "定色归翻子方（蓝）");
+        assert_eq!(s.cells[25].side, SIDE_BLUE, "翻出按暗藏色定蓝（cell25 蓝半区）");
         assert!(s.cells[25].revealed);
+        assert_eq!(s.ai_side, SIDE_RED, "首翻蓝 → AI 持反色红");
         assert_eq!(s.turn, SIDE_RED, "翻棋切回合");
+    }
+
+    // ★ ROUND_40：首翻前 AI 不介入（无阵营业务）→ 首翻后动态 ai_side 介入 → 轮转退出
+    #[test]
+    fn ai_reply_gate_follows_first_flip_dynamic_side() {
+        let mut s = crate::gametest::make_flip_layout();
+        assert!(!crate::ai::ai_enabled(&s, true), "首翻前 ai_side=UNKNOWN → AI 不介入");
+        assert!(flip(&mut s, 35), "首手翻红半区 → 先手红、AI 蓝");
+        assert!(crate::ai::ai_enabled(&s, true), "首翻后 turn=ai_side → AI 应介入");
+        assert!(flip(&mut s, 24), "AI 翻蓝半区");
+        assert!(!crate::ai::ai_enabled(&s, true), "回到玩家回合 → AI 不介入");
+    }
+
+    // ★ ROUND_40（用户裁决 + 贴 ruleflip 原文）：首翻任意暗子定色 + 翻前零业务 + 两司令分属双方
+    #[test]
+    fn first_flip_any_hidden_assigns_sides() {
+        let mut s = crate::gametest::make_flip_layout();
+        // ① 翻棋前：所有子 UNKNOWN + ai_side UNKNOWN（零业务）
+        assert_eq!(s.ai_side, SIDE_UNKNOWN, "首翻前无阵营业务");
+        assert!(s.cells.iter().filter(|c| !c.is_empty()).all(|c| c.side == SIDE_UNKNOWN && !c.revealed),
+                "翻棋前所有子 UNKNOWN 未翻（无业务）");
+        assert!(!can_move(&s, 24, 25), "未翻子不可走（无业务）");
+        // ② 首翻**红半区**司令 cell35 → 先手=红、AI=蓝（贴"翻出第一个棋子定色"）
+        assert_eq!(rank_of(&s.cells[35]), Rank(1), "cell35 红区司令");
+        assert!(flip(&mut s, 35), "首手可翻任意暗子（含红半区）");
+        assert_eq!(s.cells[35].side, SIDE_RED, "翻出按暗藏色定红");
+        assert_eq!(s.ai_side, SIDE_BLUE, "先手翻红 → AI 持反色蓝");
+        assert_eq!(s.turn, SIDE_BLUE, "切 AI 方");
+        // ③ AI 翻蓝半区司令 cell24 → 两司令分属双方（不回退"两个司令"bug）
+        assert_eq!(rank_of(&s.cells[24]), Rank(1), "cell24 蓝区司令");
+        assert!(flip(&mut s, 24), "AI 可翻蓝半区司令");
+        assert_eq!(s.cells[24].side, SIDE_BLUE);
+        assert_ne!(s.cells[24].side, s.cells[35].side, "两司令必分属双方");
     }
 
     // §5.2 暗棋军旗/地雷均可翻（ROUND_20/21 修正）

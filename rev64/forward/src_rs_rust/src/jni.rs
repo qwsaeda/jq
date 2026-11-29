@@ -1030,7 +1030,7 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
                 crate::log::info(&format!("AI_RHYTHM player ms={}", fx_now_ms()));
                 // 玩家【翻棋】后延迟 AI 应着 1s（2026-11-26 用户"翻棋回合休息1s停顿"），
                 // OnTimer 到期执行，让玩家看清翻出 rank + 定色再等 AI 动。
-                if u.vs_ai && st.turn == crate::state::SIDE_RED && st.stage == crate::state::Stage::Play {
+                if crate::ai::ai_enabled(st, u.vs_ai) {
                     ai_schedule_reply_after(super::AI_FLIP_REPLY_DELAY_MS);
                 }
                 inv_check(&before, st, "player", "flip");
@@ -1054,7 +1054,7 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
                         G_MOVES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                         crate::log::setprop("jq.move", &format!("{:?}", e));
                         crate::log::info(&format!("AI_RHYTHM player ms={}", fx_now_ms()));
-                        if u.vs_ai && st.turn == crate::state::SIDE_RED && st.stage == crate::state::Stage::Play {
+                        if crate::ai::ai_enabled(st, u.vs_ai) {
                             ai_schedule_reply_after(super::AI_REPLY_DELAY_MS); // 走子：500ms（动作明确）
                         }
                         inv_check(&before, st, "player", "move");

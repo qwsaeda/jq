@@ -216,6 +216,10 @@ pub struct State {
     pub mines_cleared: [i32; 2], // 暗棋工兵挖雷计数 [蓝,红]
     pub pieces_left: [i32; 2],   // 存活子数快照（仅开局置25/存档归零/域校验；无增量递减——对齐 C 已删 refresh 口径）
     pub mode: u8,          // MODE_LAY / MODE_FLIP
+    /// ★ ROUND_40：AI 方（ruleflip「首翻定色」后确定）。SIDE_UNKNOWN=首翻未发生（无阵营业务），
+    ///   首翻时定为「翻出暗藏色」的反色（人机 AI 持反色）。`ai_enabled` 据此动态判断，
+    ///   不再硬编码红方。undo_restore 全字段覆盖自动同步；不持久化（读档按 mode 重置）。
+    pub ai_side: Side,
     /// 规则开关实时值（规格 §2：cfg[0]和棋 cfg[1]大本营 cfg[2]吃雷 cfg[3]吃旗 cfg[4]暗棋门槛）
     /// ★ ROUND_12 D3-N1 注释更正：旧注释"开局快照语义"与 SPEC §2 相反——cfg 是 UI 层改开关
     ///   即写的【实时全局值】（规则引擎读当前值），不是开局快照；快照回滚由 Ui::cfg_snap 负责。
@@ -252,11 +256,20 @@ impl State {
             mines_cleared: [0, 0],
             pieces_left: [0, 0],
             mode: MODE_FLIP,
+            ai_side: SIDE_UNKNOWN,
             // 规则开关默认全开（对齐原版：和棋/大本营/吃雷/吃旗/暗棋门槛）
             cfg: [1, 1, 1, 1, 1],
             wgpu_init_done: false,
             wgpu_log_done: false,
         }
+    }
+
+    /// ★ ROUND_40：暗棋未翻子的暗藏颜色（半区固定）。
+    ///   依据 = ruleflip「先手翻出第一个棋子后确定颜色」+ 原版布局两半区各 25 子、
+    ///   各恰 1 司令/1 军旗。蓝半区（row0-5）藏蓝、红半区（row6-11）藏红。
+    ///   未翻子不可移动（move_legal 拒 !revealed），故其位置即原始半区、藏色稳定。
+    pub fn hidden_side_of(idx: usize) -> Side {
+        if idx < N_CELLS && idx / 5 >= 6 { SIDE_RED } else { SIDE_BLUE }
     }
 
     /// 整盘恢复（悔棋）：全字段覆盖（规格 §6）
