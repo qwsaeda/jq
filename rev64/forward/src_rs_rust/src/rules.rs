@@ -203,8 +203,11 @@ fn move_legal(st: &State, from: usize, to: usize, turn: Option<Side>) -> bool {
     if sr == RANK_FLAG || sr == RANK_MINE {
         return false;
     }
-    // 源格在大本营 + cfg1 开 → 冻结不可动
-    if st.cfg[1] == 1 && is_base(cell_row(from) as i32, cell_col(from) as i32) {
+    // ★ ROUND_37（W-08 / R-06 裁决）：源格在大本营 + cfg1 开 → 冻结不可动。
+    //   但**只有"本局移动进入过"的子才冻结**（enter_base[from]）；开局摆入大本营的棋子
+    //   （原版布局 byte28 排长落 (0,3)/(11,1)）不算"进入"，可正常移动——
+    //   否则每方各有 1 枚子从开局永久冻结（暗棋下还因安全岛不可被吃）= 死子缺陷。
+    if st.cfg[1] == 1 && is_base(cell_row(from) as i32, cell_col(from) as i32) && st.enter_base[from] {
         return false;
     }
     // 暗棋：未翻不可动（src 未揭示 或 side 未定）
@@ -273,8 +276,11 @@ fn move_legal(st: &State, from: usize, to: usize, turn: Option<Side>) -> bool {
     // ★ 依据 rulelay 原文「军旗必须放在大本营中」+ ruleflip「大本营的地雷、军旗可以吃」
     //   → 大本营内可被吃的是雷/旗；普通子进大本营按 cfg4 门控（暗棋下大本营是安全岛）。
     if is_base(tr, tc) {
+        // ★ ROUND_37（R-05 裁决）：原文只说"进入任何大本营的棋子不能再移动"，
+        //   并**未禁止**进入空大本营。旧实现恒拒 → 军旗被扛走后该格永久封死（不合理）。
+        //   现允许进入空大本营（落子后由 enter_base 标记冻结）。
         if dst.is_empty() {
-            return false;
+            // 允许进入；冻结由 try_move 收口处 enter_base[to]=true 维护
         }
         // 暗棋：大本营内普通子不可被吃（仅雷/旗）——审计 A2：须受 cfg4 门控，cfg4=0 退明棋语义
         // ★ ROUND_24 D5-N1（ROUND_23 同型残留修复）：暗棋未翻暗子不得被透视真 rank。
@@ -469,6 +475,16 @@ pub fn try_move(st: &mut State, from: usize, to: usize) -> Result<Ev, MoveError>
             Ev::Eat
         }
     };
+
+    // ★ ROUND_37（W-08）：维护"本局移动进入大本营"标记。
+    //   源格若是大本营且子已移出 → 清标记（子离开大本营）；
+    //   落点若是大本营 → 置标记（本步移动进入 → 此后冻结）。
+    if is_base(cell_row(from) as i32, cell_col(from) as i32) {
+        st.enter_base[from] = false;
+    }
+    if is_base(cell_row(to) as i32, cell_col(to) as i32) && !st.cells[to].is_empty() {
+        st.enter_base[to] = true;
+    }
 
     // 通用收口（非终局路径：切 turn + 计数 + 收口）
     if st.stage == Stage::Play {
@@ -1139,6 +1155,42 @@ fn base_gate_does_not_peek_hidden_rank() {
     }
 
     /// ★ ROUND_34：布局限制三条（rulelay 原文）判据——用原版文案常量核对，
+    /// ★ ROUND_37（SDD：W-08 / R-06 裁决）：大本营冻结只约束"本局移动进入"的子。
+    ///   不变量判据：① 开局摆入大本营的棋子可移动（原版布局 byte28 排长即此情形）
+    ///              ② 移动进入大本营后冻结 ③ 悔棋恢复同步。
+    #[test]
+    fn base_entered_freezes_initial_piece_moves() {
+        // ① 开局摆入大本营的子（enter_base=false）不被冻结门拦截：
+        //    用干净局面单独放大本营 cell3，验证 can_move 不因"在大本营"恒拒。
+        let mut solo = State::new();
+        solo.mode = MODE_LAY;
+        solo.cfg = [1, 1, 1, 1, 0];
+        for c in solo.cells.iter_mut() { *c = Cell::empty(); }
+        solo.cells[3] = Cell { rank: Rank(8), side: SIDE_BLUE, revealed: true };
+        solo.cells[4] = Cell { rank: Rank(7 + 0x0c), side: SIDE_RED, revealed: true }; // (0,4) 可吃邻敌
+        solo.turn = SIDE_BLUE;
+        assert!(!solo.enter_base[3], "开局摆入不算'进入'");
+        assert!(can_move(&solo, 3, 4), "开局摆在大本营的子必须能移动（冻结门不得恒拒）");
+
+        // ② 移动进入大本营 → 冻结
+        let mut s2 = State::new();
+        s2.mode = MODE_LAY;
+        s2.cfg = [1, 1, 1, 1, 0];
+        for c in s2.cells.iter_mut() { *c = Cell::empty(); }
+        s2.cells[4] = Cell { rank: Rank(3), side: SIDE_BLUE, revealed: true }; // (0,4) 邻接大本营(0,3)
+        s2.cells[3] = Cell { rank: Rank(8 + 0x0c), side: SIDE_RED, revealed: true }; // 大本营敌子
+        s2.turn = SIDE_BLUE;
+        assert!(try_move(&mut s2, 4, 3).is_ok(), "应能吃掉大本营里的敌子进入");
+        assert!(s2.enter_base[3], "移动进入大本营须置标记");
+        assert!(!can_move(&s2, 3, 2) && !can_move(&s2, 3, 4), "进入大本营后冻结");
+
+        // ③ 悔棋恢复同步
+        let before = s2.clone();
+        s2.enter_base[3] = false;
+        s2.undo_restore(&before);
+        assert!(s2.enter_base[3], "undo_restore 须同步 enter_base 标记");
+    }
+
     ///   不写死布局坐标（不变量：默认布局必须合法；三种违规各能被检出）。
     #[test]
     fn layout_restrictions_follow_original_text() {

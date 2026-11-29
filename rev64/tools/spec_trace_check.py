@@ -128,7 +128,7 @@ PRODUCTION_FNS = {
     "move_legal", "can_move", "can_move_any", "try_move", "can_flip", "flip",
     "side_stalemated", "side_has_normal", "on_draw", "on_stalemate", "validate_layout",
     # state.rs
-    "rank_of", "mobile_count", "draw_pressure",
+    "rank_of", "mobile_count", "draw_pressure", "undo_restore",
     # ai.rs
     "material", "evaluate", "ai_score", "exchange_adjust", "ai_pick", "search_pick",
     "root_draw_bonus", "pst_position", "advance_bonus", "mine_progress",

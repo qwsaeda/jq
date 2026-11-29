@@ -66,14 +66,16 @@ mod tests {
         assert!(cm, "A3 工兵一步入空行营");
     }
 
-    // A4：工兵 (1,1) → (0,1) 大本营（空大本营不可入）
+    // A4：工兵 (1,1) → (0,1) 空大本营
+    // ★ ROUND_37（R-05 裁决）：原文只说"进入大本营的棋子不能再移动"，未禁进入空大本营。
+    //   旧判据"空大本营不可入"会让旗被扛走后该格永久封死 → 按裁决重写。
     #[test]
     fn a4_into_base_empty() {
         let mut st = State::new();
         probe_clear(&mut st);
         probe_put(&mut st, 1, 1, 9, SIDE_BLUE, true);
         let cm = rules::can_move(&st, cell_index(1, 1), cell_index(0, 1));
-        assert!(!cm, "A4 空大本营不可入");
+        assert!(cm, "A4 空大本营可进入（原文未禁；进入后冻结由 enter_base 维护）");
     }
 
     // A5：越界 from（N_CELLS+5）→ false（入口拒）

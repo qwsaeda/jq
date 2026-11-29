@@ -202,6 +202,12 @@ pub fn rank_of(c: &Cell) -> Rank {
 #[derive(Clone, Debug)]
 pub struct State {
     pub cells: [Cell; N_CELLS],
+    /// ★ ROUND_37（W-08 / R-06 裁决）："本局移动进入过大本营"的运行时标记。
+    ///   原文「进入任何大本营的棋子不能再移动」只约束**移动进入**的子；
+    ///   开局摆入大本营的子（原版布局 byte28 排长落 (0,3)/(11,1)）不算"进入"，可正常移动。
+    ///   默认全 false（开局摆入的棋子不冻结）；`rules::try_move` 在棋子落入大本营时置 true；
+    ///   `undo_restore` 全字段覆盖自动同步（State Clone）。不参与序列化（每局重置）。
+    pub enter_base: [bool; N_CELLS],
     pub turn: Side,      // 当前方（类型安全 enum，原 u8 0/1）
     pub stage: Stage,
     pub winner: Winner,
@@ -237,6 +243,7 @@ impl State {
     pub fn new() -> Self {
         Self {
             cells: [Cell::empty(); N_CELLS],
+            enter_base: [false; N_CELLS],
             turn: SIDE_BLUE,
             stage: Stage::Play,
             winner: Winner::None,

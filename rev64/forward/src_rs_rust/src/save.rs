@@ -518,6 +518,7 @@ pub fn deserialize_state(text: &str) -> Option<State> {
     let cfg: [u8; 5] = [pu8(11)?, pu8(12)?, pu8(13)?, pu8(14)?, pu8(15)?];
     let mut st = State {
         cells: [Cell::empty(); N_CELLS],
+        enter_base: [false; N_CELLS], // W-08：不持久化，读档视为"本局未移动进入"
         turn, stage, winner,
         moves_since_eat: p(4)?, total_moves: p(5)?,
         mines_cleared: [p(6)?, p(7)?], pieces_left: [p(8)?, p(9)?],
