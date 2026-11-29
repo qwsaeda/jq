@@ -393,7 +393,7 @@
 | §3 走子合法性 | `rules::move_legal_adjacent` / `move_legal_turn_gate`（相邻/回合门） |
 | §4 大本营冻结口径 | `rules::base_entered_freezes_initial_piece_moves`（开局摆入可动/移动进入才冻结/悔棋同步） |
 | §4 结算 | `rules::settle_eat` / `settle_tie` / `settle_bomb` / `bomb_vs_flag_both_removed` / `settle_mine_dead_mse_unchanged` / `settle_normal_dead_mse_zero` |
-| §4.1 终局优先级 | `rules::flag_capture_win` / `draw_no_normal` / `stalemate_no_moves`（吃旗>和>困毙） |
+| §4.1 终局优先级 | `rules::flag_capture_win` / `draw_no_normal` / `stalemate_no_moves` / `stalemate_beats_draw_when_both_hit`（吃旗即时>双困毙和>单方困毙>70/1000步和） |
 | §4.2 计步真值表 | `rules::settle_*`（各分支 mse/total/turn/收口 真值，同上 §4） |
 | §4.3 回合流转 | `rules::move_legal_turn_gate`（回合门 = turn 切分派） |
 | §5 翻棋（暗棋） | `rules::flip_0xff_fix_side` / `flip_flag_allowed_in_dark`（暗棋翻子语义：只翻己方暗子、揭示不改归属） |

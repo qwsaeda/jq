@@ -639,21 +639,33 @@ pub fn side_has_normal(st: &State, side: Side) -> bool {
     false
 }
 
-/// 终局收口（规格 §4.1：吃旗/炸旗即时终局 > 和棋 > 困毙）
+/// 终局收口（规格 §4.1 / SPEC_RULES §3.4）
+///
+/// ★ ROUND_37 R-10 裁决（依据 = rulelay/ruleflip 原文**条款顺序**）：
+///   「棋子被吃光、军旗被扛、**无棋可走都会被判负**。连续 70 步没有吃子，判和。
+///     双方总步数达到 1000 步，判和。」——胜负句在和棋句**之前**。
+///   故优先级：**困毙判负 > 和棋**。旧实现先判和再判困毙 → 同一手既达成困毙又到
+///   70/1000 步时误判和棋（困毙方逃脱判负）。现按原文顺序反转。
 fn stalemate_after(st: &mut State) {
     if st.stage != Stage::Play {
         return;
     }
-    // 和棋（cfg0 开）：70 步无吃子 或 总 1000 步
+    // ① 双方均无普通子 → Draw（R-08 特例优先）：
+    //    从"杀光对方所有能移动的棋子则胜"推导——双方可动子都被杀光 → 谁也无法达成胜法。
+    //    这是**双困毙特例**，必须先于单方困毙判定，否则"双方只剩雷/旗"会被判先手方负
+    //    （而非和棋）——原版 R-08 判据钉死的正是这个结果。
+    if !side_has_normal(st, SIDE_BLUE) && !side_has_normal(st, SIDE_RED) {
+        on_draw(st);
+        return;
+    }
+    // ② 困毙判负（原文胜负句）—— 当前方无棋可走 → 对方胜
+    if side_stalemated(st, st.turn) {
+        on_stalemate(st, st.turn);
+        return;
+    }
+    // ③ 和棋（cfg0 开）：70 步无吃子 或 总 1000 步（原文和棋句，末位）
     if st.cfg[0] == 1 && (st.moves_since_eat >= crate::state::DRAW_MOVES_SINCE_EAT || st.total_moves >= crate::state::DRAW_TOTAL_MOVES) {
         on_draw(st);
-    }
-    // 双方无普通子 → Draw（存在性）
-    if st.stage == Stage::Play && !side_has_normal(st, SIDE_BLUE) && !side_has_normal(st, SIDE_RED) {
-        on_draw(st);
-    } else if st.stage == Stage::Play && side_stalemated(st, st.turn) {
-        // 当前方困毙 → 对方胜
-        on_stalemate(st, st.turn);
     }
 }
 
@@ -1024,6 +1036,22 @@ fn base_gate_does_not_peek_hidden_rank() {
         assert!(!side_has_normal(&s, SIDE_RED), "红无普通子");
         stalemate_after(&mut s);
         assert_eq!(s.winner, Winner::Draw, "双方无普通子=和棋");
+    }
+
+    // ★ ROUND_37 R-10 判据：原文条款顺序 = 胜负句在和棋句之前
+    //   → 单方困毙判负 优先于 70 步判和（同一手同时满足时判负，不判和）。
+    #[test]
+    fn stalemate_beats_draw_when_both_hit() {
+        let mut s = State::new();
+        s.mode = MODE_LAY;
+        s.cfg[0] = 1; // 和棋开
+        for c in s.cells.iter_mut() { *c = Cell::empty(); }
+        // 红方无任何子（困毙）；蓝方有 1 普通子（非双困毙）
+        s.cells[25] = Cell { rank: Rank(3), side: SIDE_BLUE, revealed: true };
+        s.turn = SIDE_RED;
+        s.moves_since_eat = 70; // 同时满足 70 步和棋线
+        stalemate_after(&mut s);
+        assert_eq!(s.winner, Winner::Blue, "困毙判负应优先于 70 步判和（原文胜负句在前）");
     }
 
     // §4.2 计步真值表（S2）：撞雷送死 mse 不变（非 ++ 非 0）
