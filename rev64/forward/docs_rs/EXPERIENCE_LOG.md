@@ -8800,3 +8800,30 @@ spec_trace 双向一致 + ①c 行为完整性生效（负向实测能抓）；f
 ### 验证
 168 lib + 14 ai_behavior + 7+7+1+2+8 全绿；clippy 0 警；spec_trace 双向一致（3 新判据追溯）；
 rail 0 差异；forward/reverse purity PASS。
+
+
+## ★ ROUND_45b（2026-11-30）用户"直线不吃棋子，傻逼智障逻辑很多"
+
+用户续骂"直线不吃棋子"。构造局面实测，定位 level1 直线不吃根因并修复。
+
+### 诊断（实测）
+| 场景 | 修复前 level1 | 根因 |
+|---|---|---|
+| 蓝师长沿铁路直线吃红排长（无保护） | 选行营(4,1) 不吃 | level1 吃子阈值 bs>=100 太高：师长吃排长 ai_score=100+70-120=**50<100** 不达；且行营奖励 60>吃子 50 压过 |
+| 红排长受军长保护 | 不吃（合理） | 吃排长会被反吃=挂子，AI 明智不吃（非缺陷） |
+
+### 修复（level1 吃子判定：分数阈值 → 安全判定）
+- 旧：level1 明确净吃需 bs>=100（分数魔法），师长吃排长 50 不达 → 直线不吃。
+- 新：level1 安全吃子 = 真实吃子且 **exchange 未罚**（sc==sc0，不被反吃）且非同级互杀
+  （sc0>2）。安全吃子优先于空移——新手区被动=不冒险，安全吃子不算冒险。
+- 实测：level1 直线吃排长(25->28)✅；受保护排长仍不吃（不挂子）✅。
+
+### 判据
+- `probe_level1_line_capture`：level1 直线滑行吃无保护排长。
+- `probe_level1_declines_protected_capture`：level1 不吃受保护排长（不矫枉过正成见子就吃）。
+- 改 `c_level1_passive_prefers_empty_move` → `c_level1_safe_capture_preferred`：ROUND_18
+  "新手区空移优先不主动吃子"被用户裁决推翻（被动=不冒险非不吃子），判据更新为新语义。
+
+### 验证
+168 lib + 16 ai_behavior + 7+7+1+2+8 全绿；clippy 0 警；spec_trace 双向一致；
+rail 0 差异；forward/reverse purity PASS。

@@ -71,6 +71,12 @@ pub fn ai_pick(st: &State, level: u8) -> Option<Move> {
     }
     let mut bf = None; // 贪心最优走子 (from, to)
     let mut bs: i32 = -1;
+    // ★ ROUND_45b（用户"直线不吃棋子"实锤）：安全吃子候选（真实吃子且不被反吃）。
+    //   exchange_adjust 未罚（sc==sc0）且非同级互杀（sc0>2）→ 安全净吃。
+    //   level1 优先安全吃子（旧阈值 bs>=100 太高：师长吃排长=50<100 不达 → 选行营，
+    //   诊断实测"直线不吃棋子"）。新手区被动=不冒险，安全吃子不算冒险。
+    let mut bf_safe = None;
+    let mut bs_safe: i32 = -1;
     let mut wf = None; // 新手档走子（★ ROUND_18：改为取 eff 最大=走远，不再取最小）
     let mut ws: i32 = -1;
 
@@ -131,6 +137,12 @@ pub fn ai_pick(st: &State, level: u8) -> Option<Move> {
                 bs = eff;
                 bf = Some((i, t));
             }
+            // ★ ROUND_45b：安全吃子记录——真实吃子、exchange 未罚（sc==sc0，不被反吃）、
+            //   非同级互杀/非亏（sc0>2，同归于尽=1 不算安全净吃）。
+            if is_real_capture && sc == sc0 && sc0 > 2 && eff > bs_safe {
+                bs_safe = eff;
+                bf_safe = Some((i, t));
+            }
             // ★ ROUND_18 审计修复（wf 方向纠正）：旧版 wf"取最小分"与距离奖励结合后
             //   反而选【最近空格】→ level=1（默认）仍一步一走。
             //   修：wf 只在【空移候选】中取 eff 最大（走远），保持"新手不主动吃子"语义
@@ -148,11 +160,10 @@ pub fn ai_pick(st: &State, level: u8) -> Option<Move> {
     //   新手区仍不冒险（不吃挂子/送死），但【明确安全净吃】（材料净得≥吃子阈值）
     //   优先于空移——不违背"新手区被动"（被动=不冒险，非见子不吃）。
     if level == 1 {
-        if let Some((f, t)) = bf {
-            let d = &st.cells[t];
-            // 明确净吃：真实吃子（目标已翻非空）且分值达净吃阈值（连长吃排长130）。
-            //   阈值 100 < 130（净吃），> 空移2+行营60 → 不误吃挂子/低价值。
-            if bs >= 100 && !d.is_empty() && d.revealed {
+        // ★ ROUND_45b：安全吃子（不被反吃、非同级互杀）优先——新手区被动=不冒险，
+        //   安全吃子不算冒险（诊断实测：旧 bs>=100 阈值致"直线吃排长=50 不达→选行营"）。
+        if let Some((f, t)) = bf_safe {
+            if bs_safe > 2 {
                 return Some(Move { from: f, to: t, is_flip: false });
             }
         }

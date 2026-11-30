@@ -314,9 +314,10 @@
   对每个合法目标（`can_move`）算 ai_score；★ ROUND_41 未翻暗子零业务不作目标（can_move 恒 false），
   ai_score 对暗目标恒返 2 为不透视兜底契约（保留）。★ ROUND_40：暗棋**任意暗子可翻**（贴 ruleflip 原文）。
 - **难度分流**（★ ROUND_34 更新 + ★ ROUND_45 修订）：
-  - level==1（新手区）：贪心；**明确安全净吃**（材料净得≥阈值，不吃挂子/送死）优先于
-    空移（★ ROUND_45 用户"有对手不吃"实锤：旧版空移恒优先→见子不吃；新手区被动=不冒险，
-    非见子不吃）；无明确净吃时空移候选优先（走远）。
+  - level==1（新手区）：贪心；**安全吃子优先**（真实吃子且不被反吃=exchange 未罚、
+    非同级互杀/非亏，★ ROUND_45b 用户"直线不吃棋子"实锤：旧 bs>=100 阈值致师长吃排长=50
+    不达→选行营=直线不吃；安全吃子不算冒险，新手区被动=不冒险非不吃子）；
+    无安全吃子时空移候选优先（走远）。受保护吃子（吃会被反吃）新手区仍不冒险（不挂子）。
   - level==2（中级区）：depth 2 搜索；
   - level>=3（高级区/好友区）：depth 4 搜索。
   - ★ 登记（未改）：原版 datah_041 有 **4 档**（新手/中级/高级/好友区），本实现把高级区
@@ -438,7 +439,7 @@
 | §9.2 军旗不支配 | `ai::flag_material_does_not_dominate_total`（旗材料 < 其余兵种之和） |
 | §9.2 挖雷项口径 | `ai::pst_mine_progress_drives_evaluation`（暗棋抬分/布局不抬分） |
 | §9.3 AI 选着 | `ai::pick_greedy_eat` / `ai_enabled_gate`（贪心/难度/翻棋回退） |
-| §9.3 AI 智力改进 | `probe_weak_piece_flees_to_camp_under_threat` / `probe_level1_eats_clear_safe_capture` / `probe_dark_level1_prefers_flip`（★ ROUND_45：行营安全岛/level1净吃/暗棋翻棋） |
+| §9.3 AI 智力改进 | `probe_weak_piece_flees_to_camp_under_threat` / `probe_level1_eats_clear_safe_capture` / `probe_dark_level1_prefers_flip` / `probe_level1_line_capture` / `probe_level1_declines_protected_capture`（★ ROUND_45/45b：行营安全岛/level1净吃/暗棋翻棋/直线吃子/不吃挂子） |
 | §9.3 4 档难度 | `ai::level4_budget_exceeds_level3`（原版 4 档：好友区预算 > 高级区） |
 | §9.4 AI 介入门控 | `ai::ai_enabled_gate`（仅 AI 方+PLAY+vs_ai 介入） |
 | §10.1 面板外取消 | `ui::outside_panel_detect` / `newgame_outside_rollback` / `gameset_outside_rollback` |

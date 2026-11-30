@@ -276,3 +276,33 @@ fn probe_dark_level1_prefers_flip() {
     assert!(mv.is_flip, "暗棋开局 level1 应优先翻棋（选 {:?}->{:?} flip={}）",
         mv.from, mv.to, mv.is_flip);
 }
+
+/// level1 直线吃安全子（用户"直线不吃棋子"实锤）：师长沿铁路直线吃排长（无保护）
+/// 应吃（旧 bs>=100 阈值：师长吃排长=50 不达 → 选行营=直线不吃）。
+#[test]
+fn probe_level1_line_capture() {
+    let mut s = State::new();
+    s.mode = MODE_LAY; s.cfg = [1,1,1,1,0]; s.turn = SIDE_BLUE; s.ai_side = SIDE_BLUE;
+    for c in s.cells.iter_mut() { *c = Cell::empty(); }
+    s.cells[25] = cell(3, SIDE_BLUE, true);  // (5,0) 蓝师长
+    s.cells[28] = cell(8, SIDE_RED, true);   // (5,3) 红排长（沿 row5 铁路直线，无保护）
+    s.cells[40] = cell(3, SIDE_RED, true);   // (8,0) 防无子异常
+    let mv = ai::ai_pick(&s, 1).unwrap();
+    assert_eq!((mv.from, mv.to), (25, 28),
+        "level1 应直线滑行吃排长（选 {:?}->{:?}）", mv.from, mv.to);
+}
+
+/// level1 不吃挂子（用户"有对手不吃"不能矫枉过正成"见子就吃"）：排长受军长保护，
+/// 吃排长会被反吃 → 被动新手区不冒险（选行营/避让，而非挂子）。
+#[test]
+fn probe_level1_declines_protected_capture() {
+    let mut s = State::new();
+    s.mode = MODE_LAY; s.cfg = [1,1,1,1,0]; s.turn = SIDE_BLUE; s.ai_side = SIDE_BLUE;
+    for c in s.cells.iter_mut() { *c = Cell::empty(); }
+    s.cells[25] = cell(3, SIDE_BLUE, true);  // (5,0) 蓝师长
+    s.cells[28] = cell(8, SIDE_RED, true);   // (5,3) 红排长
+    s.cells[29] = cell(2, SIDE_RED, true);   // (5,4) 红军长保护排长
+    let mv = ai::ai_pick(&s, 1).unwrap();
+    assert!(!(mv.from == 25 && mv.to == 28),
+        "level1 不应吃受保护排长（挂子）：选 {:?}->{:?}", mv.from, mv.to);
+}

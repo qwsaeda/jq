@@ -32,15 +32,16 @@ fn c_greedy_prefers_eat_over_empty() {
 // 分支②：level1 被动——sc>=2 取最小（空移 sc=2 < 吃子 sc=82+）
 // C: 新手区优先 ws（最小分），有空移格则选空移，不吃子
 #[test]
-fn c_level1_passive_prefers_empty_move() {
+fn c_level1_safe_capture_preferred() {
+    // ★ ROUND_45b（用户"直线不吃棋子"裁决）：level1 旧语义"空移优先不主动吃子"
+    //   （ROUND_18）已被裁决推翻——新手区被动=不冒险，安全吃子（不被反吃、非同级互杀）
+    //   优先于空移。红师长@(6,0) 吃蓝排长@(5,0)（相邻、无保护=安全）应吃。
     let mut s = State::new(); s.mode = MODE_LAY; s.cfg = [1,1,1,1,0]; clear(&mut s);
-    put(&mut s, 6, 0, 3 + 0xc, SIDE_RED, true);
-    put(&mut s, 5, 0, 8, SIDE_BLUE, true);
-    // 给一个空移目标 (6,1)（同 row 铁路/普通格，空目标 sc=2）
+    put(&mut s, 6, 0, 3 + 0xc, SIDE_RED, true); // 红师长 (6,0)
+    put(&mut s, 5, 0, 8, SIDE_BLUE, true);      // 蓝排长 (5,0) 相邻可吃，无保护
     let mv = ai_pick(&s, 1).unwrap();
-    // C 语义：ws 取 sc>=2 最小=空移(2)，应选空移目标而非吃子
-    assert_eq!(mv.from, cell_index(6,0));
-    assert!(s.cells[mv.to].rank == Rank(0), "level1 新手区应选空移(目标空), 实际 to={}", mv.to);
+    assert_eq!((mv.from, mv.to), (cell_index(6,0), cell_index(5,0)),
+        "level1 应安全吃子（红师长吃蓝排长），选 {:?}->{:?}", mv.from, mv.to);
 }
 
 // 分支③：无走子 → 翻棋（暗棋未翻子定色）
