@@ -490,6 +490,39 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
             crate::log::info(&format!("MUTUAL {}", res));
             crate::log::setprop("jq.mutualtest_res", &res);
         }
+        // ⑧b 非工兵铁路滑行吃子真机钩子：setprop jq.railtest <n>（值变化触发一次）
+        //   ★ ROUND_43（用户"直线其它棋子只能一步一步走，一步吃棋子？"）：非工兵在
+        //   铁路上应能【直线滑行】吃远处已翻敌子（rulelay「其它棋子在铁路线上只能直走」）。
+        //   构造：蓝 rank5 @ (5,0)=25，红 rank8 @ (5,3)=28，沿 row5 横铁路滑行 3 格吃子。
+        //   走真实 try_move + record_death_log（与玩家/AI 步同路径），logcat 实锤滑行吃子。
+        static RAIL_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let rseq = crate::log::getprop("jq.railtest").trim().parse::<u64>().unwrap_or(0);
+        let rdone = crate::log::getprop("jq.railtest_done").trim().parse::<u64>().unwrap_or(0);
+        if rseq > 0 && rseq != rdone && rseq != RAIL_SEQ.load(std::sync::atomic::Ordering::Relaxed) {
+            RAIL_SEQ.store(rseq, std::sync::atomic::Ordering::Relaxed);
+            crate::log::setprop("jq.railtest_done", &rseq.to_string());
+            let res = with_lock(|st, _u, _c| {
+                let mut probe = st.clone();
+                probe.mode = crate::state::MODE_LAY;
+                for c in probe.cells.iter_mut() { *c = Cell::empty(); }
+                probe.cells[25] = Cell { rank: crate::state::Rank(5),
+                    side: crate::state::SIDE_BLUE, revealed: true };
+                probe.cells[28] = Cell { rank: crate::state::Rank(8),
+                    side: crate::state::SIDE_RED, revealed: true };
+                probe.turn = crate::state::SIDE_BLUE;
+                let before = probe.clone();
+                match crate::rules::try_move(&mut probe, 25, 28) {
+                    Ok(ev) => {
+                        record_death_log(&before, &probe, 25, 28, ev);
+                        format!("ok ev={:?} dist=3 slid={}", ev,
+                            probe.cells[25].is_empty() && !probe.cells[28].is_empty())
+                    }
+                    Err(e) => format!("err={:?}", e),
+                }
+            });
+            crate::log::info(&format!("RAIL {}", res));
+            crate::log::setprop("jq.railtest_res", &res);
+        }
         // ① cfg 组合钩子：jq.cfgtest=1 → 在【clone 的 probe】上验证 cfg 读写
         // ★ ROUND_07 D5-N1 修复：旧版直接改生产 st.cfg[4]=0（污染对局）+ 恒真判定（cfg[4]==0）。
         //   现用 clone probe 验证 cfg 字段读写往返，绝不碰生产 state；恒真弱点由审计标注，

@@ -24,6 +24,12 @@
 机器校验：`python3 rev64/tools/spec_trace_check.py`（追溯矩阵双向一致）
            `python3 rev64/tools/board_rail_probe.py --check`（铁路拓扑 vs 运行时底图像素）
 
+**★ 行为维度纪律（ROUND_42/43 漏网根因，PIPELINE §四.4）**：`✅` 的定义不只是
+"实现与原文一致 + 有判据"，而是**每个用户可观察行为都有独立判据**。规则条文是
+条文级（"工兵铁路任意行走"），用户可观察是行为级（滑行到空格 / 滑行吃已翻敌子 /
+中途被阻断 / 未翻不可攻）。spec_trace 只查判据**存在**不查**语义覆盖**，故每条
+条款须在「实现位置」列标注行为清单，判据按行为拆分，防止"判据存在但行为漏测"。
+
 ---
 
 ## 1. 棋盘与拓扑（两份原文共有条款）
@@ -179,8 +185,9 @@
 
 | ID | 条款 | 实现 | 判据 | 状态 |
 |---|---|---|---|---|
-| W-12 | **工兵可沿铁路滑行吃【已翻】敌子**（rulelay「工兵可在铁路线上任意行走」；未翻暗子零业务 ROUND_41 不可攻） | `rules::rail_path_engineer`（滑行终点可为空格/已翻敌子） | `rules::engineer_slides_along_rail_to_capture` | ✅ |
+| W-12 | **工兵可沿铁路滑行吃【已翻】敌子**【行为:4】（rulelay「工兵可在铁路线上任意行走」；未翻暗子零业务 ROUND_41 不可攻） | `rules::rail_path_engineer`（滑行终点可为空格/已翻敌子） | `engineer_slide_empty` / `engineer_slide_capture_mine` / `engineer_slide_capture_flag` / `engineer_slide_unrevealed_rejected` | ✅ |
 | W-13 | **每个子怎么死的要有日志**：吃子/同归/扛旗/挖雷记死亡明细（攻方/受害 rank·side·格位 + victim GONE/SURVIVED）；异常消失走守恒看门狗 INV（jni 内部实现，函数名见源码，不在此锚定） | `rules::death_detail` + `jni::record_death_log`（logcat + `jq.death`）+ 守恒看门狗 | `rules::death_detail_reports_victim_and_attacker` | ✅ |
+| W-14 | **非工兵可沿铁路直线滑行吃【已翻】敌子**【行为:4】（rulelay「其它棋子在铁路线上只能直走，不能转弯」——"直走"=滑行，非一步；未翻暗子 ROUND_41 不可攻、中途有子阻断、公路/行营/大本营仍一步或拒） | `rules::rail_path_straight`（逐段判定铁路边 + 中途可通行；目标格可被占用=吃子） | `non_engineer_slide_capture` / `non_engineer_slide_empty` / `non_engineer_slide_blocked` / `non_engineer_no_turn` | ✅ 设备实锤（ROUND_43：RAIL ok ev=Eat dist=3 slid=true） |
 
 ## 3.4b 未翻暗子零业务裁决（R-02 / R-04 / ROUND_41）
 

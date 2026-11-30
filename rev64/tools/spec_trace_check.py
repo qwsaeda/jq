@@ -192,6 +192,18 @@ def check_rules_spec(tests: dict[str, str]) -> list[str]:
                 problems.append(
                     f"① 规格条款引用不存在的判据: {RULES_DOC.relative_to(ROOT)}:{ln_no} → {a}"
                 )
+        # ①c 行为完整性（ROUND_43/PIPELINE §四.4）：条款声明【行为:N】时，判据列去重锚点数
+        #    必须 ≥ N。spec_trace 只查判据存在不查行为覆盖（工兵滑行吃子/死亡日志漏网根因），
+        #    本检查强制"每个可观察行为 → 独立判据"，防止判据存在但行为漏测。
+        beh = re.search(r"【行为:(\d+)】", cells[1])
+        if beh:
+            n_beh = int(beh.group(1))
+            anchors = set(re.findall(r"`([A-Za-z_][A-Za-z0-9_]*)`", judge_col))
+            if len(anchors) < n_beh:
+                problems.append(
+                    f"①c 行为完整性不足: {RULES_DOC.relative_to(ROOT)}:{ln_no} → "
+                    f"{cells[0]} 声明 {n_beh} 行为但判据列仅 {len(anchors)} 锚点"
+                )
         # ①b 条款行里**任何**反引号函数名都必须是真实存在的（实现列写的生产函数也算），
         #    否则规格可以拿"看起来像测试名"的东西糊弄。
         for col in cells[:-1]:

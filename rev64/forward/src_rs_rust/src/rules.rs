@@ -1086,39 +1086,103 @@ fn base_gate_does_not_peek_hidden_rank() {
         assert!(death_detail(&before, &st2, 25, 26, Ev::Move).is_none(), "空移无死亡");
     }
 
-    // ★ ROUND_42（用户"只能一步一步吃子"实锤）：工兵应能沿铁路【滑行吃已翻敌子】
-    #[test]
-    fn engineer_slides_along_rail_to_capture() {
-        // ① 工兵沿 row5 横铁路飞吃已翻敌雷（工兵核心价值=飞挖雷）
-        let mut s = State::new();
-        s.mode = MODE_FLIP; s.cfg = [1, 1, 1, 1, 1]; s.turn = SIDE_BLUE;
+    // ★ ROUND_43 行为维度拆分（PIPELINE §四.4）：每个可观察行为 = 独立判据。
+    //   旧版把 4 行为塞进 1 个组合判据 → spec_trace 只查判据存在，行为漏测不报。
+    //   现拆成 8 个行为级判据（工兵 4 + 非工兵 4），W-12/W-14 判据列逐一锚定。
+    fn probe_clear(s: &mut State, mode: u8, cfg: [u8; 5], turn: Side) {
+        s.mode = mode; s.cfg = cfg; s.turn = turn;
         for c in s.cells.iter_mut() { *c = Cell::empty(); }
+    }
+
+    /// 非工兵【行为：直线滑行吃已翻敌子】（远距离吃子）
+    #[test]
+    fn non_engineer_slide_capture() {
+        let mut s = State::new();
+        probe_clear(&mut s, MODE_LAY, [1, 1, 1, 1, 0], SIDE_BLUE);
+        s.cells[cell_index(5, 0)] = Cell { rank: Rank(5), side: SIDE_BLUE, revealed: true };
+        s.cells[cell_index(5, 3)] = Cell { rank: Rank(8), side: SIDE_RED, revealed: true };
+        assert!(can_move(&s, cell_index(5, 0), cell_index(5, 3)),
+            "非工兵应能沿 row5 铁路滑行吃远处敌子");
+        let ev = try_move(&mut s, cell_index(5, 0), cell_index(5, 3)).unwrap();
+        assert_eq!(ev, Ev::Eat, "非工兵滑行吃=EV_EAT");
+        assert!(s.cells[cell_index(5, 0)].is_empty());
+        assert_eq!(rank_of(&s.cells[cell_index(5, 3)]), Rank(5), "非工兵落位");
+    }
+
+    /// 非工兵【行为：直线滑行走空格】（远距离走子，非吃）
+    #[test]
+    fn non_engineer_slide_empty() {
+        let mut s = State::new();
+        probe_clear(&mut s, MODE_LAY, [1, 1, 1, 1, 0], SIDE_BLUE);
+        s.cells[cell_index(5, 0)] = Cell { rank: Rank(5), side: SIDE_BLUE, revealed: true };
+        assert!(can_move(&s, cell_index(5, 0), cell_index(5, 4)), "非工兵滑行走空格");
+    }
+
+    /// 非工兵【行为：中途有子阻断滑行】（不能穿子）
+    #[test]
+    fn non_engineer_slide_blocked() {
+        let mut s = State::new();
+        probe_clear(&mut s, MODE_LAY, [1, 1, 1, 1, 0], SIDE_BLUE);
+        s.cells[cell_index(5, 0)] = Cell { rank: Rank(5), side: SIDE_BLUE, revealed: true };
+        s.cells[cell_index(5, 2)] = Cell { rank: Rank(7), side: SIDE_RED, revealed: true };
+        assert!(!can_move(&s, cell_index(5, 0), cell_index(5, 4)), "中途有子阻断滑行");
+    }
+
+    /// 非工兵【行为：不可拐弯】（只能直走）
+    #[test]
+    fn non_engineer_no_turn() {
+        let mut s = State::new();
+        probe_clear(&mut s, MODE_LAY, [1, 1, 1, 1, 0], SIDE_BLUE);
+        s.cells[cell_index(5, 0)] = Cell { rank: Rank(5), side: SIDE_BLUE, revealed: true };
+        s.cells[cell_index(5, 3)] = Cell { rank: Rank(8), side: SIDE_RED, revealed: true };
+        assert!(!can_move(&s, cell_index(5, 0), cell_index(3, 2)), "非工兵不可拐弯");
+    }
+
+    /// 工兵【行为：沿铁路滑行飞挖已翻敌雷】（工兵核心价值）
+    #[test]
+    fn engineer_slide_capture_mine() {
+        let mut s = State::new();
+        probe_clear(&mut s, MODE_FLIP, [1, 1, 1, 1, 1], SIDE_BLUE);
         s.cells[cell_index(5, 0)] = Cell { rank: RANK_WORKER, side: SIDE_BLUE, revealed: true };
         s.cells[cell_index(5, 3)] = Cell { rank: RANK_MINE, side: SIDE_RED, revealed: true };
         assert!(can_move(&s, cell_index(5, 0), cell_index(5, 3)),
-            "工兵应能沿铁路滑行吃已翻敌雷（旧版只能一步吃=违背规则）");
+            "工兵应能沿铁路滑行吃已翻敌雷");
         let ev = try_move(&mut s, cell_index(5, 0), cell_index(5, 3)).unwrap();
         assert_eq!(ev, Ev::Mine, "工兵滑行飞挖雷=EV_MINE");
         assert!(s.cells[cell_index(5, 0)].is_empty(), "工兵源清空");
         assert_eq!(rank_of(&s.cells[cell_index(5, 3)]), RANK_WORKER, "工兵落位挖雷");
-        // ② 工兵沿 row5 横铁路飞吃已翻敌旗（cfg4 开需已挖 3 雷——先补齐）
-        let mut s2 = State::new();
-        s2.mode = MODE_FLIP; s2.cfg = [1, 1, 1, 1, 1]; s2.turn = SIDE_BLUE;
-        for c in s2.cells.iter_mut() { *c = Cell::empty(); }
-        s2.mines_cleared[SIDE_BLUE as usize] = 3;
-        s2.cells[cell_index(5, 0)] = Cell { rank: RANK_WORKER, side: SIDE_BLUE, revealed: true };
-        s2.cells[cell_index(5, 3)] = Cell { rank: RANK_FLAG, side: SIDE_RED, revealed: true };
-        assert!(can_move(&s2, cell_index(5, 0), cell_index(5, 3)),
-            "工兵滑行飞扛已翻旗（已挖满3雷）");
-        assert_eq!(try_move(&mut s2, cell_index(5, 0), cell_index(5, 3)).unwrap(), Ev::Flag);
-        assert_eq!(s2.winner, Winner::Blue, "飞扛旗终局胜");
-        // ③ 工兵不可滑行吃未翻暗子（ROUND_41 零业务）——中途目标
-        let mut s3 = State::new();
-        s3.mode = MODE_FLIP; s3.cfg = [1, 1, 1, 1, 1]; s3.turn = SIDE_BLUE;
-        for c in s3.cells.iter_mut() { *c = Cell::empty(); }
-        s3.cells[cell_index(5, 0)] = Cell { rank: RANK_WORKER, side: SIDE_BLUE, revealed: true };
-        s3.cells[cell_index(5, 3)] = Cell { rank: RANK_MINE, side: SIDE_UNKNOWN, revealed: false };
-        assert!(!can_move(&s3, cell_index(5, 0), cell_index(5, 3)), "工兵不可滑行吃未翻暗子（零业务）");
+    }
+
+    /// 工兵【行为：沿铁路滑行飞扛已翻敌旗】（挖满 3 雷后）
+    #[test]
+    fn engineer_slide_capture_flag() {
+        let mut s = State::new();
+        probe_clear(&mut s, MODE_FLIP, [1, 1, 1, 1, 1], SIDE_BLUE);
+        s.mines_cleared[SIDE_BLUE as usize] = 3;
+        s.cells[cell_index(5, 0)] = Cell { rank: RANK_WORKER, side: SIDE_BLUE, revealed: true };
+        s.cells[cell_index(5, 3)] = Cell { rank: RANK_FLAG, side: SIDE_RED, revealed: true };
+        assert!(can_move(&s, cell_index(5, 0), cell_index(5, 3)), "工兵滑行飞扛已翻旗");
+        assert_eq!(try_move(&mut s, cell_index(5, 0), cell_index(5, 3)).unwrap(), Ev::Flag);
+        assert_eq!(s.winner, Winner::Blue, "飞扛旗终局胜");
+    }
+
+    /// 工兵【行为：不可滑行吃未翻暗子】（ROUND_41 零业务）
+    #[test]
+    fn engineer_slide_unrevealed_rejected() {
+        let mut s = State::new();
+        probe_clear(&mut s, MODE_FLIP, [1, 1, 1, 1, 1], SIDE_BLUE);
+        s.cells[cell_index(5, 0)] = Cell { rank: RANK_WORKER, side: SIDE_BLUE, revealed: true };
+        s.cells[cell_index(5, 3)] = Cell { rank: RANK_MINE, side: SIDE_UNKNOWN, revealed: false };
+        assert!(!can_move(&s, cell_index(5, 0), cell_index(5, 3)), "工兵不可滑行吃未翻暗子");
+    }
+
+    /// 工兵【行为：沿铁路滑行到空格】（非吃）
+    #[test]
+    fn engineer_slide_empty() {
+        let mut s = State::new();
+        probe_clear(&mut s, MODE_FLIP, [1, 1, 1, 1, 1], SIDE_BLUE);
+        s.cells[cell_index(5, 0)] = Cell { rank: RANK_WORKER, side: SIDE_BLUE, revealed: true };
+        assert!(can_move(&s, cell_index(5, 0), cell_index(5, 4)), "工兵滑行走空格");
     }
 
     // ★ ROUND_41（用户裁决「未翻暗子只能翻成明子才有业务」）：未翻暗子零业务

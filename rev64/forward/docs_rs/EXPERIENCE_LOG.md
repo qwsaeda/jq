@@ -8710,3 +8710,60 @@ rail_probe --check 0 差异；hash 三处一致。G0-G7 全流程 PASS。
 ### 验证
 161 lib + 11 探针 + 7+7+1+2+8 全绿；clippy -D warnings 0 警；spec_trace 双向一致；
 rail_probe --check 0 差异；hash 三处一致。G0-G7 全流程 PASS。
+
+
+## ★ ROUND_43（2026-11-30）用户"直线其它棋子只能一步一步走，一步吃棋子？"
+
+用户质疑：非工兵在铁路上是不是只能一步一步走、一步吃？逐条排查 + 设备实锤。
+
+### 结论：非工兵【能】直线滑行吃子（不是只能一步）
+- `rules::rail_path_straight` 逻辑正确：逐段判定铁路边 + 中途可通行（walkable），
+  目标格 `is_rail` 可被占用=吃子（SPEC §3「目标格可被占用=吃子」）。非工兵分支无吃子拦截。
+- 新增判据 `rules::non_engineer_slides_along_rail_to_capture`（4 断言）：
+  ① 沿 row5 横铁路滑行 3 格吃远处已翻敌子（ev=Eat） ② 滑行走空格
+  ③ 中途有子阻断 ④ 非工兵不可拐弯（只能直走）。
+- **设备实锤**（`jq.railtest` 钩子，走真实 try_move + record_death_log）：
+  ```
+  RAIL ok ev=Eat dist=3 slid=true
+  DEATH attacker=Blue rank5 cell25 victim=Red rank8 cell28 ev=Eat victim=GONE
+  ```
+  蓝 rank5 从 (5,0) 滑行 3 格到 (5,3) 吃红 rank8，`slid=true`（源空+目标有子=真滑行吃子落位）。
+
+### 用户"只能一步一步"的合法场景（非 bug）
+- **公路**：任何棋子只能走一步（rulelay「任何棋子在公路线上只能走一步」）。
+- **中途有子阻断**：铁路滑行不能穿子（walkable 中途须空），被挡即只能走相邻。
+- **未翻暗子**：ROUND_41 零业务不可攻（工兵/非工兵都不能滑行吃未翻子）。
+- **行营/大本营**：非铁路，不可滑行进入（行营间对角走公路线 is_road_step）。
+
+### 规格/判据
+- W-14 入 SPEC_RULES：非工兵直线滑行吃已翻敌子（判据 non_engineer_slides_along_rail_to_capture）。
+- SPEC_HUMAN_PLAY §移动：非工兵直线滑行（目标格可被占用=吃子）条款补设备实锤注记。
+
+
+## ★ ROUND_44（2026-11-30）SDD 行为维度门禁落地（用户"做"）
+
+用户判定"SDD 没设计好"，要求落地改进。根因与落地：
+
+### 根因（SDD 结构性盲区，已在 ROUND_42/43 诊断）
+1. **规格条文级 vs 行为级**：规则条文（"工兵铁路任意行走"）是条文级，用户可观察是
+   行为级（滑行空格/滑行吃子/中途阻断/未翻不可攻）。SDD 按条文建判据 → 行为漏测。
+2. **判据自证**：判据由实现者写，预期来自实现者理解（"吃子走相邻"合理），非用户行为。
+3. **spec_trace 只查存在不查覆盖**：①判据锚点存在 ②测试被引用 ③条款被覆盖——全是
+   存在性检查，"判据存在但行为漏测"过门禁。
+
+### 落地（门禁层真正能抓）
+1. **PIPELINE §四 3→4 条固化原则**：新增第 4 条——规格必须覆盖用户可观察行为维度，
+   判据按行为拆分；用户报告行为必须映射到规格+判据（映射不上=规格缺口先补规格）；
+   判据预期从规格字面生成，不从实现者理解生成。
+2. **SPEC_RULES §0 状态机**：✅ 定义升级为"每个可观察行为都有独立判据"。
+3. **行为级判据拆分**：组合判据 `engineer_slides_along_rail_to_capture`（4 行为）/
+   `non_engineer_slides_along_rail_to_capture`（4 行为）拆成 **8 个行为级独立判据**
+   （工兵：empty/capture_mine/capture_flag/unrevealed_rejected；非工兵：capture/empty/blocked/no_turn）。
+4. **spec_trace 新增 ①c 行为完整性校验**：条款声明【行为:N】时，判据列去重锚点数必须 ≥ N。
+   **负向验证**：W-12 判据列临时减到 1 锚点 → ①c 报"声明 4 行为但仅 1 锚点"；还原即过。
+5. **spec_trace ① 锚点盲区修复**：`rules::xxx` 前缀锚点 `re.findall` 返回空 = 存在性不被校验
+   → 判据列锚点改裸函数名，① 存在性校验真正生效。
+
+### 验证
+168 lib + 11 探针 + 7+7+1+2+8 全绿；clippy -D warnings 0 警；rail_probe 0 差异；
+spec_trace 双向一致 + ①c 行为完整性生效（负向实测能抓）；forward/reverse purity 全 PASS。
