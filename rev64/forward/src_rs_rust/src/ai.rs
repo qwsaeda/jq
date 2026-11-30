@@ -813,7 +813,10 @@ fn inner_search(st: &State, level: u8) -> Option<Move> {
                 let base = -negamax(&child, depth - 1, -POS_INF, -alpha, &mut budget, &mut poisoned, &mut tt);
                 // ★ ROUND_34：根节点"破和"加权（原文：70 步无吃子判和 / 1000 步判和）。
                 //   和棋线逼近时吃子能重置计数器 → 给吃子着法加权（幅度受限，见 root_draw_bonus）。
-                base + root_draw_bonus(st, mv)
+                // ★ ROUND_45h（用户"有行营不先占"实锤）：根着占营奖——**决胜着（MATE）不加**
+                //   （取最快赢，不因占营改道），非决胜着才加（占用安全岛防御优先于无目标推进）。
+                let camp_b = if base.abs() >= MATE / 2 { 0 } else { root_camp_bonus(st, mv) };
+                base + root_draw_bonus(st, mv) + camp_b
             };
             if score > alpha {
                 alpha = score;
@@ -1138,6 +1141,123 @@ fn draw_pressure(st: &State) -> i32 {
         return 0;
     }
     crate::state::DRAW_MOVES_SINCE_EAT - left
+}
+
+/// ★ ROUND_45h（用户"有行营不先占"实锤）：根着占营奖励（目标=行营/大本营安全岛）。
+///   搜索高估"推进"（攻击性）> 占营（防御性），致"有营不先占"（诊断：lvl3 排长推进
+///   压过占营）。根占营奖让防御优先于无目标推进。**仅非吃子/非炸弹/非决胜着**——
+///   吃子另有材料分、炸弹有自身安全逻辑、决胜着（MATE）取最快赢，不因占营奖改道。
+///   ★ 仅**无安全强吃机会**（全局 `position_has_safe_capture`）时发奖——若任意我子能
+///   **安全**吃掉相邻敌子（大压小/同级且吃后不被回吃），搜索基础分已含该吃子收益，
+///   再发占营奖 = 重复计分（诊断实锤：军长 30->36 占营 base=190 与直接吃 30->35 相同，
+///   +奖使其反超吃子 → 有子不吃；深搜：司令 10->15 安全吃工兵被师长占营反超）。
+///   设计参数（原文未定义）；< 最低净吃 70。
+const ROOT_CAMP_BONUS: i32 = 7;
+
+/// 军棋吃子规则：`atk`（我方 rank）能否吃 `vic`（敌 rank）。
+///   大压小：rank 数值小=强（军长 2 吃师长 3）；同级互杀；工兵(9) 吃雷/旗(11/12)；
+///   炸弹(10) 吃任何子（军旗除外——非法着，由 rules 层拒）。
+fn rank_can_eat(atk: Rank, vic: Rank) -> bool {
+    let a = atk.0 as i32;
+    let v = vic.0 as i32;
+    if a == RANK_BOMB.0 as i32 {
+        v != RANK_FLAG.0 as i32
+    } else if a == RANK_WORKER.0 as i32 {
+        v == RANK_MINE.0 as i32 || v == RANK_FLAG.0 as i32 || v >= a
+    } else {
+        a <= v
+    }
+}
+
+/// 我方子（rank `ar`）从 `from_idx` 吃入 `vic_idx`（敌子在此，被吃后我方占位）后能否存活：
+///   ① 同级互杀（非工兵/炸弹特例）双方皆亡 → 攻击方不存活；
+///   ② 邻格敌子能回吃我（rank_can_eat）→ 不存活；
+///   ③ 否则存活（安全吃）。
+fn attacker_survives(st: &State, ar: Rank, vic: Rank, atk_side: crate::state::Side, vic_idx: usize, from_idx: usize) -> bool {
+    // 同级互杀（工兵对工兵也是同级互杀；炸弹同归由调用方排除）→ 双方皆亡。
+    if ar.0 as i32 == vic.0 as i32 && ar != RANK_BOMB {
+        return false;
+    }
+    let vr = crate::board::cell_row(vic_idx) as i32;
+    let vc = crate::board::cell_col(vic_idx) as i32;
+    for er in (vr - 1)..=(vr + 1) {
+        for ec in (vc - 1)..=(vc + 1) {
+            if er < 0 || er >= crate::board::BOARD_ROWS as i32
+                || ec < 0 || ec >= crate::board::BOARD_COLS as i32 {
+                continue;
+            }
+            let ei = crate::board::cell_index(er as usize, ec as usize);
+            if ei == from_idx {
+                continue; // 源格已空（我方子移出）
+            }
+            let e = &st.cells[ei];
+            if e.is_empty() || !e.revealed || e.side == atk_side {
+                continue;
+            }
+            let erk = rank_of(e);
+            if rank_can_eat(erk, ar) {
+                return false; // 敌子 e 能回吃我 → 不安全
+            }
+        }
+    }
+    true
+}
+
+/// 当前行动方（st.turn）是否存在**安全强吃**着法（吃相邻敌子且吃后不被回吃）。
+///   用于 ROUND_45h 根占营奖的全局门控：有安全强吃机会时不发占营奖（搜索已含吃子收益）。
+fn position_has_safe_capture(st: &State) -> bool {
+    for fi in 0..st.cells.len() {
+        let a = &st.cells[fi];
+        if a.is_empty() || !a.revealed || a.side != st.turn {
+            continue; // 只看当前行动方已翻明子
+        }
+        let ar = rank_of(a);
+        let (fr, fc) = (crate::board::cell_row(fi) as i32, crate::board::cell_col(fi) as i32);
+        for dr in -1i32..=1 {
+            for dc in -1i32..=1 {
+                if dr == 0 && dc == 0 {
+                    continue;
+                }
+                let vr = fr + dr;
+                let vc = fc + dc;
+                if vr < 0 || vr >= crate::board::BOARD_ROWS as i32
+                    || vc < 0 || vc >= crate::board::BOARD_COLS as i32 {
+                    continue;
+                }
+                let vi = crate::board::cell_index(vr as usize, vc as usize);
+                let v = &st.cells[vi];
+                if v.is_empty() || !v.revealed || v.side == a.side {
+                    continue;
+                }
+                let vrk = rank_of(v);
+                if rank_can_eat(ar, vrk) && attacker_survives(st, ar, vrk, a.side, vi, fi) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn root_camp_bonus(st: &State, mv: &Move) -> i32 {
+    if mv.is_flip || !st.cells[mv.to].is_empty() {
+        return 0; // 翻棋/吃子不走占营奖
+    }
+    let src = &st.cells[mv.from];
+    if i32::from(rank_of(src)) == RANK_BOMB.0 as i32 {
+        return 0; // 炸弹已有 CAMP_BONUS_BOMB + BOMB_EXPOSE_PENALTY（ROUND_45g）
+    }
+    let (r, c) = (crate::board::cell_row(mv.to) as i32, crate::board::cell_col(mv.to) as i32);
+    if crate::board::is_camp(r, c) || crate::board::is_base(r, c) {
+        // ★ ROUND_45h：仅"防御性占营"发奖——有安全强吃机会时搜索已含吃子收益，
+        //   发占营奖 = 重复计分 → 全局门控抑制（position_has_safe_capture）。
+        if position_has_safe_capture(st) {
+            return 0;
+        }
+        ROOT_CAMP_BONUS
+    } else {
+        0
+    }
 }
 
 /// 根节点"破和"加权：和棋线逼近时，吃子着法额外加权（吃子会重置 `moves_since_eat`）。

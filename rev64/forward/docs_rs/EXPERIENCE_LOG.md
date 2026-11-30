@@ -8973,3 +8973,36 @@ forward/reverse purity PASS；android 构建（NDK aarch64）OK。
 ### 验证
 217 全绿（173 lib + 19 ai_behavior + 7+7+1+2+8）；clippy 0 警；spec_trace 双向一致；
 forward/reverse purity PASS；android 构建（NDK aarch64）OK。
+
+## ★ ROUND_45h（2026-11-30）用户"有行营不先占还不是SB" → 根着占营奖 + 安全吃子全局门控
+
+用户骂"有行营不先占还不是SB"。**取证真实行为**（构造多子+空营局面实测，不嘴炮）：
+
+### 实锤缺陷（诊断）
+- 场景：蓝师长@24 + 蓝排长@29，空营@23 相邻（无敌子可安全吃）。旧 level3/4 **不占营**
+  （选 29→34 推进）——level1/2 占营（贪心 CAMP_BONUS 在），**level>=3 深搜反而不占**。
+- 根因：搜索高估"推进"（攻击性）> "占营"（防御性）——level3 排长推进 346 > 师长占营
+  340（差仅 6）；`CAMP_BONUS` 在叶层**瞬态**（单子场景 from==to 返 false 无 pass，
+  棋子被迫离营，营奖在叶层不生效——单子诊断 root 分恒定推不动）。
+- 全宽确认搜索本身没错（非剪枝 bug），是**评估/根层没有"防御优先"的驻营奖励**。
+
+### 修复（ai.rs）
+- **根着占营奖** `ROOT_CAMP_BONUS=7`（inner_search 根节点）：给**非吃子/非炸弹/非决胜着**
+  （MATE 取最快赢不改道）的占营/占大本营着法加分，让防御优先于无目标推进。
+- **全局门控** `position_has_safe_capture`：仅当**无**任意我子能**安全**强吃相邻敌子
+  （大压小/同级且吃后不被回吃）才发奖——有安全强吃机会时搜索基础分已含该吃子收益，
+  再发占营奖=**重复计分**。
+- 新增 `rank_can_eat` / `attacker_survives` 两个规则/安全助手（吃子规则 + 回吃检测）。
+- **实锤（修后）**：用户场景 4 档全占营（24→23）；且**不压过真实吃子/战术**——
+  - `material_efficiency_prefers_expensive_victim`（军长 30 应吃师长 35 非排长 25）PASS；
+  - `deep_search_finds_3ply_exchange`（司令 10→15 应清挡路工兵，非师长占营 30→36）PASS；
+  - `probe_protected_good_exchange_taken`（排长吃工兵=-10 亏本，应进行营安全岛非吃）PASS。
+- **诊断插桩清理**：`DIAG_ROOT`/`DIAG_CAMP` 全清，`tests/diag_temp.rs` 已删。
+
+### 判据
+- `probe_occupies_camp_when_idle`（新增）：多子+空营相邻→应占营非推进，lvl1-4。
+- 回归：`ai_intelligence` 7/7、`ai_behavior_probe` 20/20（含新判据）。
+
+### 验证
+218+ 全绿（173 lib + 20 ai_behavior + 7 ai_intelligence + 7+1+2+8）；clippy 0 警；
+spec_trace 双向一致；forward/reverse purity PASS；android 构建（NDK aarch64）OK。

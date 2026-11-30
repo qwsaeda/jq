@@ -330,6 +330,16 @@
   advance/pst 一律 0（只算材料 + 安全岛奖励 - 暴露罚）。**平衡点**：CAMP_BONUS_BOMB=50
   （恰 < 杀司令净得，炸弹仍会离开安全岛斩首司令）+ BOMB_EXPOSE_PENALTY=200（暴露罚）。
   判据：炸弹被威胁→进行营；司令暴露→杀司令（两探针 PASS）。
+- **根着占营奖（★ ROUND_45h 用户"有行营不先占还不是SB"实锤）**：多子+空行营相邻时
+  搜索仍高估"推进"（攻击性）> 占营（防御性）——诊断实测 level3 排长推进 346 >
+  师长占营 340（差仅 6），CAMP_BONUS 在叶层瞬态（单子被迫离营无 pass）失效。修：
+  根节点（inner_search）给**非吃子/非炸弹/非决胜着**的占营/占大本营着法加
+  ROOT_CAMP_BONUS（7，<最低净吃70；原文未定义，设计参数）。**全局门控**：仅当
+  `position_has_safe_capture` 为假（**无**任意我子能**安全**强吃相邻敌子——大压小/同级
+  且吃后不被回吃）才发奖——有安全强吃机会时搜索基础分已含该吃子收益，再发占营奖=
+  重复计分（诊断实锤：军长 30→36 占营 base=190 与直接吃 30→35 相同，+奖使其反超
+  吃子→有子不吃；深搜：司令 10→15 安全吃工兵被师长占营反超）。判据：多子+空营相邻
+  应占营非推进（probe_occupies_camp_when_idle 4 档 PASS）。
 - **暗棋翻棋优先**（★ ROUND_45 用户"暗棋全在一起"实锤）：暗棋开局未翻子>已翻子
   （信息不足）→ 优先翻棋而非乱走已翻子。level>=2 negamax 已含翻棋着法；level1 贪心
   路径补翻棋优先（旧版 level1 暗棋乱走已翻子=缺陷）。
@@ -455,7 +465,7 @@
 | §9.2 军旗不支配 | `ai::flag_material_does_not_dominate_total`（旗材料 < 其余兵种之和） |
 | §9.2 挖雷项口径 | `ai::pst_mine_progress_drives_evaluation`（暗棋抬分/布局不抬分） |
 | §9.3 AI 选着 | `ai::pick_greedy_eat` / `ai_enabled_gate`（贪心/难度/翻棋回退） |
-| §9.3 AI 智力改进 | `probe_weak_piece_flees_to_camp_under_threat` / `probe_level1_eats_clear_safe_capture` / `probe_dark_level1_prefers_flip` / `probe_level1_line_capture` / `probe_level1_declines_protected_capture` / `probe_ai_flip_prefers_center_not_edge` / `probe_bomb_enters_camp_when_threatened` / `probe_bomb_kills_commander_when_exposed`（★ ROUND_45/45b：行营安全岛/level1净吃/暗棋翻棋/直线吃子/不吃挂子；★ ROUND_45f：AI 翻棋位置价值优先——非机械翻边缘格；★ ROUND_45g：炸弹安全第一+仍斩首司令——非机动奖励） |
+| §9.3 AI 智力改进 | `probe_weak_piece_flees_to_camp_under_threat` / `probe_level1_eats_clear_safe_capture` / `probe_dark_level1_prefers_flip` / `probe_level1_line_capture` / `probe_level1_declines_protected_capture` / `probe_ai_flip_prefers_center_not_edge` / `probe_bomb_enters_camp_when_threatened` / `probe_bomb_kills_commander_when_exposed` / `probe_occupies_camp_when_idle`（★ ROUND_45/45b：行营安全岛/level1净吃/暗棋翻棋/直线吃子/不吃挂子；★ ROUND_45f：AI 翻棋位置价值优先——非机械翻边缘格；★ ROUND_45g：炸弹安全第一+仍斩首司令——非机动奖励；★ ROUND_45h：多子+空营相邻应占营非推进——根着占营奖+安全吃子全局门控） |
 | §9.3 4 档难度 | `ai::level4_budget_exceeds_level3`（原版 4 档：好友区预算 > 高级区） |
 | §9.4 AI 介入门控 | `ai::ai_enabled_gate`（仅 AI 方+PLAY+vs_ai 介入） |
 | §10.1 面板外取消 | `ui::outside_panel_detect` / `newgame_outside_rollback` / `gameset_outside_rollback` |

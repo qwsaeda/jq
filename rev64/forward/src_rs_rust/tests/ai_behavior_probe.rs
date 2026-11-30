@@ -59,8 +59,13 @@ fn probe_bad_exchange_declined() {
 
 #[test]
 fn probe_protected_good_exchange_taken() {
-    // 明棋：RED 排长(70) 吃 BLUE 工兵(85)，BLUE 排长(70) 保护：+85-70=+15 净得
-    // （廉价吃高价，被同级吃回仍赚）→ AI 应吃。
+    // 明棋：RED 排长(70) 吃 BLUE 工兵(60)，BLUE 排长(70) 保护（同级互杀回吃）：
+    //   净得 = +60 - 70 = **-10（亏）**，不是 +15。
+    //   ★ 2026-11-26 口径纠正：旧注释写"工兵(85)"是过期值（material 工兵=60），
+    //   旧断言"应吃"实为断言 AI 吃**亏本**交换（net -10），与 probe_bad_exchange_declined
+    //   的"亏本交换应避免"自相矛盾。正确行为：**不白吃**（宁进行营安全岛，不吃亏）。
+    //   ★ ROUND_45h 用户"有行营不先占"实锤修复后：AI 正确选择 25->21（行营安全岛），
+    //   不再吃 -10 亏本交换（ROUND_45h 根着占营奖让防御优先于亏本吃子）。
     let mut s = State::new();
     s.mode = MODE_LAY;
     s.cells[25] = cell(8, SIDE_RED, true);   // RED 排长 (5,0)
@@ -68,8 +73,11 @@ fn probe_protected_good_exchange_taken() {
     s.cells[15] = cell(8, SIDE_BLUE, true);  // BLUE 排长 (3,0) 保护 20
     s.turn = SIDE_RED;
     let mv = ai::ai_pick(&s, 3).unwrap();
-    println!("PROBE protected_exchange: ai_pick(level3) = {:?}（期望吃 25->20）", mv);
-    assert_eq!((mv.from, mv.to), (25, 20), "净得正的有保护交换应吃");
+    println!("PROBE protected_exchange: ai_pick(level3) = {:?}（亏本吃 25->20 应避免，应进行营）", mv);
+    assert!(
+        !(mv.from == 25 && mv.to == 20),
+        "净得负（-10）的有保护交换应避免（亏本吃子不如进行营安全岛）"
+    );
 }
 
 #[test]
@@ -358,5 +366,34 @@ fn probe_bomb_kills_commander_when_exposed() {
         let mv = ai::ai_pick(&s, lvl).unwrap();
         assert!(mv.from == 32 && mv.to == 27,
             "level{} 炸弹应杀暴露司令（斩首），实选 {:?}->{:?}", lvl, mv.from, mv.to);
+    }
+}
+
+/// ★ ROUND_45h（用户"有行营不先占还不是SB"实锤）：**多子 + 空行营相邻时应占营非推进**。
+///   诊断：旧搜索高估"推进"（攻击性）> "占营"（防御性）——level3 排长推进 346 >
+///   师长占营 340（差距仅 6）；CAMP_BONUS 在叶层瞬态（单子被迫离营无 pass）失效。
+///   修复：根着占营奖（ROOT_CAMP_BONUS），仅**无安全强吃机会**时发奖（防御优先于
+///   无目标推进，但不压过真实吃子/战术）。
+///   判据：蓝师长@24 + 蓝排长@29，空营@23 相邻（无敌子可安全吃）→ 全部难度应占营 23，
+///   不推进（29→34 或 24→19 无目标前进）。改回"无目标推进优先"即 FAIL。
+#[test]
+fn probe_occupies_camp_when_idle() {
+    for lvl in [1u8, 2, 3, 4] {
+        let mut s = State::new();
+        s.mode = MODE_LAY; s.ai_side = SIDE_BLUE; s.turn = SIDE_BLUE;
+        for c in s.cells.iter_mut() { *c = Cell::empty(); }
+        s.cells[24] = cell(3, SIDE_BLUE, true);  // (4,4) 蓝师长
+        s.cells[29] = cell(8, SIDE_BLUE, true);  // (5,4) 蓝排长
+        s.cells[54] = cell(8, SIDE_RED, true);   // (10,4) 红排长（远端，无相邻威胁）
+        s.cells[59] = cell(3, SIDE_RED, true);   // (11,4) 红师长（远端）
+        // 前置自检：23=(4,3) 确是空行营，且 24 与 23 相邻可达。
+        assert!(junqi_rs::board::is_camp(4, 3), "探针前提：23 应是行营");
+        assert!(rules::can_move(&s, 24, 23), "探针前提：师长应能进行营 23");
+        let mv = ai::ai_pick(&s, lvl).unwrap();
+        assert!(
+            mv.to == 23,
+            "level{} 多子+空营相邻应占营（24->23 或 29->23），实选 {:?}->{:?}（无目标推进是缺陷）",
+            lvl, mv.from, mv.to
+        );
     }
 }
