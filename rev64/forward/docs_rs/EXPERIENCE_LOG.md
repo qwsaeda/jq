@@ -8947,3 +8947,29 @@ forward/reverse purity PASS；android 构建（NDK aarch64）OK。
 
 ### 验证
 215 全绿（173 lib + 17 ai_behavior + 7+7+1+2+8）；clippy 0 警；android 构建（NDK aarch64）OK。
+
+## ★ ROUND_45g（2026-11-30）用户"炸弹有营不进，让别人碰，这不是傻逼AI吗" → 炸弹一次性防御武器修复
+
+用户骂炸弹有营不进。**取证炸弹真实行为**（不嘴炮，构造局面实测）：
+
+### 实锤缺陷（诊断）
+- 炸弹@32 被 BLUE 排长@27 威胁、行营 36 相邻：level1/2 进行营（对），**level3 走 30 暴露**（错）。
+- 根因：炸弹拿 `advance_bonus`（推进 r*2）+ `pst_position`（铁路机动/近旗）像普通子 →
+  炸弹被鼓励走上铁路（暴露）而非进行营（安全岛）。诊断实锤：level3 炸弹进营 root=-36 <
+  暴露 -28（8 分差全来自 advance+pst 机动，深搜高估"暂安暴露"——地平线看不到敌 3 步后碰炸弹）。
+- 全宽 minimax（无剪枝）确认搜索本身没错（非剪枝 bug），是**评估把炸弹当机动子**。
+
+### 修复（ai.rs）
+- **炸弹 advance/pst 一律 0**（只算材料 + 安全岛奖励 - 暴露罚）——炸弹是**一次性防御武器**
+  （碰即同归），价值=保存（安全），不是机动（不需推进/滑行，碰即爆）。
+- **平衡点**：CAMP_BONUS_BOMB=50（恰 < 杀司令净得，炸弹仍会离开安全岛斩首司令）+
+  BOMB_EXPOSE_PENALTY=200（暴露罚）。
+- 实锤（修后）：炸弹被威胁→**所有难度进行营 36**；司令暴露→**所有难度杀司令**（斩首）。
+
+### 判据
+- `probe_bomb_enters_camp_when_threatened`：炸弹被威胁+行营相邻→应进行营（非暴露），lvl1-3。
+- `probe_bomb_kills_commander_when_exposed`：司令暴露→应杀司令（炸弹不因安全岛放弃斩首），lvl1-3。
+
+### 验证
+217 全绿（173 lib + 19 ai_behavior + 7+7+1+2+8）；clippy 0 警；spec_trace 双向一致；
+forward/reverse purity PASS；android 构建（NDK aarch64）OK。

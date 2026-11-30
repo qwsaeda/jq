@@ -326,3 +326,37 @@ fn probe_level1_declines_protected_capture() {
     assert!(!(mv.from == 25 && mv.to == 28),
         "level1 不应吃受保护排长（挂子）：选 {:?}->{:?}", mv.from, mv.to);
 }
+
+/// ★ ROUND_45g（用户"炸弹有营不进，让别人碰"实锤）：炸弹是**一次性防御武器**（碰即同归），
+///   价值=保存（安全），不是机动。旧版炸弹拿 `advance_bonus`（推进）+ `pst_position`
+///   （铁路机动/近旗）像普通子 → 炸弹被鼓励走上铁路（暴露）而非进行营（安全岛），
+///   诊断实锤：level3 炸弹进营 root=-36 < 暴露 -28（8 分差全来自 advance+pst 机动）。
+///   判据①：炸弹被威胁 + 行营相邻 → 应进行营（非暴露）。判据②：司令暴露可杀 → 应杀司令
+///   （炸弹不因安全岛奖励放弃斩首，CAMP_BONUS_BOMB=50 恰 < 杀司令净得）。
+#[test]
+fn probe_bomb_enters_camp_when_threatened() {
+    let mut s = State::new();
+    s.mode = MODE_LAY; s.ai_side = SIDE_RED; s.turn = SIDE_RED;
+    for c in s.cells.iter_mut() { *c = Cell::empty(); }
+    s.cells[32] = cell(10, SIDE_RED, true);  // (6,2) 红炸弹
+    s.cells[27] = cell(8, SIDE_BLUE, true);  // (5,2) 蓝排长威胁（可碰=同归）
+    for lvl in [1u8, 2, 3] {
+        let mv = ai::ai_pick(&s, lvl).unwrap();
+        assert!(mv.from == 32 && mv.to == 36,
+            "level{} 炸弹被威胁应进行营 36（安全岛），实选 {:?}->{:?}", lvl, mv.from, mv.to);
+    }
+}
+
+#[test]
+fn probe_bomb_kills_commander_when_exposed() {
+    let mut s = State::new();
+    s.mode = MODE_LAY; s.ai_side = SIDE_RED; s.turn = SIDE_RED;
+    for c in s.cells.iter_mut() { *c = Cell::empty(); }
+    s.cells[32] = cell(10, SIDE_RED, true);  // (6,2) 红炸弹
+    s.cells[27] = cell(1, SIDE_BLUE, true);  // (5,2) 蓝司令暴露
+    for lvl in [1u8, 2, 3] {
+        let mv = ai::ai_pick(&s, lvl).unwrap();
+        assert!(mv.from == 32 && mv.to == 27,
+            "level{} 炸弹应杀暴露司令（斩首），实选 {:?}->{:?}", lvl, mv.from, mv.to);
+    }
+}

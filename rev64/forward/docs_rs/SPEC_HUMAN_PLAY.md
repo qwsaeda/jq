@@ -323,6 +323,13 @@
   （原文「行营是个安全岛」「行营、大本营是个安全岛」）→ 贪心路径与 negamax 评估都加
   CAMP_BONUS（60，<最低净吃70，>前进/位置）。诊断实测：弱子被强子威胁时所有难度逃入
   行营；无威胁时高难度进攻合理。旧版贪心路径无行营奖励→level1 永不进行营（缺陷）。
+- **炸弹是一次性防御武器**（★ ROUND_45g 用户"炸弹有营不进，让别人碰"实锤）：炸弹碰即同归，
+  **价值=保存（安全），不是机动**——旧版炸弹拿 `advance_bonus`（推进）+ `pst_position`
+  （铁路机动/近旗）像普通子 → 炸弹被鼓励走上铁路（暴露）而非进行营（安全岛），诊断实锤：
+  level3 炸弹进营 root=-36 < 暴露 -28（8 分差全来自 advance+pst 机动）。修：炸弹
+  advance/pst 一律 0（只算材料 + 安全岛奖励 - 暴露罚）。**平衡点**：CAMP_BONUS_BOMB=50
+  （恰 < 杀司令净得，炸弹仍会离开安全岛斩首司令）+ BOMB_EXPOSE_PENALTY=200（暴露罚）。
+  判据：炸弹被威胁→进行营；司令暴露→杀司令（两探针 PASS）。
 - **暗棋翻棋优先**（★ ROUND_45 用户"暗棋全在一起"实锤）：暗棋开局未翻子>已翻子
   （信息不足）→ 优先翻棋而非乱走已翻子。level>=2 negamax 已含翻棋着法；level1 贪心
   路径补翻棋优先（旧版 level1 暗棋乱走已翻子=缺陷）。
@@ -448,7 +455,7 @@
 | §9.2 军旗不支配 | `ai::flag_material_does_not_dominate_total`（旗材料 < 其余兵种之和） |
 | §9.2 挖雷项口径 | `ai::pst_mine_progress_drives_evaluation`（暗棋抬分/布局不抬分） |
 | §9.3 AI 选着 | `ai::pick_greedy_eat` / `ai_enabled_gate`（贪心/难度/翻棋回退） |
-| §9.3 AI 智力改进 | `probe_weak_piece_flees_to_camp_under_threat` / `probe_level1_eats_clear_safe_capture` / `probe_dark_level1_prefers_flip` / `probe_level1_line_capture` / `probe_level1_declines_protected_capture` / `probe_ai_flip_prefers_center_not_edge`（★ ROUND_45/45b：行营安全岛/level1净吃/暗棋翻棋/直线吃子/不吃挂子；★ ROUND_45f：AI 翻棋位置价值优先——非机械翻边缘格） |
+| §9.3 AI 智力改进 | `probe_weak_piece_flees_to_camp_under_threat` / `probe_level1_eats_clear_safe_capture` / `probe_dark_level1_prefers_flip` / `probe_level1_line_capture` / `probe_level1_declines_protected_capture` / `probe_ai_flip_prefers_center_not_edge` / `probe_bomb_enters_camp_when_threatened` / `probe_bomb_kills_commander_when_exposed`（★ ROUND_45/45b：行营安全岛/level1净吃/暗棋翻棋/直线吃子/不吃挂子；★ ROUND_45f：AI 翻棋位置价值优先——非机械翻边缘格；★ ROUND_45g：炸弹安全第一+仍斩首司令——非机动奖励） |
 | §9.3 4 档难度 | `ai::level4_budget_exceeds_level3`（原版 4 档：好友区预算 > 高级区） |
 | §9.4 AI 介入门控 | `ai::ai_enabled_gate`（仅 AI 方+PLAY+vs_ai 介入） |
 | §10.1 面板外取消 | `ui::outside_panel_detect` / `newgame_outside_rollback` / `gameset_outside_rollback` |

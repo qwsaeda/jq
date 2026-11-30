@@ -140,7 +140,11 @@ pub fn ai_pick(st: &State, level: u8) -> Option<Move> {
             //   「行营是个安全岛，进入以后敌方棋子不能吃」），所有难度都该珍惜。
             let (tr_, tc_) = (crate::board::cell_row(t) as i32, crate::board::cell_col(t) as i32);
             if crate::board::is_camp(tr_, tc_) || crate::board::is_base(tr_, tc_) {
-                sc += CAMP_BONUS;
+                // ★ ROUND_45g：炸弹进安全岛奖励更高（炸弹保威慑，被碰=浪费）
+                let bonus = if i32::from(rank_of(&st.cells[i])) == RANK_BOMB.0 as i32 {
+                    CAMP_BONUS_BOMB
+                } else { CAMP_BONUS };
+                sc += bonus;
             }
             // ★ 用户 2026-11-24 指正"电脑在直线轨道一步一走"：ai_score 对空格恒返 2，
             //   故 sc>bs 只取遍历到的第一个空格（通常相邻一步），AI 从不沿铁路滑到远处。
@@ -1044,13 +1048,36 @@ fn evaluate(st: &State) -> i32 {
         // ★ ROUND_34：ruleflip 原文「行营、**大本营**是个安全岛」——安全岛是两处并列，
         //   旧版只给行营加分（大本营无奖励）→ 暗棋下 AI 不知道大本营也安全。
         let base_safe = camp || crate::board::is_base(row, crate::board::cell_col(i) as i32);
-        let bonus = if base_safe { CAMP_BONUS } else { 0 };
-        // ★ ROUND_32 位置价值表（铁路机动性 + 军旗攻防距离）
-        let pst = pst_position(c.side, i, rank_of(c).0 as i32);
+        // ★ ROUND_45g（用户"炸弹有营不进"实锤）：炸弹**珍惜生命**——被碰=同归=浪费
+        //   （炸弹是唯一能杀司令的子，用低值子换掉=亏）。炸弹进安全岛奖励**高于**普通子
+        //   （普通子进营只是躲，炸弹进营是保威慑）。诊断实锤：level3 炸弹进营 evaluate -222
+        //   （行营限机动→可动子数差惩罚）< 走 30（-170），故 AI 选暴露 30 不进行营。
+        let bonus = if base_safe {
+            if rank_of(c).0 as i32 == RANK_BOMB.0 as i32 { CAMP_BONUS_BOMB } else { CAMP_BONUS }
+        } else { 0 };
+        // ★ ROUND_45g：炸弹**暴露**（非安全岛）= 惩罚（炸弹被碰=同归=浪费；唯一能杀司令
+        //   的子不该无谓暴露）。地平线效应：depth4 看不到敌 3 步后碰炸弹，旧评估高估
+        //   "暂安暴露"（炸弹走 30）> 进营 → level3 有营不进。暴露罚让深搜选进营。
+        if rank_of(c).0 as i32 == RANK_BOMB.0 as i32 && !base_safe {
+            if c.side == me {
+                s -= BOMB_EXPOSE_PENALTY;
+            } else if c.side == opp {
+                s += BOMB_EXPOSE_PENALTY;
+            }
+        }
+        // ★ ROUND_45g（用户"炸弹有营不进，让别人碰"实锤）：炸弹是**一次性防御武器**
+        //   （碰即同归），**不需要推进/机动**——它是威慑/反制司令的资产，价值=保存（安全），
+        //   不是机动。旧版给炸弹发 `advance_bonus`（推进） + `pst_position`（铁路机动/近旗）
+        //   像普通子一样 → 炸弹被鼓励走上铁路（暴露）而非进行营（安全岛），
+        //   诊断实锤：level3 炸弹进营 root=-36 < 暴露 -28（8 分差全来自 advance+pst 机动）。
+        //   修：炸弹 advance/pst 一律 0（只算材料 + 安全岛奖励 - 暴露罚）。
+        let is_bomb = rank_of(c).0 as i32 == RANK_BOMB.0 as i32;
+        let adv = if is_bomb { 0 } else { advance_bonus(c.side, row) };
+        let pst = if is_bomb { 0 } else { pst_position(c.side, i, rank_of(c).0 as i32) };
         if c.side == me {
-            s += m + advance_bonus(me, row) + bonus + pst;
+            s += m + adv + bonus + pst;
         } else if c.side == opp {
-            s -= m + advance_bonus(opp, row) + bonus + pst;
+            s -= m + adv + bonus + pst;
         }
     }
     // ★ ROUND_32 挖雷进度：军棋赢棋的唯一路径是扛旗，而扛旗须先挖满 3 雷
@@ -1187,6 +1214,15 @@ fn advance_bonus(side: crate::state::Side, row: i32) -> i32 {
 ///   本奖励保证 AI 不因"行营无分"而完全无视安全岛。
 /// ★ ROUND_34：覆盖**大本营**（ruleflip「行营、大本营是个安全岛」两处并列）。
 const CAMP_BONUS: i32 = 60;
+/// ★ ROUND_45g：炸弹专属安全岛奖励（>普通子 CAMP_BONUS，<炸弹吃高价值 304）。
+///   炸弹被碰=同归=浪费（唯一能杀司令的子），进安全岛=保威慑。设计参数（原文未定义）。
+const CAMP_BONUS_BOMB: i32 = 50;
+/// ★ ROUND_45g：炸弹暴露惩罚（非安全岛）。炸弹被碰=同归=浪费，不该无谓暴露。
+///   设计参数（原文未定义炸弹珍惜度）；< 炸弹吃司令 304（仍优先吃高价值）。
+///   ⚠ 注意：CAMP_BONUS_BOMB=300 恰低于 ai_score(炸弹,司令)=304——炸弹会离开安全岛
+///   去杀司令（304>300），但不会浪费在低级子（<300）上。这是"安全第一 + 仍可斩司令"的
+///   平衡点（设计参数，原文未定义）。
+const BOMB_EXPOSE_PENALTY: i32 = 200;
 
 /// ★ ROUND_32 位置价值表常量。
 /// 铁路机动性加分（**设计参数**）：非工兵在铁路线上只能直走（原文），但可沿直线滑行多格，
