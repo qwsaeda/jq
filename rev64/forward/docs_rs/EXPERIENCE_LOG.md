@@ -9006,3 +9006,54 @@ forward/reverse purity PASS；android 构建（NDK aarch64）OK。
 ### 验证
 218+ 全绿（173 lib + 20 ai_behavior + 7 ai_intelligence + 7+1+2+8）；clippy 0 警；
 spec_trace 双向一致；forward/reverse purity PASS；android 构建（NDK aarch64）OK。
+
+## ★ ROUND_46（2026-11-30）用户"大本营也是营，可以出营" → 大本营翻出子可撞未翻出营
+
+用户报「大本营棋子选不了」。**取证真实行为**（规则层/渲染层/设备实锤，不嘴炮）：
+
+### 实锤根因（三层排查）
+- **规则层已排除**：`can_select_for_touch` 大本营内己方已翻子返回 true；`can_move` 大本营
+  开局摆入子（enter_base=false）可动；`cell_from_base` 大本营格命中正确。
+- **渲染层已排除**：大本营格正常绘制子/高亮（设备实锤翻子成功 + 青色选中高亮确认）。
+- **设备实锤（10.0.182.152:5555）**：大本营里的子能翻棋、能选中（高亮确认），但**无法移动**
+  ——因为暗棋随机布局大本营在角落、周围 3 格全被未翻暗子填满。
+- **根因 = ROUND_41**「未翻暗子零业务不可攻」：翻出的子不能撞未翻子 → 大本营子被周围
+  未翻子包围 → **永久卡死**。桌面枚举 50 布局 × 4 大本营 = **170 例全动不了**。
+- **第一手依据**：ruleflip（暗棋）**无**「进入大本营不能再移动」禁例（仅明棋 rulelay 有）；
+  标准玩法允许翻出子撞未翻子、翻开按 rank 结算。
+
+### 用户裁决（2026-11-30，SDD）
+用户明确：「**大本营也是营，可以出营**」——大本营里的棋子必须能出营。
+
+### 修复（rules.rs / jni.rs / ai.rs）
+- `move_legal` 放宽 ROUND_41 目标恒拒：**仅大本营源**可撞未翻暗子（未翻目标按连通
+  性放行：一步公路/铁路滑行）；非大本营源维持 ROUND_41 恒拒。炸弹源仍恒拒
+  （ROUND_39：不冒险撞暗旗）。
+- `try_move` 撞未翻暗子：临时揭示 → 重跑 `move_legal`（目标已明，安全岛/雷旗门槛/
+  同色拒全部生效）→ 非法则回滚揭示（无 info-leak、不耗回合）；合法则保持揭示按真
+  rank 结算（吃/同级互杀/被吃/炸弹同归/雷/旗）。
+- **★ UI 路由（jni.rs ⓪）**：暗棋点未翻格**原本一律翻棋**（① 分支先于走子）→
+  `try_move` 放宽在 UI 层不可达（用户"选不了/动不了"的另一半根因）。加 ⓪ 分支：
+  已选中**大本营翻出子** + 点未翻邻格 → 撞开出营（try_move）；失败（同色）则落到
+  ① 翻棋揭示。只在成功时 push_undo（防失败+翻棋双落无效悔棋）。
+- **★ AI 不盲赌（ai.rs）**：赌局着在根层 `include_uncertain` 复活 → AI 反复挑同一赌局着
+  （f=56 t=51）但 try_move 同色回滚无回退 → **AI 卡死**（AI_RHYTHM 每 600ms 打印不动手）。
+  修：移除 `include_uncertain` 参数，`gen_moves` **无条件**过滤未翻目标（AI 走标准暗棋
+  先翻后走）；玩家赌局仍由 ⓪ 承载。同步更新 `gen_moves_prefilter_is_equivalent_to_brute_force`
+  暴力真值同口径排除未翻目标（预筛等价性只验预筛不缩合法集，未翻过滤属 AI 策略非预筛）。
+
+### 判据
+- `base_piece_can_leave_via_face_down_collision`（新增）：大本营源可撞未翻出营吃子 /
+  同色回滚（状态不变不耗回合不揭示）/ 非大本营源维持 ROUND_41。
+- 更新 `unflipped_piece_zero_business_only_flip` ②：只验非大本营源（ROUND_46 例外）。
+- `board_conservation::conservation_dark_500`：容忍赌局着 try_move 回滚（遍历候选取
+  首个成功着）+ `validate_action` 容忍目标 revealed 0→1（守方保留判定）。
+- `gen_moves_prefilter_is_equivalent_to_brute_force`：暴力真值同口径排除未翻目标
+  （AI 不盲赌策略，非预筛）。
+- **设备实锤（10.0.182.152:5555）**：翻红大本营子 → 选中 → 撞未翻邻格 → 揭示为更强
+  蓝旅长 → 红子阵亡（`jq.move=Dead`）、大本营原格已空（出营）；AI 正常应着
+  （`fl=1` 翻棋 / `f=6 t=11` 走子），不再卡死。
+
+### 验证
+219 全绿（174 lib + 20 ai_behavior + 7 ai_intelligence + 7+1+2+8）；clippy 0 警；
+spec_trace 双向一致；forward/reverse purity PASS；android 构建（NDK aarch64）OK。

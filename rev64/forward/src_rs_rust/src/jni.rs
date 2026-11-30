@@ -1073,6 +1073,35 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
         enum Act { None, Flip, Move(crate::state::Ev), Selected }
         let (act, sound_on) = with_game(|g| {
             let st = &mut g.state; let u = &mut g.ui; let cnt = &mut g.cnt;
+            // ⓪ ★ ROUND_46（用户裁决「大本营也是营，可以出营」）：已选中**大本营翻出子** +
+            //   点未翻邻格 → 撞开出营结算（try_move，翻开按 rank 结算）。此前暗棋点未翻格
+            //   一律走下方 ① 翻棋 → 大本营子无论怎么点都动不了（用户报"选不了/动不了"）。
+            //   撞开失败（揭示后同色/安全岛）则落到 ① 翻棋（揭示 + 耗回合，同暗棋标准）。
+            if let Some(from) = u.selected() {
+                if from != cell
+                    && !st.cells[cell].revealed
+                    && crate::board::is_base(crate::board::cell_row(from) as i32, crate::board::cell_col(from) as i32)
+                    && rules::can_move(st, from, cell)
+                {
+                    let before = st.clone(); // 动作前快照（成功才 push_undo，失败不落无效悔棋）
+                    if let Ok(e) = rules::try_move(st, from, cell) {
+                        u.push_undo_at(&before, g.rp.cur()); // 规格 §6：走子可悔棋
+                        cnt.record(e); g.rp.record(from, cell, false);
+                        record_move_fx(&before, st, from, cell, e);
+                        record_death_log(&before, st, from, cell, e);
+                        G_MOVES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        crate::log::setprop("jq.move", &format!("{:?}", e));
+                        crate::log::info(&format!("AI_RHYTHM player ms={}", fx_now_ms()));
+                        if crate::ai::ai_enabled(st, u.vs_ai) {
+                            ai_schedule_reply_after(super::AI_REPLY_DELAY_MS);
+                        }
+                        inv_check(&before, st, "player", "move");
+                        u.set_selected(None);
+                        return (Act::Move(e), u.sound_on);
+                    }
+                    // Err（同色/安全岛回滚，状态未变）→ 继续走 ① 翻棋揭示。
+                }
+            }
             // ① 无状态翻棋：暗棋单击未翻子即翻（不读/写选中态）。判定+执行同一锁内原子。
             if st.mode == crate::state::MODE_FLIP
                 && !st.cells[cell].revealed

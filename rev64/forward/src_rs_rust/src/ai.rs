@@ -773,7 +773,7 @@ fn inner_search(st: &State, level: u8) -> Option<Move> {
     let mut best_move: Option<Move> = None;
     // 迭代加深：浅层先出可下着法（预算紧时也保证有合法着），深层细化。
     for depth in 1..=max_depth {
-        let mut moves = gen_moves(st, true, false); // 根含不确定（吃未翻暗子）候选
+        let mut moves = gen_moves(st, false); // 根着法（★ ROUND_46：不盲赌未翻目标）
         if moves.is_empty() {
             record_diag(&budget);
             return best_move;
@@ -898,7 +898,7 @@ fn negamax(
             tt_move = code_to_move(e.best);
         }
     }
-    let mut moves = gen_moves(st, false, false); // 深层只展开确定性着法（诚实）
+    let mut moves = gen_moves(st, false); // 深层确定性着法（诚实）
     if moves.is_empty() {
         return evaluate(st);
     }
@@ -983,7 +983,7 @@ fn quiescence(
     if stand > alpha {
         alpha = stand;
     }
-    let moves = gen_moves(st, false, true); // ★ 只生吃子着法（静态搜索专用）
+    let moves = gen_moves(st, true); // ★ 只生吃子着法（静态搜索专用）
     let mut best = stand;
     for mv in moves {
         if mv.is_flip {
@@ -1395,11 +1395,11 @@ fn order_key(st: &State, mv: &Move) -> i32 {
 }
 
 /// 合法着法生成（st.turn 的走子 + 翻棋）。
-/// include_uncertain=true（根）：含"吃未翻暗子"（诚实：根给保守分不深搜）；
-/// include_uncertain=false（深层）：排除结果不确定的着法（不透视暗子）。
 /// captures_only=true（静态搜索）：只生吃子着法（目标非空且非己方）——
 ///   静态搜索只追吃子链，免掉全量生成后过滤（每节点省 ~90% can_move 调用）。
-fn gen_moves(st: &State, include_uncertain: bool, captures_only: bool) -> Vec<Move> {
+/// ★ ROUND_46：移除旧 `include_uncertain` 参数——AI **永不盲赌**未翻目标（赌局着
+///   try_move 同色会回滚 Err、无回退 → AI 反复挑同一赌局着但不动手=卡死）。
+fn gen_moves(st: &State, captures_only: bool) -> Vec<Move> {
     let me = st.turn;
     let mut out = Vec::with_capacity(48);
     for i in 0..N_CELLS {
@@ -1438,8 +1438,14 @@ fn gen_moves(st: &State, include_uncertain: bool, captures_only: bool) -> Vec<Mo
             if !rules::can_move(st, i, t) {
                 continue;
             }
-            if !include_uncertain && !d.is_empty() && !d.revealed {
-                continue; // 吃未翻暗子：结果未知，不入深层搜索（诚实）
+            // ★ ROUND_46：AI **永不盲赌**未翻目标——赌局着（大本营源→未翻，try_move 同色会
+            //   回滚 Err）无回退 → AI 反复挑同一赌局着但不动手（卡死）。AI 不能透视未翻色，
+            //   应走标准暗棋（先翻后走）；玩家赌局仍由 jni ⓪ 分支承载。
+            //   （替代旧 `include_uncertain` 门：该门曾让根层放行"吃未翻暗子"候选，
+            //   ROUND_41 起 move_legal 恒拒使其空转；ROUND_46 大本营源放行后它会复活
+            //   并引发上述卡死，故改为无条件过滤。）
+            if !d.is_empty() && !d.revealed {
+                continue;
             }
             out.push(Move { from: i, to: t, is_flip: false });
         }
@@ -1473,7 +1479,7 @@ fn apply(st: &mut State, mv: Move) -> bool {
 /// 合法着法枚举（公开，含不确定吃未翻暗子）——供数据层守恒/渗透等非 AI 强度判据用，
 /// 避免这些判据依赖 AI 强度（深搜）导致测试过慢或与 AI 耦合。
 pub fn legal_moves(st: &State) -> Vec<Move> {
-    gen_moves(st, true, false)
+    gen_moves(st, false)
 }
 
 #[cfg(test)]
@@ -1503,6 +1509,11 @@ mod tests {
                     if t == i {
                         continue;
                     }
+                    // ★ ROUND_46：暴力真值同口径排除未翻目标（AI 不盲赌策略，见 gen_moves）。
+                    //   预筛等价性只验【预筛不缩合法集】，未翻过滤属 AI 策略非预筛。
+                    if !st.cells[t].is_empty() && !st.cells[t].revealed {
+                        continue;
+                    }
                     if crate::rules::can_move(&st, i, t) {
                         brute.push(Move { from: i, to: t, is_flip: false });
                     }
@@ -1520,7 +1531,7 @@ mod tests {
                     brute.push(Move { from: i, to: i, is_flip: true });
                 }
             }
-            let got = gen_moves(&st, true, false);
+            let got = gen_moves(&st, false);
             let mut a = got.clone();
             let mut b = brute;
             a.sort_by_key(|m| (m.from, m.to, m.is_flip));

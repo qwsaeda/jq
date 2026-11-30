@@ -47,9 +47,14 @@ fn validate_action(before: &junqi_rs::state::State, after: &junqi_rs::state::Sta
             return Err(format!("RELABLE c{} revealed 1->0", i));
         }
     }
-    let dst_unchanged = cell_eq(&after.cells[t], &before.cells[t]);
+    // ★ ROUND_46：大本营→未翻赌局着会揭示目标（revealed 0→1）——守方保留判定须容忍
+    //   该揭示（rank/side 相同 + revealed 不变或 0→1），否则误判"落子既非移动子也非守方"。
+    let dst_same_piece = !before.cells[t].is_empty()
+        && after.cells[t].rank == before.cells[t].rank
+        && after.cells[t].side == before.cells[t].side
+        && after.cells[t].revealed >= before.cells[t].revealed;
     let src_landed = !after.cells[t].is_empty() && cell_eq(&after.cells[t], &before.cells[f]);
-    if !after.cells[t].is_empty() && !dst_unchanged && !src_landed {
+    if !after.cells[t].is_empty() && !dst_same_piece && !src_landed {
         return Err(format!("to={} 落子既非移动子也非守方保留", t));
     }
     let dc = n_n as i64 - p_n as i64;
@@ -93,21 +98,42 @@ fn play(dark: bool, games: usize, cap: usize) -> Result<(), String> {
             //   无则取首个合法着。仍覆盖吃子/翻子/走子/扛旗全着法类；纯模数取着会
             //   在无进展局面打转顶到 cap（debug 拖慢测试），故加进展偏好。
             //   不依赖 AI 强度（数据层判据）。
-            let mv = moves.iter().find(|m| !m.is_flip && !st.cells[m.to].is_empty())
-                .or_else(|| moves.iter().find(|m| m.is_flip))
-                .unwrap_or(&moves[0]);
-            let before = st.clone();
-            if mv.is_flip {
-                if !rules::flip(&mut st, mv.from) {
-                    break;
+            // ★ ROUND_46：大本营→未翻赌局着（can_move=true 但 try_move 揭示后可能回滚，
+            //   同色/安全岛）——不能假设 can_move⇒try_move ok。遍历候选，取首个成功着；
+            //   全败则 break（无进展，守 cap 防死循环）。
+            let mut mv_order: Vec<&junqi_rs::ai::Move> =
+                moves.iter().filter(|m| !m.is_flip && !st.cells[m.to].is_empty()).collect();
+            mv_order.extend(moves.iter().filter(|m| m.is_flip));
+            if mv_order.is_empty() {
+                mv_order = moves.iter().collect();
+            }
+            let mut acted = false;
+            for &mv in &mv_order {
+                let before_try = st.clone();
+                if mv.is_flip {
+                    if rules::flip(&mut st, mv.from) {
+                        validate_action(&before_try, &st, mv.from, mv.to, true)
+                            .map_err(|e| format!("G{} dark={} {}", g, dark, e))?;
+                        acted = true;
+                        break;
+                    }
+                } else {
+                    match rules::try_move(&mut st, mv.from, mv.to) {
+                        Ok(ev) => {
+                            validate_action(&before_try, &st, mv.from, mv.to, false)
+                                .map_err(|e| format!("G{} dark={} ev={:?} {}", g, dark, ev, e))?;
+                            acted = true;
+                            break;
+                        }
+                        Err(_) => {
+                            // 赌局失败（同色/安全岛回滚）：状态未变，试下一着。
+                            st = before_try;
+                        }
+                    }
                 }
-                validate_action(&before, &st, mv.from, mv.to, true)
-                    .map_err(|e| format!("G{} dark={} {}", g, dark, e))?;
-            } else {
-                let ev = rules::try_move(&mut st, mv.from, mv.to)
-                    .map_err(|e| format!("G{} dark={} try_move err {:?}", g, dark, e))?;
-                validate_action(&before, &st, mv.from, mv.to, false)
-                    .map_err(|e| format!("G{} dark={} ev={:?} {}", g, dark, ev, e))?;
+            }
+            if !acted {
+                break;
             }
         }
     }

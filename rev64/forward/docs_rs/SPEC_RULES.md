@@ -185,15 +185,17 @@
 
 | ID | 条款 | 实现 | 判据 | 状态 |
 |---|---|---|---|---|
-| W-12 | **工兵可沿铁路滑行吃【已翻】敌子**【行为:4】（rulelay「工兵可在铁路线上任意行走」；未翻暗子零业务 ROUND_41 不可攻） | `rules::rail_path_engineer`（滑行终点可为空格/已翻敌子） | `engineer_slide_empty` / `engineer_slide_capture_mine` / `engineer_slide_capture_flag` / `engineer_slide_unrevealed_rejected` | ✅ |
+| W-12 | **工兵可沿铁路滑行吃【已翻】敌子**【行为:4】（rulelay「工兵可在铁路线上任意行走」；未翻暗子零业务 ROUND_41 不可攻；★ ROUND_46 大本营源可滑行撞未翻出营） | `rules::rail_path_engineer`（滑行终点可为空格/已翻敌子） | `engineer_slide_empty` / `engineer_slide_capture_mine` / `engineer_slide_capture_flag` / `engineer_slide_unrevealed_rejected` | ✅ |
 | W-13 | **每个子怎么死的要有日志**：吃子/同归/扛旗/挖雷记死亡明细（攻方/受害 rank·side·格位 + victim GONE/SURVIVED）；异常消失走守恒看门狗 INV（jni 内部实现，函数名见源码，不在此锚定） | `rules::death_detail` + `jni::record_death_log`（logcat + `jq.death`）+ 守恒看门狗 | `rules::death_detail_reports_victim_and_attacker` | ✅ |
-| W-14 | **非工兵可沿铁路直线滑行吃【已翻】敌子**【行为:4】（rulelay「其它棋子在铁路线上只能直走，不能转弯」——"直走"=滑行，非一步；未翻暗子 ROUND_41 不可攻、中途有子阻断、公路/行营/大本营仍一步或拒） | `rules::rail_path_straight`（逐段判定铁路边 + 中途可通行；目标格可被占用=吃子） | `non_engineer_slide_capture` / `non_engineer_slide_empty` / `non_engineer_slide_blocked` / `non_engineer_no_turn` | ✅ 设备实锤（ROUND_43：RAIL ok ev=Eat dist=3 slid=true） |
+| W-14 | **非工兵可沿铁路直线滑行吃【已翻】敌子**【行为:4】（rulelay「其它棋子在铁路线上只能直走，不能转弯」——"直走"=滑行，非一步；未翻暗子 ROUND_41 不可攻、中途有子阻断、公路/行营/大本营仍一步或拒；★ ROUND_46 大本营源可直线滑行撞未翻出营） | `rules::rail_path_straight`（逐段判定铁路边 + 中途可通行；目标格可被占用=吃子） | `non_engineer_slide_capture` / `non_engineer_slide_empty` / `non_engineer_slide_blocked` / `non_engineer_no_turn` | ✅ 设备实锤（ROUND_43：RAIL ok ev=Eat dist=3 slid=true） |
 
 ## 3.4b 未翻暗子零业务裁决（R-02 / R-04 / ROUND_41）
 
 | ID | 条款 | 实现 | 判据 | 状态 |
 |---|---|---|---|---|
 | W-11 | **未翻暗子零业务**：不能走（源）、不能被攻（目标）、唯一业务是 `flip` | `rules::move_legal` 未翻目标恒拒 + `rules::flip` | `rules::unflipped_piece_zero_business_only_flip` | ✅ |
+| W-12 | **★ ROUND_46（用户裁决「大本营也是营，可以出营」）**：大本营翻出子可撞未翻暗子出营（翻开按 rank 结算），非大本营源维持 W-11 恒拒 | `rules::move_legal` 大本营源→未翻目标按连通放行 + `try_move` 揭示后重查（同色/安全岛回滚） | `rules::base_piece_can_leave_via_face_down_collision` | ✅ |
+| W-13 | **★ ROUND_46 AI 不盲赌**：AI 不生成"撞未翻暗子"候选（赌局着 try_move 同色回滚无回退 → AI 卡死）；走标准暗棋先翻后走。玩家赌局由 jni ⓪ 分支承载 | `ai::gen_moves` 无条件过滤未翻目标（旧"根层放行吃未翻暗子"参数已删） | `gen_moves_prefilter_is_equivalent_to_brute_force`（暴力真值同口径） | ✅ |
 
 ## 3.5b 终局优先级裁决（R-08 / R-10）
 
@@ -215,7 +217,7 @@
 | ID | 事项 | 原文状况 | 我的实测证据 | 建议 |
 |---|---|---|---|---|
 | R-01 | **铁路段实际分布** | 原文只说"显示为粗黑的是铁路线"，未指明格位 | ★ 像素实测：横铁路 row1/5/6/10（双细带），纵铁路仅 col0/col4 的 row1-5/6-10（14px 粗黑），col2 全高单细线 | ★ 已裁决并修（ROUND_36）：`is_rail` 按段 + `rail_edge_v/h`；判据 `board::rail` / `board_rail_probe.py --check` 挂 G3 |
-| R-02 | 暗棋大本营安全岛对**未翻暗子**是否生效 | ★ ROUND_41（用户裁决「未翻暗子只能翻成明子才有业务」）：未翻暗子**零业务**，任何地方（含大本营）不可被攻、只能翻 | 旧两套口径（大本营门带 `dst.revealed`、行营门无）已统一为"未翻目标恒拒" | ★ 已裁决（ROUND_41）：`move_legal` 未翻目标恒拒；判据 `unflipped_piece_zero_business_only_flip` + `base_gate_does_not_peek_hidden_rank` |
+| R-02 | 暗棋大本营安全岛对**未翻暗子**是否生效 | ★ ROUND_41（用户裁决「未翻暗子只能翻成明子才有业务」）：未翻暗子**零业务**，任何地方（含大本营）不可被攻、只能翻 | 旧两套口径（大本营门带 `dst.revealed`、行营门无）已统一为"未翻目标恒拒" | ★ 已裁决（ROUND_41）：`move_legal` 未翻目标恒拒；判据 `unflipped_piece_zero_business_only_flip` + `base_gate_does_not_peek_hidden_rank`；★ ROUND_46 例外：大本营翻出子可撞未翻（出营裁决，W-12） |
 | R-03 | 「第一行」/「最后两行」行号基准 | 原文未定义 | 现口径：己方大本营行（蓝 row0/红 row11）= 第一行；后两行 = 该行 + 相邻行 | ★ 已固化（ROUND_37）：原版 30 字节布局实测吻合（地雷落蓝 row0-1/红 row10-11，炸弹避开己方第一行），`rules::validate_layout` 注释 + `layout_restrictions_follow_original_text` 判据 |
 | R-04 | 炸弹撞军旗 → **不允许撞**（用户 2026-11-29 裁决） | 用户裁决优先于原文歧义：rulelay「炸弹与任何棋子相遇双方都消失，包括军旗」与胜负段「军旗被扛判负」的边界，用户明确**旗不可被撞毁** | 旧实现撞旗→双方消失+攻方胜（违反裁决） | ★ 已裁决（ROUND_39/41）：①已翻明旗 `move_legal` 拒；②未翻暗旗**零业务**不可攻（ROUND_41，旧"撞暗旗→旗保留"路径随"未翻目标恒拒"删除）；③`ai_score` 炸旗给 None；判据 `bomb_cannot_destroy_flag` + `bomb_vs_hidden_flag_keeps_flag`（改断不可攻） |
 | R-05 | 大本营**空格子**可否进入 | 原文未禁（只说"进入后不能再移动"） | 旧实现恒拒 → 旗被扛后该格永久封死 | ★ 已裁决并修（ROUND_37）：空大本营可进入（进入后 `enter_base` 冻结）；判据 `rprobe::a4_into_base_empty` |

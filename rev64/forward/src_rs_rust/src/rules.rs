@@ -223,14 +223,36 @@ fn move_legal(st: &State, from: usize, to: usize, turn: Option<Side>) -> bool {
     }
     let me = src.side;
 
-    // ★ ROUND_41（用户裁决「未翻暗子只能翻成明子才有业务」）：
-    //   未翻暗子**零业务**——不能走（上方源侧已拒），也不能被撞（这里目标侧拒）。
-    //   唯一业务动作是 flip（can_flip/flip 独立动作）。旧版允许"已翻子撞未翻暗子、
-    //   翻开再结算"（规格旧文"未翻暗子可撞"），违背"翻棋后才有业务"——未翻暗子
-    //   在翻之前不应参与任何吃子/走子业务。现 MODE_FLIP 下目标未翻 → 拒。
-    //   ★ 附：这也自然收紧 R-02（未翻大本营暗子）——未翻暗子本就不参与任何攻击。
+    // ★ ROUND_46（用户裁决「大本营也是营，可以出营」，2026-11-30）：放宽 ROUND_41——
+    //   未翻暗子仍不能走（上方源侧已拒）；但**大本营内的翻出子**可撞未翻暗子、
+    //   翻开按 rank 结算。根因：暗棋随机布局下大本营子四周全是未翻暗子（ROUND_41 恒拒）
+    //   → 永久卡死；原版暗棋（ruleflip）无「进入大本营不能再移动」禁例（仅明棋 rulelay 有），
+    //   标准玩法允许翻出子撞未翻子、翻开再结算。info-leak 契约：目标未翻不透视其 side/rank，
+    //   仅校验连通性（一步公路/铁路滑行），具体结算在 try_move 翻开后按 rank 处理。
+    //   ★ ROUND_39：炸弹不可撞未翻目标（恐毁暗旗，恒拒）。
+    //   ★ ROUND_41 保留：非大本营翻出子撞未翻目标仍恒拒（未翻暗子零业务，仅可 flip）。
     if st.mode == crate::state::MODE_FLIP && !dst.is_empty() && !dst.revealed {
-        return false;
+        let fr2 = cell_row(from) as i32;
+        let fc2 = cell_col(from) as i32;
+        // 仅大本营内翻出子可撞开（用户裁决「大本营也是营，可以出营」）；其余维持 ROUND_41。
+        if !is_base(fr2, fc2) {
+            return false;
+        }
+        if sr == RANK_BOMB {
+            return false; // ROUND_39：炸弹不冒险撞暗子（恐毁暗旗）
+        }
+        let tr2 = cell_row(to) as i32;
+        let tc2 = cell_col(to) as i32;
+        if is_road_step(fr2, fc2, tr2, tc2) {
+            return true;
+        }
+        if is_camp(tr2, tc2) {
+            return false;
+        }
+        if sr == RANK_WORKER {
+            return rail_path_engineer(st, fr2, fc2, tr2, tc2);
+        }
+        return rail_path_straight(st, fr2, fc2, tr2, tc2);
     }
 
     // 目标被己方占 → 拒
@@ -429,6 +451,26 @@ pub fn try_move(st: &mut State, from: usize, to: usize) -> Result<Ev, MoveError>
     }
     if !move_legal(st, from, to, Some(st.turn)) {
         return Err(MoveError::IllegalMove);
+    }
+    // ★ ROUND_46：目标未翻暗子（大本营翻出子撞开）→ 临时揭示 → 重跑 move_legal（目标已明，
+    //   安全岛/雷旗门槛/同色拒 全部生效）→ 非法则回滚揭示（无 info-leak，不消耗回合）；
+    //   合法则保持揭示并按真 rank 结算（下方正常分支接管）。
+    {
+        let dst0 = st.cells[to];
+        if st.mode == crate::state::MODE_FLIP && !dst0.is_empty() && !dst0.revealed {
+            let hidden_side = if dst0.side == SIDE_UNKNOWN {
+                crate::state::State::hidden_side_of(to)
+            } else {
+                dst0.side
+            };
+            st.cells[to].side = hidden_side;
+            st.cells[to].revealed = true;
+            if !move_legal(st, from, to, Some(st.turn)) {
+                st.cells[to].side = dst0.side;
+                st.cells[to].revealed = false;
+                return Err(MoveError::IllegalMove);
+            }
+        }
     }
     let src = &st.cells[from];
     let sr = rank_of(src);
@@ -1198,14 +1240,17 @@ fn base_gate_does_not_peek_hidden_rank() {
         // 找一个已翻/未翻相邻对：先翻 cell35（红半区司令），AI 蓝方再翻 cell24，造出已翻子
         assert!(flip(&mut s, 35));
         assert!(flip(&mut s, 24));
-        // 找一个蓝半区未翻子（零业务）与一个蓝方已翻子相邻
+        // 找一个蓝半区未翻子（零业务）与一个蓝方**非大本营**已翻子相邻
         let mut unflipped = None;
         let mut revealed_blue = None;
         for i in 0..N_CELLS {
             let c = &s.cells[i];
             if c.is_empty() { continue; }
             if !c.revealed && unflipped.is_none() { unflipped = Some(i); }
-            if c.revealed && c.side == SIDE_BLUE && revealed_blue.is_none() { revealed_blue = Some(i); }
+            // ★ ROUND_46：大本营源已获"可撞未翻"例外（出营裁决），② 只验非大本营源。
+            if c.revealed && c.side == SIDE_BLUE
+                && !is_base(cell_row(i) as i32, cell_col(i) as i32)
+                && revealed_blue.is_none() { revealed_blue = Some(i); }
         }
         let u = unflipped.expect("应有未翻暗子");
         // ① 未翻暗子不能走（作为源）——任意合法走子目标都拒
@@ -1213,13 +1258,55 @@ fn base_gate_does_not_peek_hidden_rank() {
             if t != u && !s.cells[t].is_empty() { continue; }
             assert!(!can_move(&s, u, t), "未翻暗子不能走（源侧零业务）");
         }
-        // ② 未翻暗子不可被攻（作为目标）——已翻蓝子撞它被拒
+        // ② 未翻暗子不可被攻（作为目标）——已翻**非大本营**蓝子撞它被拒
         if let Some(rb) = revealed_blue {
             assert!(!can_move(&s, rb, u), "已翻子不可攻未翻暗子（目标零业务）");
             assert!(try_move(&mut s, rb, u).is_err(), "撞未翻暗子必须 Err");
         }
         // ③ 未翻暗子唯一业务 = 可翻
         assert!(can_flip(&s, u), "未翻暗子可翻（唯一业务）");
+    }
+
+    // ★ ROUND_46（用户裁决「大本营也是营，可以出营」，2026-11-30）：
+    //   大本营翻出子可撞未翻暗子出营（翻开按 rank 结算）；非大本营源维持 ROUND_41。
+    #[test]
+    fn base_piece_can_leave_via_face_down_collision() {
+        // 清空全格只摆所需子（确定性）——base(0,1)=1 大本营 / (1,1)=6 相邻 / (2,1)=11 / (3,1)=16
+        let mut s = crate::gametest::make_flip_layout();
+        s.stage = Stage::Play;
+        s.turn = SIDE_BLUE;
+        s.winner = Winner::None;
+        s.ai_side = SIDE_RED;
+        for c in s.cells.iter_mut() { *c = Cell::empty(); }
+        s.cells[1] = Cell { rank: Rank(8), side: SIDE_BLUE, revealed: true };  // 大本营蓝排长（已翻）
+        s.cells[6] = Cell { rank: Rank(9), side: SIDE_RED, revealed: false };  // 相邻未翻红工兵（弱，可被吃）
+        s.cells[11] = Cell { rank: Rank(8), side: SIDE_BLUE, revealed: true }; // 非大本营蓝排长（已翻）
+        s.cells[16] = Cell { rank: Rank(6), side: SIDE_RED, revealed: false }; // 相邻未翻红连长
+
+        // ① 非大本营源：维持 ROUND_41（未翻目标恒拒）——先测（不修改状态）
+        assert!(!can_move(&s, 11, 16), "非大本营源不可攻未翻（ROUND_41 保留）");
+        assert!(try_move(&mut s, 11, 16).is_err(), "非大本营撞未翻必须 Err");
+
+        // ② 大本营源：可撞未翻（can_move true）→ 出营吃子（排长 8 吃工兵 9 = Eat）
+        assert!(can_move(&s, 1, 6), "大本营翻出子可撞未翻暗子（出营）");
+        let ev = try_move(&mut s, 1, 6).expect("大本营出营吃子应成功");
+        assert_eq!(ev, Ev::Eat, "排长吃工兵 = Eat");
+        assert!(s.cells[1].is_empty(), "大本营原格已空（子出营）");
+        assert_eq!(s.cells[6].rank, Rank(8), "排长落位");
+        assert!(s.cells[6].revealed, "目标已翻明");
+        assert_eq!(s.turn, SIDE_RED, "切 AI 方");
+
+        // ③ 大本营源 + 同色未翻：撞开揭示后回滚（IllegalMove，状态不变、不耗回合、不揭示）
+        let mut s2 = crate::gametest::make_flip_layout();
+        s2.stage = Stage::Play; s2.turn = SIDE_BLUE; s2.winner = Winner::None; s2.ai_side = SIDE_RED;
+        for c in s2.cells.iter_mut() { *c = Cell::empty(); }
+        s2.cells[1] = Cell { rank: Rank(8), side: SIDE_BLUE, revealed: true };
+        s2.cells[6] = Cell { rank: Rank(9), side: SIDE_BLUE, revealed: false }; // 同色未翻
+        assert!(can_move(&s2, 1, 6), "大本营源可尝试撞未翻（can_move 尝试性 true）");
+        assert!(try_move(&mut s2, 1, 6).is_err(), "同色未翻撞开回滚 → Err");
+        assert_eq!(s2.cells[1].rank, Rank(8), "大本营子未动");
+        assert!(!s2.cells[6].revealed, "同色未翻回滚（不揭示）");
+        assert_eq!(s2.turn, SIDE_BLUE, "回合未耗（回滚不切）");
     }
 
     // ★ ROUND_40（用户裁决 + 贴 ruleflip 原文）：首翻任意暗子定色 + 翻前零业务 + 两司令分属双方
