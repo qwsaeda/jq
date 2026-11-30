@@ -59,10 +59,17 @@ fn rail_path_engineer(st: &State, fr: i32, fc: i32, tr: i32, tc: i32) -> bool {
     if !is_rail(tr, tc) {
         return false;
     }
-    // 目标格被占（吃子）→ 走相邻一步分支（:364），工兵滑行此处只处理空格目标
+    // ★ ROUND_42：工兵滑行目标可为【已翻】敌子（可吃）——rulelay「工兵可在铁路线上任意行走」，
+    //   工兵是唯一能飞的角色（挖雷/扛旗/飞袭）。旧版"滑行终点须为空（吃子走相邻专属分支）"
+    //   → 工兵只能一步吃 = 违背规则（用户"只能一步一步吃子"实锤）。
+    //   未翻暗子零业务（ROUND_41）不可攻；己方子不可吃（move_legal 已拒，此处防御再断）。
     let dst = &st.cells[cell_index(tr as usize, tc as usize)];
     if !dst.is_empty() {
-        return false; // 工兵滑行终点须为空（吃子走相邻专属分支）
+        let src = &st.cells[cell_index(fr as usize, fc as usize)];
+        if !dst.revealed || dst.side == src.side {
+            return false;
+        }
+        // 已翻敌子 → 允许 BFS 滑行到目标吃子（BFS 内目标格免 walkable）
     }
     // BFS 铁路网（起点→终点，可拐弯）——用标准库 VecDeque + HashSet（惯用 Rust，
     // 替代原 C 风格手写 [i32;64] 双数组队列 + head/tail 游标 + [[bool;5];12]）。
@@ -377,6 +384,37 @@ pub fn validate_layout(st: &State) -> Option<&'static str> {
 /// 当前回合走子合法性（规格 §3）
 pub fn can_move(st: &State, from: usize, to: usize) -> bool {
     move_legal(st, from, to, Some(st.turn))
+}
+
+/// ★ ROUND_42（用户"棋子无故消失，有没有日志记录每个子怎么死的"）：
+///   吃子/同归的【死亡明细】纯函数——返回 None 表示非捕获（无死亡）。
+///   输出：攻击方/受害方 rank·side·格位 + 事件 + 受害是否真消失（GONE=该格已空，
+///   SURVIVED=同归/被吃子存活——用于区分"受害被吃"vs"受害幸存"的动画/逻辑差异）。
+///   供 android_impl 打 logcat + setprop；非 android 桌面可单测格式。
+pub fn death_detail(before: &State, st: &State, from: usize, to: usize, ev: Ev) -> Option<String> {
+    if !ev.is_capture() {
+        return None;
+    }
+    if from >= N_CELLS || to >= N_CELLS {
+        return None;
+    }
+    let attacker = &before.cells[from];
+    let victim = &before.cells[to];
+    if attacker.is_empty() || victim.is_empty() {
+        return None;
+    }
+    // victim 是否真消失：吃子/同归/扛旗/挖雷后 victim 被移除，攻方落位或格空；
+    //   Ev::Dead（攻方被吃）时防守方 survivor 留在原位 → victim 仍在。按字段级不等判定。
+    let now_to = &st.cells[to];
+    let victim_gone = now_to.rank != victim.rank
+        || now_to.side != victim.side
+        || now_to.revealed != victim.revealed;
+    Some(format!(
+        "DEATH attacker={:?} rank{} cell{} victim={:?} rank{} cell{} ev={:?} victim={}",
+        attacker.side, rank_of(attacker).0, from,
+        victim.side, rank_of(victim).0, to, ev,
+        if victim_gone { "GONE" } else { "SURVIVED" }
+    ))
 }
 
 /// 忽略回合的走子合法性（困毙判定用，turn=-1）
@@ -1022,6 +1060,65 @@ fn base_gate_does_not_peek_hidden_rank() {
         assert!(crate::ai::ai_enabled(&s, true), "首翻后 turn=ai_side → AI 应介入");
         assert!(flip(&mut s, 24), "AI 翻蓝半区");
         assert!(!crate::ai::ai_enabled(&s, true), "回到玩家回合 → AI 不介入");
+    }
+
+    // ★ ROUND_42（用户"有没有日志记录每个子怎么死的"）：死亡明细纯函数
+    #[test]
+    fn death_detail_reports_victim_and_attacker() {
+        let mut before = State::new();
+        before.mode = MODE_LAY; before.cfg = [1, 1, 1, 1, 0]; before.turn = SIDE_BLUE;
+        for c in before.cells.iter_mut() { *c = Cell::empty(); }
+        before.cells[25] = Cell { rank: Rank(3), side: SIDE_BLUE, revealed: true }; // 蓝师长
+        before.cells[30] = Cell { rank: Rank(8), side: SIDE_RED, revealed: true };  // 红排长
+        let mut st = before.clone();
+        st.cells[25] = Cell::empty();
+        st.cells[30] = before.cells[25]; // 吃子后：攻方落位、受害 GONE
+        let d = death_detail(&before, &st, 25, 30, Ev::Eat).expect("吃子应有死亡明细");
+        assert!(d.contains("attacker=Blue") && d.contains("rank3") && d.contains("cell25"),
+            "应含攻方阵营/rank/格位：{d}");
+        assert!(d.contains("victim=Red") && d.contains("rank8") && d.contains("cell30"),
+            "应含受害阵营/rank/格位：{d}");
+        assert!(d.contains("victim=GONE"), "受害被吃应 GONE：{d}");
+        // 非捕获（空移）→ None
+        let mut st2 = before.clone();
+        st2.cells[25] = Cell::empty();
+        st2.cells[26] = before.cells[25];
+        assert!(death_detail(&before, &st2, 25, 26, Ev::Move).is_none(), "空移无死亡");
+    }
+
+    // ★ ROUND_42（用户"只能一步一步吃子"实锤）：工兵应能沿铁路【滑行吃已翻敌子】
+    #[test]
+    fn engineer_slides_along_rail_to_capture() {
+        // ① 工兵沿 row5 横铁路飞吃已翻敌雷（工兵核心价值=飞挖雷）
+        let mut s = State::new();
+        s.mode = MODE_FLIP; s.cfg = [1, 1, 1, 1, 1]; s.turn = SIDE_BLUE;
+        for c in s.cells.iter_mut() { *c = Cell::empty(); }
+        s.cells[cell_index(5, 0)] = Cell { rank: RANK_WORKER, side: SIDE_BLUE, revealed: true };
+        s.cells[cell_index(5, 3)] = Cell { rank: RANK_MINE, side: SIDE_RED, revealed: true };
+        assert!(can_move(&s, cell_index(5, 0), cell_index(5, 3)),
+            "工兵应能沿铁路滑行吃已翻敌雷（旧版只能一步吃=违背规则）");
+        let ev = try_move(&mut s, cell_index(5, 0), cell_index(5, 3)).unwrap();
+        assert_eq!(ev, Ev::Mine, "工兵滑行飞挖雷=EV_MINE");
+        assert!(s.cells[cell_index(5, 0)].is_empty(), "工兵源清空");
+        assert_eq!(rank_of(&s.cells[cell_index(5, 3)]), RANK_WORKER, "工兵落位挖雷");
+        // ② 工兵沿 row5 横铁路飞吃已翻敌旗（cfg4 开需已挖 3 雷——先补齐）
+        let mut s2 = State::new();
+        s2.mode = MODE_FLIP; s2.cfg = [1, 1, 1, 1, 1]; s2.turn = SIDE_BLUE;
+        for c in s2.cells.iter_mut() { *c = Cell::empty(); }
+        s2.mines_cleared[SIDE_BLUE as usize] = 3;
+        s2.cells[cell_index(5, 0)] = Cell { rank: RANK_WORKER, side: SIDE_BLUE, revealed: true };
+        s2.cells[cell_index(5, 3)] = Cell { rank: RANK_FLAG, side: SIDE_RED, revealed: true };
+        assert!(can_move(&s2, cell_index(5, 0), cell_index(5, 3)),
+            "工兵滑行飞扛已翻旗（已挖满3雷）");
+        assert_eq!(try_move(&mut s2, cell_index(5, 0), cell_index(5, 3)).unwrap(), Ev::Flag);
+        assert_eq!(s2.winner, Winner::Blue, "飞扛旗终局胜");
+        // ③ 工兵不可滑行吃未翻暗子（ROUND_41 零业务）——中途目标
+        let mut s3 = State::new();
+        s3.mode = MODE_FLIP; s3.cfg = [1, 1, 1, 1, 1]; s3.turn = SIDE_BLUE;
+        for c in s3.cells.iter_mut() { *c = Cell::empty(); }
+        s3.cells[cell_index(5, 0)] = Cell { rank: RANK_WORKER, side: SIDE_BLUE, revealed: true };
+        s3.cells[cell_index(5, 3)] = Cell { rank: RANK_MINE, side: SIDE_UNKNOWN, revealed: false };
+        assert!(!can_move(&s3, cell_index(5, 0), cell_index(5, 3)), "工兵不可滑行吃未翻暗子（零业务）");
     }
 
     // ★ ROUND_41（用户裁决「未翻暗子只能翻成明子才有业务」）：未翻暗子零业务

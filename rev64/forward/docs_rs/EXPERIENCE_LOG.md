@@ -8677,3 +8677,36 @@ rail_probe --check 0 差异；hash 三处一致。G0-G7 全流程 PASS。
 ### 验证
 159 lib + 11 探针 + 7+7+1+2+8 全绿；clippy -D warnings 0 警；spec_trace 双向一致；
 rail_probe --check 0 差异；hash 三处一致。G0-G7 全流程 PASS。
+
+
+## ★ ROUND_42（2026-11-30）用户"棋子无故消失/一步一步吃子/SDD 设计好没"三连问
+
+用户愤怒三问：①棋子无故消失有没有日志记录每个子怎么死的 ②为什么只能一步一步吃子
+③SDD 到底设计好了没有。逐条排查，实锤 2 个真问题 + 1 个门禁盲区。
+
+### ①"只能一步一步吃子" = 真 bug（工兵不能滑行吃子）
+- `rules::rail_path_engineer` 有 `if !dst.is_empty() { return false; }`——工兵**滑行终点
+  必须是空格**，吃子只能走相邻一步。但 rulelay 原文「工兵可在铁路线上任意行走」——
+  工兵是唯一能飞的角色（挖雷/扛旗/飞袭），应能沿铁路**滑行吃已翻敌子**。
+- 修：滑行终点可为【已翻】敌子（可吃）；未翻暗子零业务（ROUND_41）仍不可攻。
+  判据 `rules::engineer_slides_along_rail_to_capture`（飞挖雷/飞扛旗/未翻不可滑行吃）。
+
+### ②"棋子无故消失，有没有日志记录每个子怎么死的" = 日志缺口
+- 旧实现只有动画层守恒看门狗（`inv_check`，异常才报 INV）——**规则层常规吃子没有
+  "哪个子/什么 rank/谁吃谁"的死亡明细**。
+- 修：新增 `rules::death_detail(before, st, from, to, ev)` 纯函数——吃子/同归/扛旗/挖雷
+  返回死亡明细（攻方/受害 rank·side·格位 + 事件 + victim GONE/SURVIVED）；
+  空移/翻棋 None。设备层 `jni::record_death_log` 在玩家步 + AI 步 try_move Ok 后接线：
+  logcat 完整 DEATH 行 + `setprop jq.death` 摘要。异常消失仍走 `inv_check`（INV 日志 + jq.inv_fail）。
+- 判据 `rules::death_detail_reports_victim_and_attacker`（含 victim_gone 按字段级不等判定——
+  吃子后攻方落位格非空，不能误判为 SURVIVED）。
+
+### ③"SDD 到底设计好了没有" = 诚实承认门禁盲区
+- SDD 流程/规格/门禁（spec_trace/rail_probe/G0-G7）**已建立**，但这两条漏网说明
+  门禁判据**没覆盖**"工兵滑行吃子行为"和"死亡日志存在性"——正是 SDD 判据覆盖缺口。
+- 本轮补：W-12（工兵滑行吃子）/ W-13（死亡日志）入 SPEC_RULES + 各自判据，
+  进 spec_trace 双向门禁。G0-G7 全流程 PASS。
+
+### 验证
+161 lib + 11 探针 + 7+7+1+2+8 全绿；clippy -D warnings 0 警；spec_trace 双向一致；
+rail_probe --check 0 差异；hash 三处一致。G0-G7 全流程 PASS。

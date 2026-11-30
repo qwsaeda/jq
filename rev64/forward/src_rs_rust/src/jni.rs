@@ -285,6 +285,16 @@ mod android_impl {
         }
     }
 
+    /// ★ ROUND_42（用户"棋子无故消失，有没有日志记录每个子怎么死的"）：
+    ///   规则层死亡明细 → logcat 完整行（哪个子/什么 rank/谁吃谁/受害是否真消失）
+    ///   + setprop 摘要（92 字节限制，只放格位/事件/幸存标志）。
+    fn record_death_log(before: &State, st: &State, from: usize, to: usize, ev: crate::state::Ev) {
+        if let Some(d) = crate::rules::death_detail(before, st, from, to, ev) {
+            crate::log::info(&d);
+            crate::log::setprop("jq.death", &format!("{}->{} {:?}", from, to, ev));
+        }
+    }
+
     // ---- ★ 棋子守恒看门狗（用户报"营长进营后右下角连长自己消失"的根因捕获器） ----
     // 用户视角的"棋子凭空消失"在数据层只可能是这三类之一，一次动作最多改 3 格：
     //   ① 移动：from 清空 + to 落子 = 2 格
@@ -470,6 +480,7 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
                 match crate::rules::try_move(&mut probe, 25, 30) {
                     Ok(ev) => {
                         record_move_fx(&before, &probe, 25, 30, ev);
+                        record_death_log(&before, &probe, 25, 30, ev);
                         format!("ok ev={:?} from_empty={} to_empty={}", ev,
                             probe.cells[25].is_empty(), probe.cells[30].is_empty())
                     }
@@ -990,6 +1001,7 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
                     g.rp.record(mv.from, mv.to, false); // ★ F2 AI 走子步
                     // ★ 只在真吃子时打点（旧版每次走子都打 → 空移也画吃子环，用户误读为棋子消失）
                     record_move_fx(&before, st, mv.from, mv.to, ev);
+                    record_death_log(&before, st, mv.from, mv.to, ev);
                     ev_out = Some(ev);
                     inv_check(&before, st, "ai", "move");
                 }
@@ -1051,6 +1063,7 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
                         cnt.record(e); g.rp.record(from, cell, false);
                         // ★ 只在真吃子时打点（旧版每次走子都打 → 空移也画吃子环，用户误读为棋子消失）
                         record_move_fx(&before, st, from, cell, e);
+                        record_death_log(&before, st, from, cell, e);
                         G_MOVES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                         crate::log::setprop("jq.move", &format!("{:?}", e));
                         crate::log::info(&format!("AI_RHYTHM player ms={}", fx_now_ms()));

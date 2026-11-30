@@ -175,6 +175,13 @@
 |---|---|---|---|---|
 | W-08 | **只有本局移动进入大本营**的棋子冻结；开局摆入大本营的棋子可正常移动 | `state::enter_base: [bool;60]` 运行时标记 + `rules::move_legal` 冻结门 + `undo_restore` 同步 | `rules::base_entered_freezes_initial_piece_moves` | ✅ |
 
+## 3.2b 工兵滑行吃子 + 死亡日志裁决（ROUND_42）
+
+| ID | 条款 | 实现 | 判据 | 状态 |
+|---|---|---|---|---|
+| W-12 | **工兵可沿铁路滑行吃【已翻】敌子**（rulelay「工兵可在铁路线上任意行走」；未翻暗子零业务 ROUND_41 不可攻） | `rules::rail_path_engineer`（滑行终点可为空格/已翻敌子） | `rules::engineer_slides_along_rail_to_capture` | ✅ |
+| W-13 | **每个子怎么死的要有日志**：吃子/同归/扛旗/挖雷记死亡明细（攻方/受害 rank·side·格位 + victim GONE/SURVIVED）；异常消失走守恒看门狗 INV（jni 内部实现，函数名见源码，不在此锚定） | `rules::death_detail` + `jni::record_death_log`（logcat + `jq.death`）+ 守恒看门狗 | `rules::death_detail_reports_victim_and_attacker` | ✅ |
+
 ## 3.4b 未翻暗子零业务裁决（R-02 / R-04 / ROUND_41）
 
 | ID | 条款 | 实现 | 判据 | 状态 |
