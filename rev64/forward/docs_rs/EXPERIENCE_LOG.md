@@ -8767,3 +8767,36 @@ rail_probe --check 0 差异；hash 三处一致。G0-G7 全流程 PASS。
 ### 验证
 168 lib + 11 探针 + 7+7+1+2+8 全绿；clippy -D warnings 0 警；rail_probe 0 差异；
 spec_trace 双向一致 + ①c 行为完整性生效（负向实测能抓）；forward/reverse purity 全 PASS。
+
+
+## ★ ROUND_45（2026-11-30）用户"AI 是傻逼和智障：有行营不占/有对手不吃/暗棋全在一起"
+
+用户三连骂，要求说清 AI 设计与规则/SDD 关系。构造局面**实测** AI 行为（非猜），
+三个问题全定位并修复：
+
+### 诊断（ai_pick 行为实测，非臆断）
+| 场景 | 修复前 level1 | 修复前 level2/3 | 根因 |
+|---|---|---|---|
+| 占行营（弱子@行营旁） | 不占(前进) | 不占(前进) | 贪心路径**无行营奖励**；CAMP_BONUS=40 被淹没 |
+| 吃子（连长吃排长净得） | 不吃(行营) | 吃 | level1 的 wf(空移)恒优先于 bf(吃子)=规格"新手区不主动吃子" |
+| 暗棋（已翻子+未翻子） | 乱走不翻 | 翻 | level1 贪心无翻棋优先（暗棋应翻子建立信息） |
+
+### 修复
+1. **行营/大本营安全岛奖励**：贪心路径也加 CAMP_BONUS（旧版 level1 无此奖励）；
+   CAMP_BONUS 40→60（<最低净吃70=连长吃排长，>前进/位置；80 曾压过吃子=level1 选行营不选吃子）。
+   诊断实测：弱子被强子威胁 → 所有难度逃入行营(2,1)✅；无威胁 → 高难度进攻合理✅。
+2. **level1 明确安全净吃**：spec §9.3 修订——level1 空移优先但【明确安全净吃】
+   （材料净得≥阈值）优先（新手区被动=不冒险，非见子不吃）。诊断实测：连长吃排长✅。
+3. **暗棋翻棋优先**：暗棋未翻子>已翻子（信息不足）→ 翻棋优先（level1 补，level>=2 已有）。
+   诊断实测：level1 翻(3,2)✅（旧版乱走已翻司令）。
+
+### 判据（行为不变量，ROUND_33 教训）
+- `probe_weak_piece_flees_to_camp_under_threat`：弱子被威胁逃行营（3 难度全断言）
+- `probe_level1_eats_clear_safe_capture`：level1 明确净吃
+- `probe_dark_level1_prefers_flip`：暗棋 level1 翻棋
+- 修 `probe_worker_eats_mine`：行营奖励让工兵发现【逃营保子】优于挖雷丢子——符合
+  ROUND_33"测行为不变量非具体落点，搜索变强判据不许假 FAIL"（允许挖雷或逃营，禁坐视送死）。
+
+### 验证
+168 lib + 14 ai_behavior + 7+7+1+2+8 全绿；clippy 0 警；spec_trace 双向一致（3 新判据追溯）；
+rail 0 差异；forward/reverse purity PASS。

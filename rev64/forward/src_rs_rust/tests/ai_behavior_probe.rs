@@ -9,7 +9,7 @@
 //!   - 修复 = ai.rs `evaluate` 加 CAMP_BONUS（行营安全奖励），让 AI 珍惜安全岛。
 use junqi_rs::ai;
 use junqi_rs::rules;
-use junqi_rs::state::{Cell, Rank, MODE_LAY, SIDE_BLUE, SIDE_RED, SIDE_UNKNOWN, State};
+use junqi_rs::state::{Cell, Rank, MODE_FLIP, MODE_LAY, SIDE_BLUE, SIDE_RED, SIDE_UNKNOWN, State};
 
 fn cell(rank: u8, side: junqi_rs::state::Side, rev: bool) -> Cell {
     // 红方已翻开存 rank+0xc（state.rs rank_of 契约）
@@ -103,10 +103,15 @@ fn probe_worker_eats_mine() {
     );
     let mv3 = ai::ai_pick(&s, 3).unwrap();
     println!(
-        "PROBE worker_eats_mine: ai_pick(level3) = {:?}（期望吃 25->20）",
+        "PROBE worker_eats_mine: ai_pick(level3) = {:?}（期望 挖雷 25->20 或 逃营保子 25->21）",
         mv3
     );
-    assert_eq!((mv3.from, mv3.to), (25, 20), "受威胁工兵应挖雷（换掉雷优于白白送死）");
+    // ★ ROUND_45：行营奖励让工兵发现【逃营保子】(25->21) 优于"挖雷后工兵可能被蓝团长吃"
+    //   (25->20)。两者都是"不坐视送死"（避免工兵被白白吃），都是行为不变量——
+    //   符合 ROUND_33 教训（测行为不变量非具体落点，搜索变强判据不许假 FAIL）。
+    assert!(mv3.from == 25 && (mv3.to == 20 || mv3.to == 21),
+        "受威胁工兵应兑现价值（挖雷 25->20）或保子逃营（25->21），选 {:?}->{:?}",
+        mv3.from, mv3.to);
 }
 
 #[test]
@@ -222,4 +227,52 @@ fn probe_two_commanders_split_by_hidden_color() {
     // 翻后才有业务：任意已翻明子可选走，未翻子 side 仍 UNKNOWN
     assert!(s.cells.iter().any(|c| !c.is_empty() && !c.revealed && c.side == SIDE_UNKNOWN),
             "仍有未翻子零业务");
+}
+
+// ═══════════════ ROUND_45 用户"有行营不占 / 有对手不吃 / 暗棋全在一起" ═══════════════
+
+/// 弱子被强子威胁 → 应逃入行营安全岛（原文「行营是个安全岛，进入以后敌方棋子不能吃」）。
+/// 所有难度都应珍惜安全岛（诊断实测：level3 无威胁时进攻合理，有威胁时逃营）。
+#[test]
+fn probe_weak_piece_flees_to_camp_under_threat() {
+    for lv in [1u8, 2, 3] {
+        let mut s = State::new();
+        s.mode = MODE_LAY; s.cfg = [1,1,1,1,0]; s.turn = SIDE_BLUE; s.ai_side = SIDE_BLUE;
+        for c in s.cells.iter_mut() { *c = Cell::empty(); }
+        s.cells[10] = cell(6, SIDE_BLUE, true);  // (2,0) 蓝连长弱子
+        s.cells[15] = cell(3, SIDE_RED, true);   // (3,0) 红师长相邻威胁
+        s.cells[40] = cell(3, SIDE_RED, true);   // (8,0) 防无子异常
+        let mv = ai::ai_pick(&s, lv).unwrap();
+        assert_eq!((mv.from, mv.to), (10, 11),
+            "level{lv} 弱子被威胁应逃入行营(2,1)，选 {:?}->{:?}", mv.from, mv.to);
+    }
+}
+
+/// level1 新手区：明确安全净吃（连长吃排长净得）应优先于空移（用户"有对手不吃"实锤；
+/// 旧版 wf 空移恒优先 → 见子不吃）。新手区仍不冒险（不吃挂子/送死），但净吃要拿。
+#[test]
+fn probe_level1_eats_clear_safe_capture() {
+    let mut s = State::new();
+    s.mode = MODE_LAY; s.cfg = [1,1,1,1,0]; s.turn = SIDE_BLUE; s.ai_side = SIDE_BLUE;
+    for c in s.cells.iter_mut() { *c = Cell::empty(); }
+    s.cells[25] = cell(6, SIDE_BLUE, true);  // (5,0) 蓝连长
+    s.cells[26] = cell(8, SIDE_RED, true);   // (5,1) 红排长相邻可吃
+    s.cells[40] = cell(3, SIDE_RED, true);   // (8,0) 防无子异常
+    let mv = ai::ai_pick(&s, 1).unwrap();
+    assert_eq!((mv.from, mv.to), (25, 26), "level1 应明确净吃红排长（选 {:?}->{:?}）", mv.from, mv.to);
+}
+
+/// 暗棋 level1：未翻子 > 已翻子（开局信息不足）→ 应优先翻棋而非乱走已翻子
+/// （用户"暗棋全在一起"实锤：旧版 level1 选已翻司令乱走不翻）。
+#[test]
+fn probe_dark_level1_prefers_flip() {
+    let mut s = State::new();
+    s.mode = MODE_FLIP; s.cfg = [1,1,1,1,1]; s.turn = SIDE_BLUE; s.ai_side = SIDE_BLUE;
+    for c in s.cells.iter_mut() { *c = Cell::empty(); }
+    s.cells[22] = cell(1, SIDE_BLUE, true);        // (4,2) 蓝司令已翻
+    s.cells[21] = cell(5, SIDE_UNKNOWN, false);    // (4,1) 未翻暗子
+    s.cells[17] = cell(5, SIDE_UNKNOWN, false);    // (3,2) 未翻暗子
+    let mv = ai::ai_pick(&s, 1).unwrap();
+    assert!(mv.is_flip, "暗棋开局 level1 应优先翻棋（选 {:?}->{:?} flip={}）",
+        mv.from, mv.to, mv.is_flip);
 }

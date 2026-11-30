@@ -51,6 +51,24 @@ pub fn ai_pick(st: &State, level: u8) -> Option<Move> {
         // 深搜无着（预算内无合法着）→ 回退贪心兜底（极少）
     }
     let me = st.turn; // 调用方须传 AI 方（ROUND_40 起由首翻定 ai_side，可能红/蓝）
+    // ★ ROUND_45（用户"暗棋全在一起来"实锤）：暗棋开局 AI 应【优先翻棋】建立信息，
+    //   而非乱走已翻子（诊断实测：level1 暗棋选已翻司令(4,2)->(4,3) 乱走不翻）。
+    //   规则：暗棋下未翻子 > 已翻子（开局信息不足）→ 翻棋优先。level2/3 走 negamax
+    //   已会翻（search_pick 含翻棋着法），此处只补 level1 贪心路径。
+    if st.mode == crate::state::MODE_FLIP {
+        let me_unrev = st.cells.iter()
+            .filter(|c| !c.is_empty() && !c.revealed
+                && (c.side == me || c.side == crate::state::SIDE_UNKNOWN)).count();
+        let me_rev = st.cells.iter()
+            .filter(|c| !c.is_empty() && c.revealed && c.side == me).count();
+        if me_unrev > me_rev {
+            for i in 0..N_CELLS {
+                if rules::can_flip(st, i) {
+                    return Some(Move { from: i, to: i, is_flip: true });
+                }
+            }
+        }
+    }
     let mut bf = None; // 贪心最优走子 (from, to)
     let mut bs: i32 = -1;
     let mut wf = None; // 新手档走子（★ ROUND_18：改为取 eff 最大=走远，不再取最小）
@@ -84,7 +102,15 @@ pub fn ai_pick(st: &State, level: u8) -> Option<Move> {
             };
             // ★ 2026-11-26 AI 智力改进：对真实吃子做落点安全/交换评估（防"挂子"）。
             //   空移/暗子目标/非吃子 → exchange_adjust 原分返回，不改变基线。
-            let sc = exchange_adjust(st, i, t, me, sc0);
+            let mut sc = exchange_adjust(st, i, t, me, sc0);
+            // ★ ROUND_45（用户"有行营不占"实锤）：目标格=安全岛（行营/大本营）→ 加行营奖励。
+            //   旧版贪心路径（level1）完全没有行营奖励 → level1 永不进行营（诊断实测：
+            //   师长@(2,0) 相邻空行营，level1 选(2,0)->(5,0) 不占）。行营是安全岛（原文
+            //   「行营是个安全岛，进入以后敌方棋子不能吃」），所有难度都该珍惜。
+            let (tr_, tc_) = (crate::board::cell_row(t) as i32, crate::board::cell_col(t) as i32);
+            if crate::board::is_camp(tr_, tc_) || crate::board::is_base(tr_, tc_) {
+                sc += CAMP_BONUS;
+            }
             // ★ 用户 2026-11-24 指正"电脑在直线轨道一步一走"：ai_score 对空格恒返 2，
             //   故 sc>bs 只取遍历到的第一个空格（通常相邻一步），AI 从不沿铁路滑到远处。
             //   修：对【纯空移】（目标空格）按移动距离给额外偏好——同样空移，走得更远的优先。
@@ -117,7 +143,19 @@ pub fn ai_pick(st: &State, level: u8) -> Option<Move> {
     }
 
     // 难度分流
+    // ★ ROUND_45（用户"有对手不吃"实锤）：level1 旧版 wf（空移）恒优先于 bf（吃子），
+    //   见子不吃=傻（诊断实测：连长吃排长净得130，level1 却选行营空移）。改规格：
+    //   新手区仍不冒险（不吃挂子/送死），但【明确安全净吃】（材料净得≥吃子阈值）
+    //   优先于空移——不违背"新手区被动"（被动=不冒险，非见子不吃）。
     if level == 1 {
+        if let Some((f, t)) = bf {
+            let d = &st.cells[t];
+            // 明确净吃：真实吃子（目标已翻非空）且分值达净吃阈值（连长吃排长130）。
+            //   阈值 100 < 130（净吃），> 空移2+行营60 → 不误吃挂子/低价值。
+            if bs >= 100 && !d.is_empty() && d.revealed {
+                return Some(Move { from: f, to: t, is_flip: false });
+            }
+        }
         if let Some((f, t)) = wf {
             return Some(Move { from: f, to: t, is_flip: false });
         }
@@ -1112,7 +1150,7 @@ fn advance_bonus(side: crate::state::Side, row: i32) -> i32 {
 ///   ③"冒进缓慢陷阱"受 depth3 地平线限制（已知局限，见 AI_INTELLIGENCE_IMPROVEMENT.md）。
 ///   本奖励保证 AI 不因"行营无分"而完全无视安全岛。
 /// ★ ROUND_34：覆盖**大本营**（ruleflip「行营、大本营是个安全岛」两处并列）。
-const CAMP_BONUS: i32 = 40;
+const CAMP_BONUS: i32 = 60;
 
 /// ★ ROUND_32 位置价值表常量。
 /// 铁路机动性加分（**设计参数**）：非工兵在铁路线上只能直走（原文），但可沿直线滑行多格，

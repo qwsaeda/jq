@@ -313,12 +313,21 @@
 - **候选生成**：遍历 AI 方（turn=RED）已翻子（side==me 且 revealed），跳过旗/雷源；
   对每个合法目标（`can_move`）算 ai_score；★ ROUND_41 未翻暗子零业务不作目标（can_move 恒 false），
   ai_score 对暗目标恒返 2 为不透视兜底契约（保留）。★ ROUND_40：暗棋**任意暗子可翻**（贴 ruleflip 原文）。
-- **难度分流**（★ ROUND_34 更新）：
-  - level==1（新手区）：贪心，空移候选优先（走远但不主动吃子，ROUND_18）；
+- **难度分流**（★ ROUND_34 更新 + ★ ROUND_45 修订）：
+  - level==1（新手区）：贪心；**明确安全净吃**（材料净得≥阈值，不吃挂子/送死）优先于
+    空移（★ ROUND_45 用户"有对手不吃"实锤：旧版空移恒优先→见子不吃；新手区被动=不冒险，
+    非见子不吃）；无明确净吃时空移候选优先（走远）。
   - level==2（中级区）：depth 2 搜索；
   - level>=3（高级区/好友区）：depth 4 搜索。
   - ★ 登记（未改）：原版 datah_041 有 **4 档**（新手/中级/高级/好友区），本实现把高级区
     与好友区压成同档 depth4 —— 原版最难档位无独立实现，属设计参数缺口。
+- **行营/大本营安全岛奖励**（★ ROUND_45 用户"有行营不占"实锤）：目标格=行营/大本营
+  （原文「行营是个安全岛」「行营、大本营是个安全岛」）→ 贪心路径与 negamax 评估都加
+  CAMP_BONUS（60，<最低净吃70，>前进/位置）。诊断实测：弱子被强子威胁时所有难度逃入
+  行营；无威胁时高难度进攻合理。旧版贪心路径无行营奖励→level1 永不进行营（缺陷）。
+- **暗棋翻棋优先**（★ ROUND_45 用户"暗棋全在一起"实锤）：暗棋开局未翻子>已翻子
+  （信息不足）→ 优先翻棋而非乱走已翻子。level>=2 negamax 已含翻棋着法；level1 贪心
+  路径补翻棋优先（旧版 level1 暗棋乱走已翻子=缺陷）。
 - **搜索层**：默认路径（level>=2）走 negamax（置换表/迭代加深/节点预算32768/Q_DEPTH2/
   时间阀400ms）→ `evaluate()`（材料+推进+行营/大本营安全+铁路机动+近旗+挖雷进度[仅暗棋]
   +可动子数差+破和加权）。这些常量均为**设计参数**，见 ai.rs 注释与 §9.2 依据口径。
@@ -429,6 +438,7 @@
 | §9.2 军旗不支配 | `ai::flag_material_does_not_dominate_total`（旗材料 < 其余兵种之和） |
 | §9.2 挖雷项口径 | `ai::pst_mine_progress_drives_evaluation`（暗棋抬分/布局不抬分） |
 | §9.3 AI 选着 | `ai::pick_greedy_eat` / `ai_enabled_gate`（贪心/难度/翻棋回退） |
+| §9.3 AI 智力改进 | `probe_weak_piece_flees_to_camp_under_threat` / `probe_level1_eats_clear_safe_capture` / `probe_dark_level1_prefers_flip`（★ ROUND_45：行营安全岛/level1净吃/暗棋翻棋） |
 | §9.3 4 档难度 | `ai::level4_budget_exceeds_level3`（原版 4 档：好友区预算 > 高级区） |
 | §9.4 AI 介入门控 | `ai::ai_enabled_gate`（仅 AI 方+PLAY+vs_ai 介入） |
 | §10.1 面板外取消 | `ui::outside_panel_detect` / `newgame_outside_rollback` / `gameset_outside_rollback` |
