@@ -4,7 +4,7 @@
 //! 场景摆棋逐行对照 rev64/forward/src_rs/rule_probe_shared.inc，RANK 编码用 probe_red_rank。
 use junqi_rs::board::cell_index;
 use junqi_rs::rules;
-use junqi_rs::state::{Cell, Rank, Side, State, SIDE_BLUE, SIDE_RED, MODE_LAY, MODE_FLIP};
+use junqi_rs::state::{Cell, Rank, Side, State, SIDE_BLUE, SIDE_RED, SIDE_UNKNOWN, MODE_LAY, MODE_FLIP};
 
 fn clear(st: &mut State) {
     for c in st.cells.iter_mut() { *c = Cell::empty(); }
@@ -90,11 +90,14 @@ fn case_f3_flip_both_sides() {
     assert_eq!(st.cells[cell_index(6,0)].side, SIDE_RED, "F3 红区子翻出=红（预设不变）");
 }
 
-// G1: 未定色暗子(side=0xFF)被己方(蓝)吃 → CM 1（64 位真值）
+// G1: ★ ROUND_41（用户裁决「未翻暗子只能翻成明子才有业务」）——
+//   未翻暗子零业务 → 不可攻（CM=0）。旧 64 位真值 CM=1（可吃未翻暗子）已废，
+//   未翻暗子只能 flip，不能走、不能被撞。
 #[test]
 fn case_g1_unrevealed_eat() {
     let mut st = flip();
-    put(&mut st, 5, 0, 1, SIDE_BLUE, true);  // 蓝司令（蓝区）
-    put(&mut st, 6, 0, 1, SIDE_RED, false);  // 红区未翻敌暗子（预设红）
-    assert!(rules::can_move(&st, cell_index(5,0), cell_index(6,0)), "G1 真值 CM=1");
+    put(&mut st, 5, 0, 1, SIDE_BLUE, true);  // 蓝司令（已翻）
+    put(&mut st, 6, 0, 1, SIDE_UNKNOWN, false);  // 红区未翻暗子（零业务）
+    assert!(!rules::can_move(&st, cell_index(5,0), cell_index(6,0)), "G1 未翻暗子不可攻 CM=0");
+    assert!(rules::try_move(&mut st, cell_index(5,0), cell_index(6,0)).is_err(), "G1 try_move 应 Err");
 }

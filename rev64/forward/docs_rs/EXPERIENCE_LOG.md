@@ -8646,3 +8646,34 @@ rail_probe --check 0 差异；hash 三处一致。
 ### 验证
 158 lib + 11 探针 + 7+7+1+2+8 全绿；clippy -D warnings 0 警；spec_trace 双向一致；
 rail_probe --check 0 差异；hash 三处一致。G0-G7 全流程 PASS。
+
+
+## ★ ROUND_41（2026-11-30）用户裁决"未翻暗子不能动，只能翻成明子才有业务"
+
+用户明确：**未翻暗子零业务**——不能走（源）、不能被攻（目标），唯一业务是 `flip`。
+第一手依据 ruleflip「两个玩家轮流翻棋…翻出第一个棋子后确定颜色」——未翻暗子在翻之前
+不参与任何吃子/走子业务。按 SDD：规格裁决 → 改实现 → 判据 → 门禁。
+
+### 核心修复
+- `rules::move_legal` 加守卫：`mode==FLIP && !dst.is_empty() && !dst.revealed → 拒`。
+  旧版允许"已翻子撞未翻暗子、翻开再结算"（规格旧文"未翻暗子可撞"），
+  违背"翻棋后才有业务"。现未翻目标一律拒。
+- `try_move` 炸弹分支：删除已成死路径的"未翻暗旗被撞→旗保留"分支（未翻目标不可达）。
+- AI：`gen_moves` 经 `can_move` 自动排除未翻目标（不再"吃暗子"）；翻棋回退不变。
+
+### 连带裁决
+- **R-02 未翻大本营暗子**：原文未定义，但被"未翻暗子零业务"统摄——未翻目标恒拒，
+  大本营未翻暗子同样不可攻（只能翻）。从待裁决台账移除。
+- **R-04 炸弹撞旗**：已翻旗拒（ROUND_39）+ 未翻旗零业务不可攻（本 ROUNND_41），
+  炸弹永不触旗。旧"撞暗旗→旗保留"路径删除。
+
+### 判据
+- `rules::unflipped_piece_zero_business_only_flip`（新）：未翻暗子不可走（源）、
+  不可被攻（目标）、可翻（唯一业务）。
+- 更新（改断不可攻）：`base_gate_does_not_peek_hidden_rank` / `bomb_vs_hidden_flag_keeps_flag` /
+  `camp_piece_can_leave_and_eat_adjacent`（flip_mode 用已翻敌子）/ rprobe `g2_enemy_dark_collision` /
+  `g3_try_side0xff` / rule_probe `case_g1_unrevealed_eat` / ai_pick `c_dark_target_can_be_eaten_no_perspective`。
+
+### 验证
+159 lib + 11 探针 + 7+7+1+2+8 全绿；clippy -D warnings 0 警；spec_trace 双向一致；
+rail_probe --check 0 差异；hash 三处一致。G0-G7 全流程 PASS。

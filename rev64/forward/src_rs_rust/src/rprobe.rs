@@ -221,9 +221,10 @@ mod tests {
         probe_put(&mut st, 5, 0, 1, SIDE_BLUE, true);
         probe_put(&mut st, 5, 1, 1, SIDE_RED, false); // 敌方暗子（非 UNKNOWN）
         let cm = rules::can_move(&st, cell_index(5, 0), cell_index(5, 1));
-        // 64 位探针真值（probe64.txt）：CM=1（可吃）。inc 注释 R-011 是"若可吃则分叉"的
-        // 设计担忧，实测 64 位实现就是可吃；Rust 行为对齐，断言按实测真值。
-        assert!(cm, "G2 敌方暗子可吃（64 位探针实测 CM=1）");
+        // ★ ROUND_41（用户裁决「未翻暗子只能翻成明子才有业务」）：未翻暗子零业务——
+        //   不能走、不能被撞，只能 flip。旧版（含 64 位探针 CM=1）允许撞开再结算，
+        //   违背"翻棋后才有业务"。现 CM=0（不可攻未翻暗子）。
+        assert!(!cm, "G2 未翻暗子不可攻（零业务，仅可翻）");
     }
 
     // ---- C5-C6：困毙侧 + 工兵挖雷 try_move ----
@@ -343,10 +344,12 @@ mod tests {
         st.cfg[4] = 1;
         st.turn = SIDE_BLUE;
         probe_put(&mut st, 5, 0, 1, SIDE_BLUE, true); // 蓝司令 rank1（蓝区）
-        // ★ ROUND_34：敌暗子预设红（红区），未翻。蓝司令吃它 = 吃未翻敌暗子。
-        probe_put(&mut st, 6, 0, 1, SIDE_RED, false); // 红区敌暗子 rank1（未翻）
-        let ev = rules::try_move(&mut st, cell_index(5, 0), cell_index(6, 0)).unwrap();
-        assert_eq!(ev, Ev::Eat, "G3 吃未翻敌暗子=EV_EAT（规格：暗棋吃未翻敌暗子 → 翻开比大小）");
+        // ★ ROUND_40：未翻暗子全 UNKNOWN；ROUND_41：未翻暗子零业务不可攻（仅可翻）。
+        probe_put(&mut st, 6, 0, 1, SIDE_UNKNOWN, false); // 红区敌暗子 rank1（未翻）
+        assert!(!rules::can_move(&st, cell_index(5, 0), cell_index(6, 0)),
+                "G3 未翻暗子不可攻（零业务，仅可翻）");
+        assert!(rules::try_move(&mut st, cell_index(5, 0), cell_index(6, 0)).is_err(),
+                "G3 try_move 对未翻暗子应 Err");
     }
 
     #[test]

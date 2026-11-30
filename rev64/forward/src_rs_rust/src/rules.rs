@@ -216,6 +216,16 @@ fn move_legal(st: &State, from: usize, to: usize, turn: Option<Side>) -> bool {
     }
     let me = src.side;
 
+    // ★ ROUND_41（用户裁决「未翻暗子只能翻成明子才有业务」）：
+    //   未翻暗子**零业务**——不能走（上方源侧已拒），也不能被撞（这里目标侧拒）。
+    //   唯一业务动作是 flip（can_flip/flip 独立动作）。旧版允许"已翻子撞未翻暗子、
+    //   翻开再结算"（规格旧文"未翻暗子可撞"），违背"翻棋后才有业务"——未翻暗子
+    //   在翻之前不应参与任何吃子/走子业务。现 MODE_FLIP 下目标未翻 → 拒。
+    //   ★ 附：这也自然收紧 R-02（未翻大本营暗子）——未翻暗子本就不参与任何攻击。
+    if st.mode == crate::state::MODE_FLIP && !dst.is_empty() && !dst.revealed {
+        return false;
+    }
+
     // 目标被己方占 → 拒
     if !dst.is_empty() && dst.side == me {
         return false;
@@ -405,17 +415,11 @@ pub fn try_move(st: &mut State, from: usize, to: usize) -> Result<Ev, MoveError>
         Ev::Move
     } else if sr == RANK_BOMB || dr == RANK_BOMB {
         // 炸弹同归 —— RRULE-001：不再读 dst_side（见下方裁定注释）
-        // ★ ROUND_39（用户裁决 R-04）：**旗不允许被撞毁** ——
+        // ★ ROUND_39（用户裁决 R-04）+ ROUND_41（未翻零业务）：
         //   ① 已翻明军旗在 move_legal 已被拒（非法着法），不会走到这里；
-        //   ② 暗棋**未翻暗旗**：move_legal 不透视（info-leak 契约）故放行，但结算时
-        //      若真 rank 是军旗 → **炸弹消失、军旗保留**（旗不可被撞毁），
-        //      不双清、不判胜。玩家撞到暗旗才会发现，不泄露预知信息。
+        //   ② 未翻暗子（含暗旗）在 move_legal 已被拒（零业务），不会走到这里。
+        //   故炸弹分支只处理"已翻明非旗"目标 → 双格清空、双方消失。
         st.cells[from] = Cell::empty();
-        if dr == RANK_FLAG && !dst_cell.revealed {
-            // 未翻暗旗被炸弹撞：旗保留在 to
-            st.moves_since_eat = 0;
-            return Ok(Ev::Bomb);
-        }
         st.cells[to] = Cell::empty();
         st.moves_since_eat = 0;
         Ev::Bomb
@@ -878,10 +882,12 @@ fn base_gate_does_not_peek_hidden_rank() {
         s
     };
 
+    // ★ ROUND_41（用户裁决）：未翻暗子零业务——大本营未翻暗子同样不可攻（只能翻）。
+    //   旧版"可撞"会泄露 info（玩家凭能否点动反推兵种），现一律拒，彻底防反推。
     for dr in [Rank(5), RANK_MINE, RANK_FLAG] {
         let s = mk(dr, false);
-        assert!(can_move(&s, 6, 1),
-            "未翻大本营暗子(rank={:?})必须可撞，否则可用 can_move 反推兵种", dr);
+        assert!(!can_move(&s, 6, 1),
+            "未翻大本营暗子(rank={:?})不可攻（零业务，仅可翻，防 info-leak）", dr);
     }
 
     // 已翻明普通子仍受 cfg4 安全岛门限制（修 info-leak 不能顺手放开原规则）
@@ -1018,6 +1024,37 @@ fn base_gate_does_not_peek_hidden_rank() {
         assert!(!crate::ai::ai_enabled(&s, true), "回到玩家回合 → AI 不介入");
     }
 
+    // ★ ROUND_41（用户裁决「未翻暗子只能翻成明子才有业务」）：未翻暗子零业务
+    #[test]
+    fn unflipped_piece_zero_business_only_flip() {
+        let mut s = crate::gametest::make_flip_layout();
+        // 找一个已翻/未翻相邻对：先翻 cell35（红半区司令），AI 蓝方再翻 cell24，造出已翻子
+        assert!(flip(&mut s, 35));
+        assert!(flip(&mut s, 24));
+        // 找一个蓝半区未翻子（零业务）与一个蓝方已翻子相邻
+        let mut unflipped = None;
+        let mut revealed_blue = None;
+        for i in 0..N_CELLS {
+            let c = &s.cells[i];
+            if c.is_empty() { continue; }
+            if !c.revealed && unflipped.is_none() { unflipped = Some(i); }
+            if c.revealed && c.side == SIDE_BLUE && revealed_blue.is_none() { revealed_blue = Some(i); }
+        }
+        let u = unflipped.expect("应有未翻暗子");
+        // ① 未翻暗子不能走（作为源）——任意合法走子目标都拒
+        for t in 0..N_CELLS {
+            if t != u && !s.cells[t].is_empty() { continue; }
+            assert!(!can_move(&s, u, t), "未翻暗子不能走（源侧零业务）");
+        }
+        // ② 未翻暗子不可被攻（作为目标）——已翻蓝子撞它被拒
+        if let Some(rb) = revealed_blue {
+            assert!(!can_move(&s, rb, u), "已翻子不可攻未翻暗子（目标零业务）");
+            assert!(try_move(&mut s, rb, u).is_err(), "撞未翻暗子必须 Err");
+        }
+        // ③ 未翻暗子唯一业务 = 可翻
+        assert!(can_flip(&s, u), "未翻暗子可翻（唯一业务）");
+    }
+
     // ★ ROUND_40（用户裁决 + 贴 ruleflip 原文）：首翻任意暗子定色 + 翻前零业务 + 两司令分属双方
     #[test]
     fn first_flip_any_hidden_assigns_sides() {
@@ -1082,7 +1119,8 @@ fn base_gate_does_not_peek_hidden_rank() {
         assert_eq!(s.winner, Winner::Draw, "双方无普通子=和棋");
     }
 
-    // ★ ROUND_39（用户裁决 R-04）：未翻暗旗被炸弹撞 → 炸弹消失、旗保留（旗不可撞毁）
+    // ★ ROUND_39（用户裁决 R-04）+ ROUND_41（未翻零业务）：未翻暗旗不可被攻击（仅可翻）。
+    //   旧版"撞暗旗→旗保留"路径已随"未翻目标不可攻"删除。
     #[test]
     fn bomb_vs_hidden_flag_keeps_flag() {
         let mut s = State::new();
@@ -1090,14 +1128,12 @@ fn base_gate_does_not_peek_hidden_rank() {
         s.cfg = [1, 1, 1, 1, 1];
         for c in s.cells.iter_mut() { *c = Cell::empty(); }
         s.cells[25] = Cell { rank: RANK_BOMB, side: SIDE_BLUE, revealed: true };
-        // 红区未翻暗旗（暗棋 raw rank，未翻 → move_legal 不透视故放行）
-        s.cells[30] = Cell { rank: RANK_FLAG, side: SIDE_RED, revealed: false };
+        s.cells[30] = Cell { rank: RANK_FLAG, side: SIDE_UNKNOWN, revealed: false };
         s.turn = SIDE_BLUE;
-        assert!(can_move(&s, 25, 30), "暗棋未翻暗子可撞（move_legal 不透视）");
-        let ev = try_move(&mut s, 25, 30).unwrap();
-        assert_eq!(ev, Ev::Bomb, "撞暗旗事件仍为 EV_BOMB");
-        assert!(s.cells[25].is_empty(), "炸弹消失");
-        assert_eq!(rank_of(&s.cells[30]), RANK_FLAG, "★ 军旗保留（不可被撞毁）");
+        assert!(!can_move(&s, 25, 30), "未翻暗旗不可攻（零业务，仅可翻）");
+        assert!(try_move(&mut s, 25, 30).is_err(), "try_move 应 Err");
+        assert_eq!(rank_of(&s.cells[30]), RANK_FLAG, "旗未动（未被攻击）");
+        assert!(!s.cells[25].is_empty(), "炸弹未动（着法被拒）");
     }
 
     // ★ ROUND_37 R-10 判据：原文条款顺序 = 胜负句在和棋句之前
@@ -1231,8 +1267,8 @@ fn base_gate_does_not_peek_hidden_rank() {
             s.cells[camp] = Cell { rank: Rank(5), side: SIDE_BLUE, revealed: true };
             s.cells[outside] = Cell {
                 rank: Rank(if flip_mode { 7 } else { 19 }), // 明棋红方 rank+0xc=19
-                side: if flip_mode { SIDE_UNKNOWN } else { SIDE_RED },
-                revealed: !flip_mode,
+                side: SIDE_RED, // ★ ROUND_41：暗棋下也须用【已翻】敌子（未翻不可攻，仅可翻）
+                revealed: true,
             };
             assert!(can_select_for_touch(&s, camp), "行营里的己方子必须可选中");
             assert!(can_move(&s, camp, outside), "行营里的己方子必须能出营吃相邻子");
