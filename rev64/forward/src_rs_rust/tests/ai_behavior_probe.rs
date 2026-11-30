@@ -150,6 +150,22 @@ fn probe_adjacent_eat_preferred_over_flip() {
 }
 
 #[test]
+fn probe_ai_flip_prefers_center_not_edge() {
+    // ★ ROUND_45f（用户"翻棋的意义是什么"实锤）：level1 翻棋旧翻 can_flip **第一个格**
+    //   （诊断实测 AI 翻 cell1=(row0,col1) 棋盘角落）→ 翻棋无意义感根源。改翻**位置价值
+    //   最高**格（中心/进攻线优先，边缘低）。判据：AI 翻棋选中心带（row3-8）非边缘。
+    let mut s = junqi_rs::gametest::make_flip_layout();
+    // 玩家（BLUE 先手）翻第一个未翻子定色
+    let first = (0..60).find(|&i| !s.cells[i].is_empty() && !s.cells[i].revealed).unwrap();
+    assert!(rules::flip(&mut s, first), "玩家翻棋应成功");
+    let mv = ai::ai_pick(&s, 1).unwrap();
+    assert!(mv.is_flip, "AI 应翻棋（未翻>已翻）");
+    let r = mv.from / 5;
+    assert!((3..=8).contains(&r),
+            "AI 翻棋应选中心带（row3-8），实翻 row{}（旧机械翻边缘格 = 翻棋无意义）", r);
+}
+
+#[test]
 fn probe_camp_safety_not_eaten_inside() {
     // 行营安全岛规则：RED 团长在行营 (8,2)=42 内，BLUE 排长相邻 (7,2)=37 不能吃它。
     let mut s = State::new();

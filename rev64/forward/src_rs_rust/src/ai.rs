@@ -35,6 +35,18 @@ pub struct Move {
 ///   - `Some(Move)`：选中走子（is_flip=false）或翻棋（is_flip=true, from==to）
 ///   - `None`：无合法着法（困局兜底，调用方判困毙）
 ///
+/// ★ ROUND_45f：翻棋格位位置价值（中心/进攻线高，边缘低）。
+///   全盘随机（用户裁决）翻哪格概率一样，但翻出后的**位置价值**不同——中心格可控制/进攻，
+///   边缘格无用。诊断实锤：旧翻第一个格 → AI 翻 cell1=(row0,col1) 棋盘角落（翻棋无意义）。
+fn flip_pos_value(i: usize) -> i32 {
+    let (r, c) = ((i / 5) as i32, (i % 5) as i32);
+    // row 中心带（3-8）最高，次边缘（1-10）中，边缘（0/11）低
+    let row_v = if (3..=8).contains(&r) { 8 } else if (1..=10).contains(&r) { 4 } else { 1 };
+    // col 中线（2）最高，中带（1-3）中，边缘（0/4）低
+    let col_v = if c == 2 { 5 } else if (1..=3).contains(&c) { 3 } else { 1 };
+    row_v * 2 + col_v
+}
+
 /// 语义（对齐 C jni_bridge.c ai_pick:309）：
 ///   ① 走子候选：遍历 AI 方已翻子（side==me 且 revealed），跳过旗/雷源，
 ///      对每个合法目标（rules::can_move + 暗棋未翻暗子目标过滤）算 ai_score，
@@ -62,10 +74,23 @@ pub fn ai_pick(st: &State, level: u8) -> Option<Move> {
         let me_rev = st.cells.iter()
             .filter(|c| !c.is_empty() && c.revealed && c.side == me).count();
         if me_unrev > me_rev {
+            // ★ ROUND_45f（用户"翻棋的意义是什么"实锤）：旧翻 can_flip **第一个格**（诊断
+            //   实测 AI 翻 cell1=(row0,col1) 棋盘角落）——翻棋无意义感根源。改翻**位置价值
+            //   最高**未翻格（中心/进攻线优先，边缘低）。全盘随机（用户裁决）翻哪格概率一样，
+            //   但翻出后的**位置价值**不同：中心可控制/进攻，边缘格无用。
+            let mut best: Option<usize> = None;
+            let mut best_v: i32 = -1;
             for i in 0..N_CELLS {
                 if rules::can_flip(st, i) {
-                    return Some(Move { from: i, to: i, is_flip: true });
+                    let v = flip_pos_value(i);
+                    if v > best_v {
+                        best_v = v;
+                        best = Some(i);
+                    }
                 }
+            }
+            if let Some(i) = best {
+                return Some(Move { from: i, to: i, is_flip: true });
             }
         }
     }

@@ -8919,3 +8919,31 @@ forward/reverse purity PASS；android 构建（NDK aarch64）OK（jq.ai_pick 在
 ### 验证
 214 全绿（173 lib + 16 ai_behavior + 7+7+1+2+8）；clippy 0 警；spec_trace 双向一致；
 forward/reverse purity PASS；android 构建（NDK aarch64）OK。
+
+## ★ ROUND_45f（2026-11-30）用户"那你妈的翻棋的意义是什么" → AI 翻棋位置策略实锤修复
+
+用户骂翻棋没意义。**取证翻棋真实行为**（不嘴炮）：
+
+### 翻棋的本质意义（暗棋不完全信息博弈）
+- 暗棋区别于明棋的核心 = **不完全信息**：50 子随机布局（用户裁决），玩家翻棋**揭示信息**
+  （色+rank），据此决策进攻——这是翻棋的存在意义（ruleflip「轮流翻棋定色」）。
+- 全盘随机（用户裁决）→ 翻哪格**概率一样**（无格位概率差），但翻棋**有策略**：
+  ① 时机——翻 vs 走权衡（需要更多可动子时翻、优势时走子吃）；
+  ② 位置——翻出后的**位置价值**（中心可控制/进攻，边缘格无用）。
+
+### 实现缺陷实锤（诊断）
+- 旧 level1 翻棋：`for i in 0..N_CELLS { if can_flip { return flip(i) } }`——翻 **can_flip 第一个格**。
+- 诊断实测：AI 翻 **cell1=(row0,col1) 棋盘最顶角落**（玩家翻 cell0 后 AI 机械翻下一个格）——
+  翻棋无意义感根源（翻边缘格，无位置价值，纯机械）。
+
+### 修复（ai.rs flip_pos_value）
+- 翻棋回退改翻**位置价值最高**格：`flip_pos_value(i)`（row 中心带 3-8 高、边缘 0/11 低；
+  col 中线 2 最高、边缘 0/4 低）。全盘随机翻哪格概率一样，但翻出后位置价值不同——
+  中心可控制/进攻，边缘无用。level1 贪心翻棋路径取 PST 最大；level>=2 negamax 已含翻棋。
+
+### 判据
+- `probe_ai_flip_prefers_center_not_edge`：暗棋开局玩家翻一子后 AI level1 翻棋应选中心带
+  （row3-8）非边缘（旧机械翻 row0 角落）。
+
+### 验证
+215 全绿（173 lib + 17 ai_behavior + 7+7+1+2+8）；clippy 0 警；android 构建（NDK aarch64）OK。

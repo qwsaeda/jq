@@ -329,10 +329,12 @@
 - **搜索层**：默认路径（level>=2）走 negamax（置换表/迭代加深/节点预算32768/Q_DEPTH2/
   时间阀400ms）→ `evaluate()`（材料+推进+行营/大本营安全+铁路机动+近旗+挖雷进度[仅暗棋]
   +可动子数差+破和加权）。这些常量均为**设计参数**，见 ai.rs 注释与 §9.2 依据口径。
-- **无走子 → 翻棋回退**：遍历**未翻暗子**（★ ROUND_40：任意可翻，side==UNKNOWN 或己方色）——
-  暗棋颜色按半区预设（蓝半区=蓝方、红半区=红方，各恰 1 司令），杜绝"一方两司令"。
-  **所有暗子含军旗/地雷均可翻**（ROUND_20/21 修正，ruleflip「轮流翻棋定色」），
-  过 `can_flip` 者执行翻棋（from==to, is_flip=1）。
+- **无走子 → 翻棋回退**：遍历**未翻暗子**（★ ROUND_40：任意可翻）——翻**位置价值最高**格
+  （★ ROUND_45f 用户"翻棋的意义是什么"实锤：旧翻 can_flip **第一个格**=翻 cell1=(row0,col1)
+  棋盘角落=翻棋无意义感根源；全盘随机（用户裁决）翻哪格概率一样但**位置价值不同**：中心/
+  进攻线高、边缘低——中心格翻出后可控制/进攻）。**所有暗子含军旗/地雷均可翻**
+  （ROUND_20/21 修正，ruleflip「轮流翻棋定色」），过 `can_flip` 者取 `flip_pos_value` 最大
+  （from==to, is_flip=1）；level>=2 negamax 已含翻棋着法（评估选着）。
 - **兜底**：无候选返回 -1（困局，等待对方/判困毙）。
 - **入参假设**：src_rank 为 AI 方棋子裸 rank（红方 +0xc 编码），dst_revealed 为目标揭示位。
 
@@ -446,7 +448,7 @@
 | §9.2 军旗不支配 | `ai::flag_material_does_not_dominate_total`（旗材料 < 其余兵种之和） |
 | §9.2 挖雷项口径 | `ai::pst_mine_progress_drives_evaluation`（暗棋抬分/布局不抬分） |
 | §9.3 AI 选着 | `ai::pick_greedy_eat` / `ai_enabled_gate`（贪心/难度/翻棋回退） |
-| §9.3 AI 智力改进 | `probe_weak_piece_flees_to_camp_under_threat` / `probe_level1_eats_clear_safe_capture` / `probe_dark_level1_prefers_flip` / `probe_level1_line_capture` / `probe_level1_declines_protected_capture`（★ ROUND_45/45b：行营安全岛/level1净吃/暗棋翻棋/直线吃子/不吃挂子） |
+| §9.3 AI 智力改进 | `probe_weak_piece_flees_to_camp_under_threat` / `probe_level1_eats_clear_safe_capture` / `probe_dark_level1_prefers_flip` / `probe_level1_line_capture` / `probe_level1_declines_protected_capture` / `probe_ai_flip_prefers_center_not_edge`（★ ROUND_45/45b：行营安全岛/level1净吃/暗棋翻棋/直线吃子/不吃挂子；★ ROUND_45f：AI 翻棋位置价值优先——非机械翻边缘格） |
 | §9.3 4 档难度 | `ai::level4_budget_exceeds_level3`（原版 4 档：好友区预算 > 高级区） |
 | §9.4 AI 介入门控 | `ai::ai_enabled_gate`（仅 AI 方+PLAY+vs_ai 介入） |
 | §10.1 面板外取消 | `ui::outside_panel_detect` / `newgame_outside_rollback` / `gameset_outside_rollback` |
