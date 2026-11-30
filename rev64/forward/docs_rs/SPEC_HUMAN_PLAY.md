@@ -378,6 +378,16 @@
 **可判性**：每行给定（屏态, 输入事件, 坐标）→ 期望（新屏态 + 副作用 + 返回值），
 可写测试用例锚定。
 
+### 10.3 棋子渲染守恒（★ ROUND_45c 用户"棋子无故消失"根因钉死）
+- **条款**：除 Menu 外**所有屏态都渲染棋子**（`show_pieces = !Menu`）。旧版只在对局/复盘屏
+  画棋子，打开任何弹窗（游戏设置/声音设置/难度/新局/退出确认/统计）时棋子全部不画——
+  棋盘线还在、棋子凭空消失，正是用户"棋子无故消失"观感根因。弹窗是覆盖在**实时棋盘之上**
+  的对话框，背景棋子必须保留。
+- **守恒**：渲染帧每格有子 ⟺ 逻辑层该格非空（非空格必有棋子像素，空格无棋子像素）。
+- **判据**：`render_pieces_conservation_game_screen`（Game 屏 A有子 vs B清空格 → 该格像素差分；
+  空格阴性对照无差分）/ `render_pieces_on_popup_screen`（弹窗屏 Settings 两帧同弹窗，差分只剩
+  棋子 = 弹窗打开时棋子仍被画）。两判据负向实测：`show_pieces=false` → 双双 FAIL（抓得住回归）。
+
 ---
 
 ## 11. 事件契约（音效/统计）
@@ -444,4 +454,5 @@
 | §9.4 AI 介入门控 | `ai::ai_enabled_gate`（仅 AI 方+PLAY+vs_ai 介入） |
 | §10.1 面板外取消 | `ui::outside_panel_detect` / `newgame_outside_rollback` / `gameset_outside_rollback` |
 | §10.2 输入事件迁移 | `ui::menu_to_difficulty` / `difficulty_start_game` / `newgame_outside_rollback` / `gameset_outside_rollback` |
+| §10.3 棋子渲染守恒 | `render_pieces_conservation_game_screen` / `render_pieces_on_popup_screen`（★ ROUND_45c：非空格必渲染/空格不渲染 + 弹窗屏棋子保留，负向实测 show_pieces=false → FAIL） |
 | §11 事件 | `evt::counter_by_code` / `ev_name_mapping` / `ev_code_values` / `names_73_count_and_key`（7 码 6 名） |

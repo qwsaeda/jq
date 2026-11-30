@@ -1276,3 +1276,69 @@ mod ui_fx_tests {
     }
 
 }
+
+// ★ ROUND_45c（用户"棋子无故消失问题"钉死）：渲染棋子守恒判据。
+//   根因复盘（asset.rs:649 注释）：旧版 show_pieces 只允许对局/复盘屏画棋子，
+//   打开任何弹窗（声音设置/游戏设置/难度/新局/退出确认/统计）时棋子全部不画——
+//   棋盘线还在、棋子凭空消失，正是用户所见。已修 show_pieces = !Menu。
+//   本判据钉死两条：
+//   ① 非空格必须渲染棋子（渲染帧有棋子像素），空格不渲染（阴性对照）；
+//   ② 弹窗屏（Screen::Settings）也必须渲染棋子（show_pieces 修复不回归）。
+//   用"同局面仅清空格"的差分局面：A 有子 vs B 空格 → 该格像素必须差分，
+//   证明棋子不是"看似在"而是真实像素被画；弹窗屏两帧同弹窗，差分只剩棋子。
+#[cfg(test)]
+mod render_conservation_tests {
+    use super::*;
+    use crate::gametest::make_default_layout;
+    use crate::state::Cell;
+
+    fn px(img: &[u8], w: usize, x: usize, y: usize) -> [u8; 4] {
+        let i = (y * w + x) * 4;
+        [img[i], img[i + 1], img[i + 2], img[i + 3]]
+    }
+    fn any_diff(a: &[u8], b: &[u8], w: usize, pts: &[(usize, usize)]) -> bool {
+        pts.iter().any(|&(x, y)| px(a, w, x, y) != px(b, w, x, y))
+    }
+    /// 450×800 → ViewTransform::new：s=0.625, xoff=yoff=0（720×1280 等比缩放）
+    /// cell5 = device_row1,col0 → image_row10 → y=bg_row_cy(10)=822+4*71=1106, x=78.5
+    ///   → view (49.06, 691.25) → 像素 (49,691)。make_default_layout lay[20]=8 蓝 rank8。
+    /// cell0 = device_row0,col0 → image_row11 → y=822+5*71=1177 → view (49,735)，恒空（row0）。
+    #[allow(clippy::type_complexity)] // 测试辅助：返回有子/空格两组采样点，语义自明
+    fn sample_points() -> (Vec<(usize, usize)>, Vec<(usize, usize)>) {
+        // 有子格 cell5 采样三点；空格 cell0 采样三点（阴性对照）
+        (
+            vec![(49, 691), (50, 690), (48, 692)],
+            vec![(49, 735), (50, 734), (48, 736)],
+        )
+    }
+
+    #[test]
+    fn render_pieces_conservation_game_screen() {
+        let a = make_default_layout();
+        let mut b = a.clone();
+        b.cells[5] = Cell::empty(); // 清空 cell5 → B 该格空格
+        let ia = compose_board_rgba(450, 800, Some(&a), crate::ui::Screen::Game, None);
+        let ib = compose_board_rgba(450, 800, Some(&b), crate::ui::Screen::Game, None);
+        let (piece_pts, empty_pts) = sample_points();
+        // ① 非空格 cell5：A 有棋子 vs B 空格 → 像素必须差分（证明棋子真实被画）
+        assert!(any_diff(&ia, &ib, 450, &piece_pts),
+                "非空格必须渲染棋子：清空 cell5 后该格像素应差分（A有子 vs B空格）");
+        // ② 阴性对照 cell0：两帧均恒空 → 不应差分（排除"整帧都不同"的假阳性）
+        assert!(!any_diff(&ia, &ib, 450, &empty_pts),
+                "空格 cell0 两帧恒空，不应有棋子像素差分（防假阳性）");
+    }
+
+    #[test]
+    fn render_pieces_on_popup_screen() {
+        // 弹窗屏（Settings）也必须渲染棋子——show_pieces = !Menu 修复不回归。
+        // 两帧同弹窗，差分只剩棋子像素 → 证明弹窗打开时棋子仍被画（不凭空消失）。
+        let a = make_default_layout();
+        let mut b = a.clone();
+        b.cells[5] = Cell::empty();
+        let ia = compose_board_rgba(450, 800, Some(&a), crate::ui::Screen::Settings, None);
+        let ib = compose_board_rgba(450, 800, Some(&b), crate::ui::Screen::Settings, None);
+        let (piece_pts, _) = sample_points();
+        assert!(any_diff(&ia, &ib, 450, &piece_pts),
+                "弹窗屏必须仍渲染棋子：Settings 屏 A有子 vs B空格 应差分（棋子不因弹窗消失）");
+    }
+}

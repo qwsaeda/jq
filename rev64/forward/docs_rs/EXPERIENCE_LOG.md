@@ -8827,3 +8827,29 @@ rail 0 差异；forward/reverse purity PASS。
 ### 验证
 168 lib + 16 ai_behavior + 7+7+1+2+8 全绿；clippy 0 警；spec_trace 双向一致；
 rail 0 差异；forward/reverse purity PASS。
+
+## ★ ROUND_45c（2026-11-30）用户"棋子无故消失问题找到了？日志追溯记录呢"
+
+用户质疑"棋子无故消失问题找到没 + 日志追溯记录"。把"棋子消失"这条线**重新查透**，
+定位**四类根因**，全部覆盖 + 新增渲染守恒判据钉死。
+
+### 四类根因（数据 / 观感 / 日志 / 渲染）
+| 类 | 根因 | 状态 |
+|---|---|---|
+| ① 数据层异常消失 | 规则引擎之外改棋盘（>3 格 / 已翻翻回 / 子数锐减） | 守恒看门狗 `inv_violation` 检测（over3/relabel/vanish）→ logcat `INV ★` + `jq.inv_fail`；设备 60 局 **0 触发**（数据层无异常消失） |
+| ② 观感误读"消失" | 同归只亮目标格一环；暗棋被吃背面直接消失 | 已修 `mutual_from_cell`（同归起点格也亮，两格同亮=双方同归）+ `capture_piece_cell`（被吃暗子**正面渐隐**，看清吃了啥） |
+| ③ 日志缺失 | 每个子怎么死无记录 | 已建 `death_detail` → logcat `DEATH attacker=蓝 rank7 cell26 victim=红 rank5 cell31 ev=Dead victim=SURVIVED` + setprop `jq.death`；设备实锤（真实对局 DEATH 行） |
+| ④ 渲染层"弹窗屏棋子消失" | **asset.rs:649 show_pieces 旧逻辑**：只在对局/复盘屏画棋子，打开任何弹窗（设置/难度/新局/退出确认/统计）时**棋子全部不画**——棋盘线还在、棋子凭空消失，正是用户所见 | 已修 `show_pieces = !Menu`（除 Menu 外所有屏态都画棋子；弹窗是覆盖实时棋盘的对话框，背景棋子必须保留） |
+
+### 新增渲染棋子守恒判据（④ 钉死，SDD 负向实测）
+- `render_pieces_conservation_game_screen`：Game 屏差分局面 A有子 vs B清空格 → 该格像素必须差分
+  （非空格必渲染）；空格阴性对照无差分（防假阳性）。
+- `render_pieces_on_popup_screen`：弹窗屏（Settings）两帧同弹窗，差分只剩棋子 = 弹窗打开时棋子仍被画。
+- **负向实测**：临时 `show_pieces=false` → 双判据双双 FAIL（抓得住"棋子不渲染"回归），已恢复。
+
+### 规格 + 判据落位
+- SPEC_HUMAN_PLAY §10.3「棋子渲染守恒」（除 Menu 外全屏态渲染 + 非空格必渲染）+ §13 追溯矩阵行。
+- spec_trace 双向一致（矩阵 30 行 / 测试 211 已引用 56，新判据被追溯）。
+
+### 验证
+170 lib（含新 2 判据）+ 16 ai_behavior + 7+7+1+2+8 全绿；clippy 0 警；spec_trace 双向一致。
