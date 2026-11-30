@@ -1018,6 +1018,15 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
             crate::log::info(&format!("AI_RHYTHM ai ms={} force={}", fx_now_ms(), force));
             let mut ev_out = None;
             if let Some(mv) = ai::ai_pick(st, u.level) {
+                // ★ ROUND_45c 举一反三（同类 C 可观测性缺口）：AI 决策理由日志。
+                //   jq.ai_diag 只报搜索统计（n/q/ms/depth），不报"为什么选这步"。
+                //   本通道记录选着 + 局面特征（level/from/to/翻棋/子数），用户骂 AI
+                //   "该吃不吃"时能从设备归因（选了哪步、什么局面），而非只能构造局面猜。
+                crate::log::setprop("jq.ai_pick", &format!(
+                    "lv={} f={} t={} fl={} n={}",
+                    u.level, mv.from, mv.to, u8::from(mv.is_flip),
+                    st.cells.iter().filter(|c| !c.is_empty()).count()
+                ));
                 // ★ 动作内局部快照（ROUND_24 D2-N1）：不依赖跨调用 static，
                 //   悔棋/读档/开新局在两步之间改棋盘也不会误报 over3。
                 let before = st.clone();

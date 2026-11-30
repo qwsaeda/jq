@@ -1341,4 +1341,21 @@ mod render_conservation_tests {
         assert!(any_diff(&ia, &ib, 450, &piece_pts),
                 "弹窗屏必须仍渲染棋子：Settings 屏 A有子 vs B空格 应差分（棋子不因弹窗消失）");
     }
+
+    // ★ ROUND_45c 举一反三（同类 B 盲区）：弹窗屏下【对局内容保留】不只棋子——
+    //   选中高亮/吃子动画/翻棋动画/同归反馈都在 show_pieces 块内，但只有棋子有守恒判据，
+    //   选中/动画无独立判据。本判据钉死"弹窗屏下选中高亮仍渲染"（对局内容不因弹窗消失）。
+    #[test]
+    fn render_game_elements_on_popup_screen() {
+        let st = make_default_layout();
+        let cell = 5usize; // make_default_layout lay[20]=8 → 蓝 rank8 有子（与守恒判据同格）
+        set_ui_fx(UiFx::default());
+        let base = compose_board_rgba(450, 800, Some(&st), crate::ui::Screen::Settings, None);
+        set_ui_fx(UiFx { sel: Some(cell), ..Default::default() });
+        let sel = compose_board_rgba(450, 800, Some(&st), crate::ui::Screen::Settings, None);
+        let diff = base.iter().zip(sel.iter()).filter(|(a, b)| a != b).count();
+        set_ui_fx(UiFx::default());
+        assert!(diff > 50,
+                "弹窗屏下选中高亮必须仍渲染（对局内容不因弹窗消失），实际差异 {}", diff);
+    }
 }

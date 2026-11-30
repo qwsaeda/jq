@@ -454,5 +454,5 @@
 | §9.4 AI 介入门控 | `ai::ai_enabled_gate`（仅 AI 方+PLAY+vs_ai 介入） |
 | §10.1 面板外取消 | `ui::outside_panel_detect` / `newgame_outside_rollback` / `gameset_outside_rollback` |
 | §10.2 输入事件迁移 | `ui::menu_to_difficulty` / `difficulty_start_game` / `newgame_outside_rollback` / `gameset_outside_rollback` |
-| §10.3 棋子渲染守恒 | `render_pieces_conservation_game_screen` / `render_pieces_on_popup_screen`（★ ROUND_45c：非空格必渲染/空格不渲染 + 弹窗屏棋子保留，负向实测 show_pieces=false → FAIL） |
+| §10.3 棋子渲染守恒 | `render_pieces_conservation_game_screen` / `render_pieces_on_popup_screen` / `render_game_elements_on_popup_screen`（★ ROUND_45c：非空格必渲染/空格不渲染 + 弹窗屏棋子/选中保留，负向实测 show_pieces=false → FAIL；举一反三同类 B：选中高亮弹窗屏保留） |
 | §11 事件 | `evt::counter_by_code` / `ev_name_mapping` / `ev_code_values` / `names_73_count_and_key`（7 码 6 名） |
