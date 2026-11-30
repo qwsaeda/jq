@@ -8876,3 +8876,46 @@ rail 0 差异；forward/reverse purity PASS。
 ### 验证
 171 lib（含新 3 渲染判据）+ 16 ai_behavior + 7+7+1+2+8 全绿；clippy 0 警；spec_trace 双向一致；
 forward/reverse purity PASS；android 构建（NDK aarch64）OK（jq.ai_pick 在 android-only jni.rs）。
+
+## ★ ROUND_45e（2026-11-30）用户"为什么暗棋不是随机的" → 裁决全盘随机洗牌 + 翻出定色
+
+用户质疑暗棋不随机。**先查第一手依据 + 实现取证**，再裁决实现。
+
+### 依据 + 现状（取证）
+- **原文 ruleflip**：暗棋「两个玩家轮流翻棋，先手玩家翻出第一个棋子后，则确定该玩家持此种
+  颜色」——**颜色未知需翻出才定 → 布局随机**；且暗棋**无"布局限制"段**（对比明棋 rulelay 有
+  炸弹/雷/旗约束）。
+- **现状（实现）**：`init_from_layout_30` / `make_flip_layout` 用**固定 JQ_DEFAULT_LAY[30]**，
+  **无随机源**（grep 全库随机只在 ai.rs 测试）；SPEC §5.3 明载"半区固定色 + 固定布局"
+  （防"一方两司令"bug + 简化）——**开发者自定，偏离原文**。
+- **裁决**：用户 → **全盘随机洗牌 + 翻出定色**。
+
+### 实现（random_flip_layout）
+- `state::random_flip_layout(seed)`：50 子（每色 25：1司令/1军长/2师长/2旅长/2团长/2营长/
+  3连长/3排长/3工兵/2炸弹/3雷/1旗）洗牌放**非行营 50 格**（46 兵站+4 大本营），行营 10 空；
+  颜色**预分配**（蓝子可到红半区），未翻 `side=预分配色/revealed=0/rank raw`；每色恰 1 司令。
+  SplitMix64（无依赖，种子可控：生产=时间纳秒、测试=固定种子可复现）。
+- `flip` 兼容：未翻 side==UNKNOWN（旧测试布局）→ 半区固定色；预分配色 → 直接 reveal。
+  首翻定色：翻出色 → `ai_side`=反色。
+- 零业务判断（rules 221/624/640/671）：`side==SIDE_UNKNOWN` → `!revealed`（未翻零业务靠
+  revealed，不靠 side==0xFF——未翻 side 已有预分配色）。
+- `jni` 开局：`make_flip_layout` → `random_flip_layout(时间纳秒)`。
+
+### 判据（5 个，state.rs）
+`random_flip_layout_reproducible`（同种子同布局）/ `random_flip_layout_differs_across_seeds`
+（异种子异布局）/ `random_flip_layout_legal`（50 子/行营空/每色构成标准/未翻）/ 
+`dark_flip_first_reveals_preassigned_color`（翻出 side=预分配色 + ai_side=对家）/
+`dark_can_flip_any_unrevealed`（跨半区未翻子可翻）。
+
+### 连带修复（判据自身发现 2 处）
+1. **probe_adjacent_eat_preferred_over_flip 局面过时**：旧 cell30=RED 未翻依赖"困毙限己方色"
+   语义，与 ROUND_40"任意未翻可翻"自相矛盾——新模型困毙可翻=任意未翻（can_flip 一致），
+   RED 未翻算蓝方可翻 → 吃排长后蓝方未困毙 → AI 选行营 21。更新局面（cell30 已翻 RED，蓝方
+   吃排长后立即困毙），仍验"AI 吃已翻敌子优先"（ROUND_45 核心）。
+2. **ui_fx 测试并行互踩 UiFx 全局 atomic**：render_conservation 独立模块与 ui_fx_all_feedback
+   并行 set_ui_fx → 全量偶发 FAIL（单独跑 PASS，ROUND_25 纪律）。渲染守恒 3 断言并入
+   ui_fx_all_feedback ⑥ 段（单 test 顺序执行消除竞态）。
+
+### 验证
+214 全绿（173 lib + 16 ai_behavior + 7+7+1+2+8）；clippy 0 警；spec_trace 双向一致；
+forward/reverse purity PASS；android 构建（NDK aarch64）OK。

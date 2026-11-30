@@ -139,7 +139,11 @@ fn probe_adjacent_eat_preferred_over_flip() {
     s.mode = 1;
     s.cells[25] = cell(3, SIDE_RED, true);
     s.cells[20] = cell(8, SIDE_BLUE, true);
-    s.cells[30] = cell(5, SIDE_RED, false); // 红区未翻暗子（预设红，可翻）
+    // ★ ROUND_45e（暗棋随机）：旧 cell30=RED 未翻依赖"困毙限己方色"语义，与 ROUND_40
+    //   "任意未翻可翻"自相矛盾——新模型困毙可翻=任意未翻（can_flip 一致），RED 未翻算
+    //   蓝方可翻 → 吃排长后蓝方未困毙 → AI 选行营 21。更新局面：cell30=RED 已翻（蓝方
+    //   吃排长后无己方子+无可翻 → 立即困毙），仍验"AI 吃已翻敌子优先"（ROUND_45 核心）。
+    s.cells[30] = cell(5, SIDE_RED, true); // 红区已翻暗子（非蓝方）
     s.turn = SIDE_RED;
     let mv = ai::ai_pick(&s, 3).unwrap();
     assert_eq!((mv.from, mv.to), (25, 20), "吃已翻敌子应优先于翻棋");

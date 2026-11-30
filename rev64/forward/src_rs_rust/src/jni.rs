@@ -841,7 +841,12 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
             let u = &mut g.ui;
             // ★ 统一权威态（审计 A7）：原版默认【暗棋】开局（g_opt_mode=1，先手翻子定色）
             //   旧 make_default_layout()+MODE_LAY 是自创明棋，orig_human.png 实锤不符。
-            *st = crate::gametest::make_flip_layout();
+            // ★ ROUND_45e（用户裁决"暗棋不是随机的"）：暗棋**随机布局**（全盘洗牌 + 预分配色
+            //   + 翻出定色），种子 = 时间纳秒（可复现由 random_flip_layout(seed) 保证）。
+            let seed = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default().as_nanos() as u64;
+            *st = crate::state::State::random_flip_layout(seed);
             st.cfg = [1, 1, 1, 1, 1];
             st.turn = crate::state::SIDE_BLUE;
             st.stage = crate::state::Stage::Play;

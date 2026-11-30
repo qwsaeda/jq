@@ -181,20 +181,17 @@
 ### 5.3 开局初始化（30 字节布局 → 初始 state）
 输入 30 字节布局（蓝方 15 字节 × 镜像红方 15 字节），产出：
 - **明棋 LAY**：全 60 格按布局镜像落子；蓝方 rank 原值（1-12），红方 rank+0xc（编码域 13-24）；非空格 `revealed=1`；`side` 蓝=0/红=1；`turn=BLUE(0), stage=PLAY, winner=NONE, mode=LAY`；`moves_since_eat=total_moves=0, mines_cleared=[0,0], pieces_left=[0,0]`
-- **暗棋 FLIP**（★ ROUND_40 用户裁决「暗棋只有翻棋后才有业务」）：同几何镜像；
-  **所有非空格 `side=SIDE_UNKNOWN(0xFF)`、`revealed=0`、rank 用 raw（红方不 +0xc）**；
-  `turn=BLUE(0), mode=FLIP, ai_side=SIDE_UNKNOWN`（首翻前无阵营业务）
-- ★ ROUND_40 语义（贴 ruleflip 原文「先手翻出第一个棋子后确定该玩家持此种颜色」）：
-  - 首手可翻**任意**暗子；翻出子按**暗藏色**（半区固定：row0-5 藏蓝、row6-11 藏红）定 side
-  - 先手方阵营 = 首翻暗藏色；`ai_side`=反色（人机 AI 方动态，不再硬编码红方）
-  - 暗藏色按半区固定 → 每方恰 1 司令（杜绝旧"翻到的子归翻子方"的一方两司令 bug）
-  - ★ ROUND_34 旧版"半区预设色"（未翻子开局即带归属）**已废**——违背"翻棋后才有业务"
-    ＋ 固定布局事实（两半区兵种构成完全相同：各 25 子、各恰 1 司令 / 1 军旗 / 3 地雷 / 2 炸弹 / 3 工兵）。
-  - ★ ROUND_40：暗藏色**按半区位置隐含**（蓝半区 row0-5 藏蓝、红半区 row6-11 藏红），
-    翻子把该子从 UNKNOWN 定为暗藏色、**不随翻子方改变**；因此**任一方永不可能拿到两个司令**
-    （每半区恰 1 司令）——旧版"翻到的子归翻子方"正是用户实锤"对方两个司令"的根因。
-  - ★ ROUND_40：**任意暗子可翻**（含首手翻对方半区）——翻棋前无阵营，不存在"己方/敌方"；
-    翻出后按暗藏色归属（`can_flip` 不再按 side 过滤）。
+- **暗棋 FLIP**（★ ROUND_45e 用户裁决「暗棋不是随机的 → 全盘随机洗牌 + 翻出定色」，替代 ROUND_40 半区固定）：
+  - **随机布局**：50 子（每色 25：1司令/1军长/2师长/2旅长/2团长/2营长/3连长/3排长/3工兵/2炸弹/3雷/1旗）
+    洗牌放**非行营 50 格**（46 兵站 + 4 大本营），行营 10 格空（安全岛开局空）；布局**随机**
+    （不固定 JQ_DEFAULT_LAY），种子可控（生产 = 时间纳秒，测试 = 固定种子可复现）
+  - **颜色预分配**：每色 25 子含各兵种，未翻子 `side=预分配色（蓝/红）`、`revealed=0`、rank raw；
+    蓝子可到红半区（**不按半区**——区别于旧 ROUND_40 半区固定）；每色恰 1 司令（预分配保证）
+  - **翻出定色**：翻出 reveal 预分配色（不靠半区）；首翻定色 = 第一个翻出的子颜色 → 先手方，
+    `ai_side`=反色；`can_flip` 任意未翻子（ROUND_40 语义保持）
+  - **零业务靠 `revealed`**（未翻不可动/不透视），不靠 side==0xFF（未翻 side 已有预分配色）
+  - 旧 ROUND_40"半区固定色"已废（用户裁决：原文「翻出才确定颜色」→ 颜色未知 → 布局随机；
+    "半区固定色"使颜色已知，违背「翻出定色」逻辑）。
 
 ### 5.4 布局限制（rulelay「棋子布局限制」三条）
 - **炸弹不能放在第一行** —— "第一行" = 己方大本营所在行（蓝 row0 / 红 row11）。
@@ -384,9 +381,9 @@
   棋盘线还在、棋子凭空消失，正是用户"棋子无故消失"观感根因。弹窗是覆盖在**实时棋盘之上**
   的对话框，背景棋子必须保留。
 - **守恒**：渲染帧每格有子 ⟺ 逻辑层该格非空（非空格必有棋子像素，空格无棋子像素）。
-- **判据**：`render_pieces_conservation_game_screen`（Game 屏 A有子 vs B清空格 → 该格像素差分；
-  空格阴性对照无差分）/ `render_pieces_on_popup_screen`（弹窗屏 Settings 两帧同弹窗，差分只剩
-  棋子 = 弹窗打开时棋子仍被画）。两判据负向实测：`show_pieces=false` → 双双 FAIL（抓得住回归）。
+- **判据**：`asset::ui_fx_tests::ui_fx_all_feedback` ⑥ 段（Game 屏 A有子 vs B清空格 → 该格像素
+  差分；空格阴性对照无差分；弹窗屏 Settings 两帧同弹窗差分只剩棋子 = 弹窗打开时棋子仍被画；
+  弹窗屏选中高亮保留）。负向实测：`show_pieces=false` → 判据 FAIL（抓得住回归）。
 
 ---
 
@@ -438,7 +435,7 @@
 | §5 翻棋（暗棋） | `rules::flip_0xff_fix_side` / `flip_flag_allowed_in_dark`（暗棋翻子语义：★ ROUND_40 任意暗子可翻、按暗藏色定归属） |
 | §5.1 明暗棋差异 | `ai::pst_mine_progress_drives_evaluation`（挖雷项仅暗棋）/ `rules::flip_flag_allowed_in_dark` |
 | §5.2 可翻分层 | `rules::flip_0xff_fix_side` / `flip_flag_allowed_in_dark` / `touch_select_dark_chess_first_flip` |
-| §5.3 开局初始化 | `gametest::flip_layout_all_unknown` / `ui::difficulty_flip_inits_dark_board`（明棋全揭示/红+0xc；★ ROUND_40 暗棋全 UNKNOWN 未翻 + ai_side UNKNOWN） |
+| §5.3 开局初始化 | `gametest::flip_layout_all_unknown` / `ui::difficulty_flip_inits_dark_board` / `state::random_flip_layout_reproducible` / `state::random_flip_layout_differs_across_seeds` / `state::random_flip_layout_legal` / `state::dark_flip_first_reveals_preassigned_color` / `state::dark_can_flip_any_unrevealed`（明棋全揭示/红+0xc；★ ROUND_45e 暗棋随机布局：同种子可复现/异种子不同/50 子构成/行营空/翻出预分配色/任意未翻可翻） |
 | §5.4 布局限制 | `rules::layout_restrictions_follow_original_text`（炸弹/地雷/军旗三条） |
 | §6 悔棋 | `state::undo_roundtrip` / `save::undo_replay_cursor_sync` |
 | §7 复盘 | `save::replay_rewind_mingqi` / `dark_game_replay_with_flip_step` / `real_move_sequence_record_rewind` |
@@ -454,5 +451,5 @@
 | §9.4 AI 介入门控 | `ai::ai_enabled_gate`（仅 AI 方+PLAY+vs_ai 介入） |
 | §10.1 面板外取消 | `ui::outside_panel_detect` / `newgame_outside_rollback` / `gameset_outside_rollback` |
 | §10.2 输入事件迁移 | `ui::menu_to_difficulty` / `difficulty_start_game` / `newgame_outside_rollback` / `gameset_outside_rollback` |
-| §10.3 棋子渲染守恒 | `render_pieces_conservation_game_screen` / `render_pieces_on_popup_screen` / `render_game_elements_on_popup_screen`（★ ROUND_45c：非空格必渲染/空格不渲染 + 弹窗屏棋子/选中保留，负向实测 show_pieces=false → FAIL；举一反三同类 B：选中高亮弹窗屏保留） |
+| §10.3 棋子渲染守恒 | `asset::ui_fx_tests::ui_fx_all_feedback`（⑥ 段：非空格必渲染/空格不渲染 + 弹窗屏棋子/选中保留，负向实测 show_pieces=false → FAIL；★ ROUND_45c 弹窗屏棋子消失根因 + 举一反三同类 B：选中高亮弹窗屏保留） |
 | §11 事件 | `evt::counter_by_code` / `ev_name_mapping` / `ev_code_values` / `names_73_count_and_key`（7 码 6 名） |

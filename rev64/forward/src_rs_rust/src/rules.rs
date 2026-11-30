@@ -217,8 +217,8 @@ fn move_legal(st: &State, from: usize, to: usize, turn: Option<Side>) -> bool {
     if st.cfg[1] == 1 && is_base(cell_row(from) as i32, cell_col(from) as i32) && st.enter_base[from] {
         return false;
     }
-    // 暗棋：未翻不可动（src 未揭示 或 side 未定）
-    if !src.revealed || src.side == SIDE_UNKNOWN {
+    // 暗棋：未翻不可动（src 未揭示；ROUND_45e 随机布局未翻 side 已有预分配色，零业务靠 revealed）
+    if !src.revealed {
         return false;
     }
     let me = src.side;
@@ -585,14 +585,20 @@ pub fn flip(st: &mut State, idx: usize) -> bool {
         return false;
     }
     // ★ ROUND_40：暗藏色按半区固定（未翻子不可移动，位置即原始半区）
-    let hidden = crate::state::State::hidden_side_of(idx);
+    // ★ ROUND_45e（用户裁决"暗棋随机"）：未翻子 side 已有**预分配色**（random_flip_layout）
+    //   则直接 reveal（颜色预分配，不靠半区）；兼容旧测试布局（side=UNKNOWN → 半区固定色）。
+    let hidden = if st.cells[idx].side == SIDE_UNKNOWN {
+        crate::state::State::hidden_side_of(idx)
+    } else {
+        st.cells[idx].side
+    };
     {
         let c = &mut st.cells[idx];
-        c.side = hidden; // 从 UNKNOWN 定为暗藏色（翻棋后才"有业务"）
+        c.side = hidden; // 定为暗藏色/预分配色（翻棋后才"有业务"）
         c.revealed = true;
     }
     // ★ ROUND_40：首翻定双方阵营——先手方=翻出暗藏色，AI 方=反色（动态，不再硬编码红方）
-    if st.ai_side == crate::state::SIDE_UNKNOWN {
+    if st.ai_side == SIDE_UNKNOWN {
         st.ai_side = hidden.opposite();
         st.turn = st.ai_side; // 切到对手（人机=AI 方）行动
     } else {
@@ -617,11 +623,11 @@ pub fn side_stalemated(st: &State, side: Side) -> bool {
     //   却 stalemated=false = softlock。明棋正常无未翻子，此门只影响脏档。
     let can_flip_mode = st.mode == crate::state::MODE_FLIP;
     for c in st.cells.iter() {
+        // ★ ROUND_45e：随机布局未翻子 side 有预分配色 → 未翻即可翻（can_flip 任意未翻，
+        //   ROUND_40 已推翻"只翻己方"），零业务靠 revealed（不靠 side==0xFF）。
         if can_flip_mode
             && !c.is_empty()
             && !c.revealed
-            // ★ ROUND_34：暗棋只翻己方暗子（与 can_flip 同口径）；0xFF 分支留作脏档防御。
-            && (c.side == SIDE_UNKNOWN || c.side == side)
         {
             return false; // 暗棋未翻己方/未定色子可翻 → 未困毙
         }
@@ -636,8 +642,8 @@ pub fn side_stalemated(st: &State, side: Side) -> bool {
         if cr == RANK_FLAG || cr == RANK_MINE {
             continue; // 旗/雷不可动
         }
-        // 暗棋：源须已揭示 + 侧匹配（0xFF 双方）
-        if !c.revealed || c.side == SIDE_UNKNOWN {
+        // 暗棋：源须已揭示 + 侧匹配（ROUND_45e：未翻零业务靠 revealed，不靠 side==0xFF）
+        if !c.revealed {
             continue;
         }
         if c.side != side {
@@ -667,8 +673,8 @@ pub fn side_has_normal(st: &State, side: Side) -> bool {
             continue;
         }
         // ★ ROUND_34：未翻暗子 = 潜在普通子，一律续局（不透视预设 rank——暗棋未翻子
-        //   rank 保密，不能用它判雷/旗）。0xFF 分支留作脏档防御。
-        if !c.revealed || c.side == SIDE_UNKNOWN {
+        //   rank 保密，不能用它判雷/旗）。ROUND_45e：零业务靠 revealed。
+        if !c.revealed {
             return true; // 未翻暗子：潜在普通子，续局
         }
         if c.side != side {
