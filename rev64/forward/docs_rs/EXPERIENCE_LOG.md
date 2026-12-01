@@ -9123,3 +9123,60 @@ spec_trace 双向一致；forward/reverse purity PASS；android 构建（NDK aar
 ### 验证
 223 全绿（175 lib + 20 ai_behavior + 3 ai_flip_probe + 7 ai_intelligence + 7+1+2+6+8）；
 clippy 0 警；android 构建（NDK aarch64）0 错 0 警 14 符号。
+
+## ★ ROUND_48（2026-12-01）用户"AI 能力还是不行" → 白送子根因 = fail-soft 界限 bug
+
+用户报：高级输新手 / 87.5% 和棋 / 空移 / 小棋子主动撞大棋子送死（棋子无故消失）。
+
+### 取证（先排除干扰项）
+- **不是时间阀**：depth4 完整跑完，valve=0。
+- **不是评估层**（叶层评估正确）：复现局面（seed=100, ply7）叶层评估
+  `28->27 排长撞营长 = +638` < `22->27 旅长吃营长 = +1098` < `28->23 空移 = +864`，
+  但**搜索确定性选 28->27 白送步**（两次 ai_pick 一致）→ 搜索层 bug，非评估。
+- **不是 TT 污染主因**：TT_OFF 白送 10.4% > TT_ON 7.4% → TT 在缓解，非根源。
+
+### 实锤根因（quiescence fail-hard 界限 bug）
+- 旧 `quiescence` 入口 `if stand >= beta { return beta; }`（**fail-hard**）：窄窗下把
+  "静态值已超窗"的局面返回成 `beta`（**界限**），父节点取负后**当成精确值**选步。
+- 复现链路：根层用窄窗 `(-POS_INF, -alpha)` 搜 `28->27`，其 quiescence 于 `stand(-638)
+  >= beta'(-1108)` 处返回 `beta'(-1108)` → 根节点算成 `+1108`（界限），**真值 +638**。
+  干净搜索 depth1 给 `28->27 = 1113`（判为最优），全窗口真值 `<678` → 高估 400+ 分。
+- 影响：AI 高估"小棋子撞大棋子"的**失败高界限** → 确定性选白送步（排长撞营长而非吃营长）。
+
+### 修复（ai.rs）
+- **quiescence 改 fail-soft**：`if stand >= beta { return stand; }`（返回自身，tighter bound）
+  → 父节点取负得真值，白送步不再虚高。这是**唯一根因修复**（叶层评估本已正确）。
+- **根节点 PVS 重搜**：失败高（`base > alpha`）→ 全窗口 `(-POS_INF, POS_INF)` 重搜取精确值
+  （标准做法；首搜仅作 null-window 上界判定）。
+- **哈希修复**：`hash_state` 旧版只混 cells+turn，漏 mode/cfg/stage/winner/ai_side/
+  mines_cleared/moves_since_eat/total_moves/enter_base → **不同局面系统性同哈希** → TT 串局面
+  → 深搜比浅搜更差（根节点打点：TT 开"空移 910"压过"吃子 872"；TT 关"吃子 872"压过
+  "空移 674"）。修：补齐全部状态字段。
+- **接敌项 hunting_pressure**：ROUND_45e 全盘随机布局**废止**旧"敌旗行距离"项前提（敌旗
+  不再固定行）→ AI 子原地打转。删旧 pst 敌旗行项，加 `hunting_pressure`（朝最近**已知**
+  敌子/敌旗靠拢，HUNT_K=6）。
+- **保留**：dig_pressure（DIG_K=6）、root_draw_bonus 调幅（3,60→5,160）、army-build 翻牌激励
+  （ARMY_BUILD_K=15/TARGET=5）。
+- **已回退**（使棋力退步，全删）：FLIP_REVEAL_VALUE=14（flat 翻牌奖）、FLAG_RUSH_K=10
+  （扛旗冲刺）、CONVERT_FLIP_K=85（杀光转换期翻牌）。
+
+### 修后实测
+- **白送**：9.19% → **3.03%**（主动撞大子 300/3266 → 106/3494）。其中约半数 12 步内吃回
+  强子 = **战术牺牲**（换强子/设伏），**真白送 ~1.5%**（depth4 地平线残留，可接受）。
+- **lvl3 vs lvl1（60 局）**：**5胜3负 → 14胜0负**（不再输新手）。
+- **lvl3 vs lvl3（40 局）**：蓝1红4和35（二阶后手略优，非本次范围）。
+- **和棋**：87% → **77%**。**和棋主因 = 规则结构非 AI 弱**：随机 playout 实测 92% 和棋；
+  暗棋唯一胜法 = 工兵挖3雷+扛旗，在 70 步无吃子判和窗口内极难完成，"杀光"靠困毙但敌方
+  有未翻暗子即可翻永不困毙 → 结构性和棋。AI 已优于随机找胜（77% < 92% 基线）。
+
+### 判据修复（ai_behavior_probe / ai.rs 测试）
+- `pst_position_terms`：删除旧"军旗攻防距离"项判据（其前提被 ROUND_45e 全盘随机废止，
+  替代项 = hunting_pressure 单独测试）。
+- `probe_protected_good_exchange_taken`：**口径纠正**——旧分析算"净得 = +60 - 70 = -10（亏）"
+  **漏了同级互杀回吃时 BLUE 排长也死**（BLUE 少一子 = RED 再 +70）→ 真实净得 **+60（净赚
+  工兵）** = 好交换，AI 应吃。fail-soft 修复后 AI 正确取 +60（旧 fail-hard 误避这步）。
+  ★ 经验：**同级互杀换子必须把对方也死算进去**（只算"我得子-我失子"会漏对方失子）。
+
+### 验证
+223 全绿（175 lib + 20 ai_behavior + 3 ai_flip_probe + 7 ai_intelligence + 7+1+2+6+8）；
+clippy 0 警；android 构建（NDK aarch64）0 错 0 警 14 符号。

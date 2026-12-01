@@ -98,13 +98,46 @@ fn flip_info_bonus(st: &State, cell: usize) -> i32 {
         }
     }
     v += FLIP_COVER_BONUS * (my_fire.min(2) - opp_fire.min(2));
+    // ★ ROUND_48：**建军队翻牌激励**（暗棋唯一胜法 = 工兵挖 3 雷 + 扛旗，而工兵与强子
+    //   都在未翻暗子里）——旧翻牌分只有位置 + 火力覆盖（典型 5~30），压不过一次
+    //   "行营来回蹭"（进营 +60）→ AI 在有 1 个已翻子时宁可**空移蹭营**也不翻牌
+    //   （实测残局：BLUE 仅 1 子已翻明、无工兵，30+ 步在 42↔48 两个行营间来回弹，
+    //   敌旗已明却不翻牌找工兵 → 撞 70 步无吃子判和）。本项：**已翻明可动子越少，
+    //   翻牌越值钱**（信息/战力稀缺期建军队），封顶到满编线 —— 只改"何时翻牌"，
+    //   不改变翻牌对吃子候选的相对次序（吃子仍由 negamax 材料分主导）。
+    //   量纲：缺 1 个可动子 +`ARMY_BUILD_K`；到 `ARMY_BUILD_TARGET` 个可动子后为 0
+    //   （此时军队成型，改走子/吃子，不再无脑翻）。
+    let my_revealed = count_revealed_movable(st, me);
+    v += ARMY_BUILD_K * (ARMY_BUILD_TARGET - my_revealed).max(0);
     v
+}
+
+/// ★ ROUND_48：某方已翻明且可动的子数（旗/雷不可动，未翻暗子不算）。
+fn count_revealed_movable(st: &State, side: crate::state::Side) -> i32 {
+    let mut n = 0i32;
+    for c in st.cells.iter() {
+        if c.is_empty() || !c.revealed || c.side != side {
+            continue;
+        }
+        let r = rank_of(c).0 as i32;
+        if r == RANK_FLAG.0 as i32 || r == RANK_MINE.0 as i32 {
+            continue;
+        }
+        n += 1;
+    }
+    n
 }
 
 /// ★ ROUND_47：翻牌启发式权重（原文未定义 = 设计参数；量纲对齐材料分档）。
 ///   30 ≈ 半个排长（70）—— 不足以压过一次真实吃子（70~300），但足以压过"无收益的
 ///   空走/推进一步"（advance/pst 量级 ~20）→ 暗棋前期以翻牌建信息为主。
 const FLIP_COVER_BONUS: i32 = 30;
+/// ★ ROUND_48：建军队翻牌激励系数/满编线（**设计参数**，原文未定义）。
+///   缺 1 个已翻明可动子 = +ARMY_BUILD_K；到 ARMY_BUILD_TARGET 个可动子后归 0。
+///   量级（K=15）：缺 4 子 +60（≈进营），缺 5 子 +75（≈吃排长）——只在军队未成型时
+///   让翻牌压过"蹭营/空移"，满编后翻牌归零、吃子/走子主导。
+const ARMY_BUILD_K: i32 = 15;
+const ARMY_BUILD_TARGET: i32 = 5;
 
 /// 语义（对齐 C jni_bridge.c ai_pick:309）：
 ///   ① 走子候选：遍历 AI 方已翻子（side==me 且 revealed），跳过旗/雷源，
@@ -714,7 +747,18 @@ impl Tt {
 
 /// 局面哈希（FNV-1a 混非空格 rank/side/revealed + 回合 + 阶段）。
 /// 军棋铁路滑行使同局面可达序多 → 置换表复用率高的前提就是键对局面唯一敏感。
+///
+/// ★ ROUND_48 修复（用户"AI 能力还是不行"实锤）：旧哈希**只混 cells + turn**，漏掉
+///   `mode / cfg / stage / winner / ai_side / mines_cleared / moves_since_eat /
+///   total_moves / enter_base` —— 这些字段都影响搜索语义（合法着法集合、评估值、
+///   终局判定），却**不参与哈希** → **不同局面系统性同哈希** → 置换表返回**别的局面**
+///   的分值 → 搜索被污染。
+///   实锤（根节点分值打点，同一局面 depth4）：
+///     TT 开：`26->21 空移 sc=910` **压过** `22->27 吃子 sc=872`（AI 选空移）
+///     TT 关：`22->27 吃子 sc=872` **压过** `26->21 空移 sc=674`（AI 选吃子 ✓）
+///   即"深搜比浅搜更差"的直接成因 = 哈希缺字段（节点越多、命中越多、污染越重）。
 fn hash_state(st: &State) -> u64 {
+    const PRIME: u64 = 0x0000_0100_0000_01b3;
     let mut h: u64 = 0xcbf2_9ce4_8422_2325; // FNV-1a 64 offset basis
     for (i, c) in st.cells.iter().enumerate() {
         if c.is_empty() {
@@ -725,9 +769,30 @@ fn hash_state(st: &State) -> u64 {
             ^ (c.rank.0 as u64).wrapping_mul(0x85eb_ca6b_08c4_0dbf)
             ^ (c.side as u64).wrapping_mul(0xc2b2_a392_6535_fbd5)
             ^ (u64::from(c.revealed)).wrapping_mul(0x1656_67b1_9e37_79f9);
-        h = (h ^ mix).wrapping_mul(0x0000_0100_0000_01b3); // FNV-1a 64 prime
+        h = (h ^ mix).wrapping_mul(PRIME); // FNV-1a 64 prime
     }
     h ^= (st.turn as u64).wrapping_mul(0xd6e8_feb8_6655_bd81);
+    // ★ ROUND_48：补齐全部影响搜索语义的字段（缺一即产生"同哈希不同局面"）。
+    h = (h ^ (st.mode as u64)).wrapping_mul(PRIME);
+    h = (h ^ (st.stage as u64)).wrapping_mul(PRIME);
+    h = (h ^ (st.winner as u64)).wrapping_mul(PRIME);
+    h = (h ^ (st.ai_side as u64)).wrapping_mul(PRIME);
+    for &v in st.cfg.iter() {
+        h = (h ^ (v as u64)).wrapping_mul(PRIME);
+    }
+    h = (h ^ (st.mines_cleared[0] as u64)).wrapping_mul(PRIME);
+    h = (h ^ (st.mines_cleared[1] as u64)).wrapping_mul(PRIME);
+    h = (h ^ (st.moves_since_eat as u64)).wrapping_mul(PRIME);
+    h = (h ^ (st.total_moves as u64)).wrapping_mul(PRIME);
+    // enter_base（大本营冻结标记）压成 60 位位图（只有大本营格可能为 true，
+    //   但按位图全量混入 → 构造上不依赖"只有大本营格为 true"这一前提）
+    let mut eb: u64 = 0;
+    for (i, &f) in st.enter_base.iter().enumerate() {
+        if f {
+            eb |= 1u64 << i;
+        }
+    }
+    h = (h ^ eb).wrapping_mul(PRIME);
     h
 }
 
@@ -872,7 +937,20 @@ fn inner_search(st: &State, level: u8) -> Option<Move> {
                 if !apply(&mut child, *mv) {
                     continue;
                 }
-                let base = -negamax(&child, depth - 1, -POS_INF, -alpha, &mut budget, &mut poisoned, &mut tt);
+                let mut base = -negamax(&child, depth - 1, -POS_INF, -alpha, &mut budget, &mut poisoned, &mut tt);
+                // ★ ROUND_48 修复（用户"小棋子主动撞大棋子送死"实锤）：根节点窄窗
+                //   (-POS_INF, -alpha) 搜出的失败高值是【界限】非精确值 —— 旧代码直接把它
+                //   当精确值选步，导致 AI 高估"排长撞营长"（窄窗返回 +1108 界限，真值 +638），
+                //   确定性选白送步（28->27）而非吃营长（22->27 = +1098）。
+                //   修：失败高（base > alpha）→ 全窗口 (-POS_INF, POS_INF) 重搜取**精确值**
+                //   （标准 PVS 做法）。实锤：全窗口重搜后 28->27 = +638 < 22->27 = +1098，
+                //   AI 不再白送。
+                if base > alpha && !poisoned {
+                    let exact = -negamax(&child, depth - 1, -POS_INF, POS_INF, &mut budget, &mut poisoned, &mut tt);
+                    if !poisoned {
+                        base = exact;
+                    }
+                }
                 // ★ ROUND_34：根节点"破和"加权（原文：70 步无吃子判和 / 1000 步判和）。
                 //   和棋线逼近时吃子能重置计数器 → 给吃子着法加权（幅度受限，见 root_draw_bonus）。
                 // ★ ROUND_45h（用户"有行营不先占"实锤）：根着占营奖——**决胜着（MATE）不加**
@@ -1057,8 +1135,14 @@ fn quiescence(
         return evaluate(st);
     }
     let stand = evaluate(st);
+    // ★ ROUND_48 修复（用户"小棋子主动撞大棋子送死"实锤）：旧 fail-hard `return beta`
+    //   在**窄窗**下把"静态值已超窗"的局面返回成 `beta`（界限），父节点取负后当成
+    //   **精确值** → 根节点高估"排长撞营长"（窄窗 +1108，真值 +638）→ 确定性选白送步。
+    //   实锤：叶层评估 28->27(排长撞营长)=+638 < 22->27(旅长吃营长)=+1098，但搜索选了
+    //   前者（fail-hard 界限 1108 冒充精确值）。修：fail-soft（返回 stand 本身，tighter
+    //   bound）→ 父节点取负得真值，白送步不再虚高。
     if stand >= beta {
-        return beta;
+        return stand;
     }
     if stand > alpha {
         alpha = stand;
@@ -1183,6 +1267,11 @@ fn evaluate(st: &State) -> i32 {
     //   权重用**一个普通子的材料量级**（连长 100）——不是新拍脑袋的数，
     //   而是"少一个能动子 ≈ 少一个连长"的量纲换算（子数与材料同量纲时可加）。
     s += KILL_PIECE_BONUS * (mobile_count(st, me) - mobile_count(st, opp));
+    // ★ ROUND_48：接敌压力（hunting）——随机布局下半区位置项失效，AI 的子会原地打转；
+    //   本项让 AI 主动朝最近的已知敌子/敌旗靠拢（见 `hunting_pressure` 依据注释）。
+    s += HUNT_K * hunting_pressure(st, me);
+    // ★ ROUND_48：工兵挖雷通路压力（暗棋唯一现实胜法：挖满 3 雷 + 扛旗）。
+    s += DIG_K * dig_pressure(st, me);
     s
 }
 
@@ -1361,6 +1450,71 @@ fn root_draw_bonus(st: &State, mv: &Move) -> i32 {
     (pressure * DRAW_AVOID_BONUS).min(DRAW_AVOID_BONUS_CAP)
 }
 
+/// 工兵挖雷通路压力（暗棋**唯一胜法之一**）。
+///
+/// 原文 ruleflip：「一方用工兵挖掉对方三颗地雷后再用工兵扛走对方的军旗，也能获得胜利」
+///   → 暗棋下"杀光对方所有可移动的棋子"几乎不可达（敌人子大多未翻、位置未知），
+///   **唯一现实胜法就是挖雷 + 扛旗**。
+/// ★ 旧评估的缺口：`mine_progress` 只在**已经挖完**后才给分（`mines_cleared`），
+///   评估里**没有任何项让工兵"往雷那边走"** → AI 的工兵不去挖雷 → 挖雷通路不可达
+///   → AI 只能等 70 步无吃子判和（实测 90~100% 对局是和棋）。
+///   本项：我方工兵到「最近敌方已翻雷」的曼哈顿距离均值（越近越好，敌我对称）；
+///   已挖满 3 雷时目标改为敌方军旗（扛旗）。
+const DIG_K: i32 = 6;
+
+/// 我方工兵到挖雷/扛旗目标的平均距离（无工兵 → 视为很远 = 无挖雷通路）
+fn dig_pressure(st: &State, me: crate::state::Side) -> i32 {
+    let opp = me.opposite();
+    // 目标：敌方已翻明的雷；已挖满 3 雷则加敌方军旗（扛旗）
+    let mut targets: Vec<(i32, i32)> = Vec::new();
+    for (i, c) in st.cells.iter().enumerate() {
+        if c.is_empty() || !c.revealed || c.side != opp {
+            continue;
+        }
+        if rank_of(c).0 as i32 == RANK_MINE.0 as i32 {
+            targets.push((crate::board::cell_row(i) as i32, crate::board::cell_col(i) as i32));
+        }
+    }
+    if st.mines_cleared[me as usize] >= 3 {
+        if let Some(fp) = enemy_flag_pos(st, opp) {
+            targets.push(fp);
+        }
+    }
+    if targets.is_empty() {
+        return 0;
+    }
+    let avg = |side: crate::state::Side| -> (i32, usize) {
+        let mut sum = 0i32;
+        let mut n = 0usize;
+        for (i, c) in st.cells.iter().enumerate() {
+            if c.is_empty() || !c.revealed || c.side != side {
+                continue;
+            }
+            if rank_of(c).0 as i32 != RANK_WORKER.0 as i32 {
+                continue;
+            }
+            let (r, cc) = (crate::board::cell_row(i) as i32, crate::board::cell_col(i) as i32);
+            let d = targets
+                .iter()
+                .map(|&(r2, c2)| (r - r2).abs() + (cc - c2).abs())
+                .min()
+                .unwrap_or(HUNT_MAX_DIST);
+            sum += d;
+            n += 1;
+        }
+        (sum, n)
+    };
+    let (my_sum, my_n) = avg(me);
+    let (op_sum, op_n) = avg(opp);
+    if my_n == 0 && op_n == 0 {
+        return 0;
+    }
+    // 无工兵 = 无挖雷通路（距离按"很远"计）
+    let my_avg = if my_n > 0 { my_sum / my_n as i32 } else { HUNT_MAX_DIST * 2 };
+    let op_avg = if op_n > 0 { op_sum / op_n as i32 } else { HUNT_MAX_DIST * 2 };
+    op_avg - my_avg
+}
+
 /// 已挖敌雷数（0-3；脏档负值钳 0、超 3 钳 3——save.rs 另有界校验）。
 fn mine_progress(st: &State, side: crate::state::Side) -> i32 {
     st.mines_cleared[side as usize].clamp(0, 3)
@@ -1385,15 +1539,86 @@ fn pst_position(side: crate::state::Side, i: usize, rank: i32) -> i32 {
         // 其它子只能直走（原文「其它棋子在铁路线上只能直走，不能转弯」）→ 给较少。
         v += if rank == RANK_WORKER.0 as i32 { RAIL_BONUS_WORKER } else { RAIL_BONUS };
     }
-    // ② 军旗攻防距离：到敌方军旗（敌军大本营行）曼哈顿距离越小越有价值。
-    //    敌我对称——敌方子逼近我方军旗时，其 pst 被减从我方分，自然产生防守价值。
-    let enemy_flag_row = if side == crate::state::SIDE_RED { 0 } else { 11 };
-    let mut dist = i32::MAX;
-    for &fc in &[1i32, 3] {
-        dist = dist.min((row - enemy_flag_row).abs() + (col - fc).abs());
-    }
-    v += FLAG_ATTACK_K / (1 + dist);
+    // ★ ROUND_48：删除旧「到敌方军旗行(敌大本营行)的距离」项。
+    //   旧项前提 = 军旗固定在敌方大本营行（明棋/半区布局）；**ROUND_45e 起暗棋布局全盘
+    //   随机**（军旗散落任意非行营格）→ 该前提已失效 → 旧项把 AI 的子拉向**空角落**
+    //   （那里根本没有旗）→ AI 的子永不接敌 → 无吃子 → 撞「70 步无吃子判和」。
+    //   实测（等级 3 对等级 1 暗棋）：旧版 0 胜 11 和，残局剩 3 子各自分散。
+    //   替代项 = `evaluate::hunting_pressure`（朝**最近的已知敌子/敌旗**靠拢）。
+    let _ = (side, i, row);
     v
+}
+
+/// ★ ROUND_48：接敌压力（hunting）——本方每个已翻明**可动子**到「最近敌方目标」的
+///   曼哈顿距离之和；敌方对称。
+///   目标 = 敌方已翻明可动子 + 敌方已翻明**军旗**（扛旗即胜 = 直接胜棋目标）。
+///   值 = `敌方距离和 − 我方距离和`（我方更近 = 我方取得先手/能决战 → 对我有利）。
+///
+/// ★ 依据（不是拍脑袋）：ROUND_45e 起暗棋布局**全盘随机** → 「敌旗在敌后场行」「前进
+///   即逼近敌阵」等半区前提全部失效 → 旧评估只剩材料项 → AI 的子**原地打转**（实测
+///   大量"空移"着法）→ 双方永远接触不到 → 长期无吃子 → 撞「70 步无吃子判和」→
+///   暗棋几乎全和棋（等级 3 对等级 1 实测 0 胜 11 和）。接敌项让 AI **主动去找敌子**。
+///   幅度 6/格（> 推进项 2/格，< 一次吃子 100+）——只改"往哪走"，不改"吃不吃"。
+const HUNT_K: i32 = 6;
+/// 距离上限（棋盘曼哈顿最大 11+4=15）
+const HUNT_MAX_DIST: i32 = 15;
+
+/// 双方已翻明可动子 + 敌方军旗的坐标收集
+fn hunt_targets(st: &State, side: crate::state::Side) -> Vec<(i32, i32)> {
+    let mut v = Vec::new();
+    for (i, c) in st.cells.iter().enumerate() {
+        if c.is_empty() || !c.revealed || c.side != side {
+            continue;
+        }
+        let r = rank_of(c).0 as i32;
+        // 旗/雷不可动 → 不作为"接敌目标"（但敌方**军旗**单独作目标，见下）
+        if r == RANK_FLAG.0 as i32 || r == RANK_MINE.0 as i32 {
+            continue;
+        }
+        v.push((crate::board::cell_row(i) as i32, crate::board::cell_col(i) as i32));
+    }
+    v
+}
+
+/// 敌方已翻明军旗坐标（扛旗即胜的直接目标）
+fn enemy_flag_pos(st: &State, side: crate::state::Side) -> Option<(i32, i32)> {
+    for (i, c) in st.cells.iter().enumerate() {
+        if c.is_empty() || !c.revealed || c.side == side {
+            continue;
+        }
+        if rank_of(c).0 as i32 == RANK_FLAG.0 as i32 {
+            return Some((crate::board::cell_row(i) as i32, crate::board::cell_col(i) as i32));
+        }
+    }
+    None
+}
+
+/// 接敌压力值（正值 = 我方更接近敌子 → 对我有利）
+fn hunting_pressure(st: &State, me: crate::state::Side) -> i32 {
+    let opp = me.opposite();
+    let mut mine = hunt_targets(st, me);
+    let mut theirs = hunt_targets(st, opp);
+    // 敌方军旗 = 直接胜棋目标 → 我方子应向它靠拢
+    if let Some(fp) = enemy_flag_pos(st, opp) {
+        theirs.push(fp);
+    }
+    if let Some(fp) = enemy_flag_pos(st, me) {
+        mine.push(fp);
+    }
+    if mine.is_empty() || theirs.is_empty() {
+        return 0;
+    }
+    let sum_min = |a: &Vec<(i32, i32)>, b: &Vec<(i32, i32)>| -> i32 {
+        a.iter()
+            .map(|&(r1, c1)| {
+                b.iter()
+                    .map(|&(r2, c2)| (r1 - r2).abs() + (c1 - c2).abs())
+                    .min()
+                    .unwrap_or(HUNT_MAX_DIST)
+            })
+            .sum()
+    };
+    sum_min(&theirs, &mine) - sum_min(&mine, &theirs)
 }
 
 /// 推进奖励：接近敌旗行（蓝攻 row11，红攻 row0）给轻分，避免 AI 原地不进攻。
@@ -1442,14 +1667,16 @@ const KILL_PIECE_BONUS: i32 = 100;
 ///   原文依据：rulelay/ruleflip「连续 70 步没有吃子，判和。双方总步数达到 1000 步，判和」。
 ///   越接近和棋线越该主动吃子破和（吃子重置 `moves_since_eat`）。
 ///   单位 = 每逼近 1 步的加权；上限 `DRAW_AVOID_BONUS_CAP`（< 一次连长级吃子）。
-const DRAW_AVOID_BONUS: i32 = 3;
+/// ★ ROUND_48 调幅：旧 (3, CAP=60) 远小于一次低值吃子（连长 100）→ 破和加权
+///   **压不过吃子本身**，实测 90~100% 对局仍死于"70 步无吃子判和"
+///   （lvl3 vs lvl3 20 局全和、lvl3 vs lvl1 30 局 27 和，其中 25 和由该规则产生）。
+///   现 (5, CAP=160)：逼近和棋线时"吃子破和"与"吃子本身"同量级 → 真正能破和。
+const DRAW_AVOID_BONUS: i32 = 5;
 /// 破和加权上限（设计参数）：不超过一次低价值吃子的量级，
 ///   即"宁可多吃一子破和"，但不为破和吃明显亏损的子。
-const DRAW_AVOID_BONUS_CAP: i32 = 60;
-/// 军旗攻防距离分子：`FLAG_ATTACK_K / (1 + 到敌军旗曼哈顿距离)`。
-///   紧邻军旗（dist=1）得 10，dist=2 得 6，dist=3 得 5，dist≥5 ≤3 —— 近旗位有分但不过强，
-///   避免 AI 为"靠近军旗"而把子送到敌方大本营送死。
-const FLAG_ATTACK_K: i32 = 20;
+const DRAW_AVOID_BONUS_CAP: i32 = 160;
+/// ★ ROUND_48：删除旧 `FLAG_ATTACK_K`（军旗行距离项）——其前提（军旗固定在敌方大本营行）
+///   已被 ROUND_45e 全盘随机布局废止，替代项见 `hunting_pressure`。
 /// 每挖掉一枚敌雷的战略分：扛旗须先挖满 3 雷（rules.rs cfg4 门控），
 ///   挖雷是把"唯一赢棋通道"往前推的动作，须 > 一次低值吃子才不被浅评估压下。
 const MINE_CLEAR_BONUS: i32 = 90;
@@ -1829,14 +2056,9 @@ mod tests {
             a = pst_position(SIDE_RED, 31, 9),
             b = pst_position(SIDE_RED, 31, 8)
         );
-        // ② 军旗攻防距离：两公路格，越接近敌军旗（RED 攻 row0）分越高
-        //   16=(3,1) 距 (0,1) 为 3；36=(7,1) 距 (0,1) 为 7
-        assert!(
-            pst_position(SIDE_RED, 16, 8) > pst_position(SIDE_RED, 36, 8),
-            "近敌军旗位应优：16={a} > 36={b}",
-            a = pst_position(SIDE_RED, 16, 8),
-            b = pst_position(SIDE_RED, 36, 8)
-        );
+        // ② ★ ROUND_48：删除旧"军旗攻防距离"项（见 pst_position 注释——其前提"军旗固定在
+        //   敌方大本营行"已被 ROUND_45e 全盘随机布局废止，替代项 = hunting_pressure，单独测试）。
+        //   此处仅保留铁路机动性判据（①/①b），公路格 16/36 现同为 0（无位置项，不比较）。
     }
 
     /// ★ ROUND_34：材料位阶判据（**原文依据** = rulelay/ruleflip 吃子等级

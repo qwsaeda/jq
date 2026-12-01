@@ -59,24 +59,26 @@ fn probe_bad_exchange_declined() {
 
 #[test]
 fn probe_protected_good_exchange_taken() {
-    // 明棋：RED 排长(70) 吃 BLUE 工兵(60)，BLUE 排长(70) 保护（同级互杀回吃）：
-    //   净得 = +60 - 70 = **-10（亏）**，不是 +15。
-    //   ★ 2026-11-26 口径纠正：旧注释写"工兵(85)"是过期值（material 工兵=60），
-    //   旧断言"应吃"实为断言 AI 吃**亏本**交换（net -10），与 probe_bad_exchange_declined
-    //   的"亏本交换应避免"自相矛盾。正确行为：**不白吃**（宁进行营安全岛，不吃亏）。
-    //   ★ ROUND_45h 用户"有行营不先占"实锤修复后：AI 正确选择 25->21（行营安全岛），
-    //   不再吃 -10 亏本交换（ROUND_45h 根着占营奖让防御优先于亏本吃子）。
+    // 明棋：RED 排长(8,70) 吃 BLUE 工兵(9,60)，BLUE 排长(8,70) 保护（同级互杀回吃）。
+    //   ★ ROUND_48 口径纠正（实锤）：旧分析算"净得 = +60 - 70 = -10（亏）"只算了
+    //   RED 得工兵失排长，**漏了同级互杀回吃时 BLUE 排长也死**（BLUE 少一子 = RED 再 +70）。
+    //   真实净得 = +60(工兵) - 70(RED排长) + 70(BLUE排长) = **+60（净赚一个工兵）**。
+    //   这是**好交换**（RED 用排长换掉敌工兵 + 敌排长），AI 应吃。
+    //   ★ fail-soft 修复（ROUND_48）前，旧 fail-hard 界限导致 AI **误避**这步好交换
+    //     （旧注释"应进行营 25->21 避开 -10 亏本"是错判）；fail-soft 后 AI 正确取 +60 好交换。
     let mut s = State::new();
     s.mode = MODE_LAY;
     s.cells[25] = cell(8, SIDE_RED, true);   // RED 排长 (5,0)
     s.cells[20] = cell(9, SIDE_BLUE, true);  // BLUE 工兵 (4,0)
-    s.cells[15] = cell(8, SIDE_BLUE, true);  // BLUE 排长 (3,0) 保护 20
+    s.cells[15] = cell(8, SIDE_BLUE, true);  // BLUE 排长 (3,0) 保护 20（同级互杀回吃）
     s.turn = SIDE_RED;
     let mv = ai::ai_pick(&s, 3).unwrap();
-    println!("PROBE protected_exchange: ai_pick(level3) = {:?}（亏本吃 25->20 应避免，应进行营）", mv);
-    assert!(
-        !(mv.from == 25 && mv.to == 20),
-        "净得负（-10）的有保护交换应避免（亏本吃子不如进行营安全岛）"
+    println!("PROBE protected_exchange: ai_pick(level3) = {:?}（净得 +60 好交换应吃 25->20）", mv);
+    assert_eq!(
+        (mv.from, mv.to),
+        (25, 20),
+        "净得正（+60）的有保护交换应吃（排长换敌工兵+敌排长，净赚工兵），实选 {:?}->{:?}",
+        mv.from, mv.to
     );
 }
 
