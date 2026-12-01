@@ -47,6 +47,65 @@ fn flip_pos_value(i: usize) -> i32 {
     row_v * 2 + col_v
 }
 
+/// ★ ROUND_47（用户"AI 智商还是很低级"实锤）：**暗棋翻棋 = 机会节点**，AI 不得窥视
+///   未翻子真值（否则"揭示=材料增减"把翻牌决策变成"翻自己的好子"）。
+///
+///   诊断实锤（`tests/ai_flip_probe.rs`）：AI（蓝）首翻 97.5% 翻出**自家强子**
+///   （司令/军长/师长），敌方弱子 0%；随机翻棋基线仅 8.0% → AI 在**主动把最强子
+///   送给对手**。机制：搜索把翻棋当**确定节点**（`rules::flip` 揭示真 rank），
+///   `evaluate` 按 side 记正负 → "揭示自家子 = +材料" 的**假信号**主导了翻牌决策。
+///
+/// ★ 本启发式的推导依据（**不是拍脑袋**）：
+///   ROUND_45e 起暗棋布局**全盘随机**（旗/雷也散落任意非行营格）→ **所有暗格先验
+///   等概率**（AI 不知哪格藏什么）→ 翻某一格的**期望材料收益恒等**（翻前暗子材料按
+///   先验、翻后按真值，期望不变）→ **翻牌的选择不能来自"内容"，只能来自"位置与
+///   战术上下文"**。唯一有区分度的上下文 = 该格的邻接火力：
+///   - 邻接**己方**能吃子（rank≤8，非旗雷）：若翻出**敌方**弱子 → 我方立即可吃（+子）；
+///   - 邻接**敌方**能吃子：若翻出**己方**子 → 立刻被吃（−子）。
+///     故翻牌价值 ∝（己方火力覆盖 − 敌方火力覆盖），这与"揭示=材料增减"无关（无泄漏）。
+///
+///   位置基础分（`flip_pos_value`）只作次级 tie-break（翻出后能立即用 = 中心带优先）。
+fn flip_info_bonus(st: &State, cell: usize) -> i32 {
+    let me = st.turn;
+    let mut v = flip_pos_value(cell); // 基础位置分（次级 tie-break）
+    let r = crate::board::cell_row(cell) as i32;
+    let c = crate::board::cell_col(cell) as i32;
+    // 火力覆盖差：邻接「己方能吃子」数 − 邻接「敌方能吃子」数（各封顶 2）
+    let mut my_fire = 0i32;
+    let mut opp_fire = 0i32;
+    for (dr, dc) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1)] {
+        let nr = r + dr;
+        let nc = c + dc;
+        if !(0..=11).contains(&nr) || !(0..=4).contains(&nc) {
+            continue;
+        }
+        let n = crate::board::cell_index(nr as usize, nc as usize);
+        let oc = &st.cells[n];
+        if oc.is_empty() || !oc.revealed {
+            continue;
+        }
+        let rk = rank_of(oc).0 as i32;
+        if rk == RANK_FLAG.0 as i32 || rk == RANK_MINE.0 as i32 {
+            continue; // 旗/雷无火力
+        }
+        if rk > 8 {
+            continue; // 只有 rank≤8（排长及以上）能吃工兵 → 才算"火力"
+        }
+        if oc.side == me {
+            my_fire += 1;
+        } else {
+            opp_fire += 1;
+        }
+    }
+    v += FLIP_COVER_BONUS * (my_fire.min(2) - opp_fire.min(2));
+    v
+}
+
+/// ★ ROUND_47：翻牌启发式权重（原文未定义 = 设计参数；量纲对齐材料分档）。
+///   30 ≈ 半个排长（70）—— 不足以压过一次真实吃子（70~300），但足以压过"无收益的
+///   空走/推进一步"（advance/pst 量级 ~20）→ 暗棋前期以翻牌建信息为主。
+const FLIP_COVER_BONUS: i32 = 30;
+
 /// 语义（对齐 C jni_bridge.c ai_pick:309）：
 ///   ① 走子候选：遍历 AI 方已翻子（side==me 且 revealed），跳过旗/雷源，
 ///      对每个合法目标（rules::can_move + 暗棋未翻暗子目标过滤）算 ai_score，
@@ -79,10 +138,12 @@ pub fn ai_pick(st: &State, level: u8) -> Option<Move> {
             //   最高**未翻格（中心/进攻线优先，边缘低）。全盘随机（用户裁决）翻哪格概率一样，
             //   但翻出后的**位置价值**不同：中心可控制/进攻，边缘格无用。
             let mut best: Option<usize> = None;
-            let mut best_v: i32 = -1;
+            let mut best_v: i32 = i32::MIN;
             for i in 0..N_CELLS {
                 if rules::can_flip(st, i) {
-                    let v = flip_pos_value(i);
+                    // ★ ROUND_47：与深搜同口径的翻牌启发式（位置 + 火力覆盖差），
+                    //   不看隐藏子真值（旧 `flip_pos_value` 只算位置，无战术区分度）。
+                    let v = flip_info_bonus(st, i);
                     if v > best_v {
                         best_v = v;
                         best = Some(i);
@@ -773,8 +834,9 @@ fn inner_search(st: &State, level: u8) -> Option<Move> {
     let mut best_move: Option<Move> = None;
     // 迭代加深：浅层先出可下着法（预算紧时也保证有合法着），深层细化。
     for depth in 1..=max_depth {
-        let mut moves = gen_moves(st, false); // 根着法（★ ROUND_46：不盲赌未翻目标）
-        if moves.is_empty() {
+        let mut moves = gen_moves(st, false); // 根走子着法（★ ROUND_46：不盲赌未翻目标）
+        let flips = gen_flips(st); // ★ ROUND_47：翻牌独立（机会节点，不进树）
+        if moves.is_empty() && flips.is_empty() {
             record_diag(&budget);
             return best_move;
         }
@@ -821,6 +883,24 @@ fn inner_search(st: &State, level: u8) -> Option<Move> {
             if score > alpha {
                 alpha = score;
                 cur_best = Some(*mv);
+            }
+        }
+        // ★ ROUND_47：翻牌候选参与根层比较（盲翻 → 不窥视未翻子真值）。
+        //   **所有翻牌候选共享同一盲翻子局面**（盲化后棋盘与翻前等价，仅回合切换）
+        //   → negamax 只需算**一次**（全窗口，取精确值），否则根层多 50 次搜索撞真机时间阀。
+        if !flips.is_empty() {
+            let mut child = st.clone();
+            if apply_flip_blind(&mut child, flips[0].from) {
+                let fb = -negamax(&child, depth - 1, -POS_INF, POS_INF, &mut budget, &mut poisoned, &mut tt);
+                for mv in &flips {
+                    if poisoned { completed = false; break; }
+                    // 分值 = 盲翻后的对手最优应手取负 + 翻牌启发式分（位置/火力覆盖）
+                    let score = fb + flip_info_bonus(st, mv.from);
+                    if score > alpha {
+                        alpha = score;
+                        cur_best = Some(*mv);
+                    }
+                }
             }
         }
         if completed {
@@ -1450,27 +1530,71 @@ fn gen_moves(st: &State, captures_only: bool) -> Vec<Move> {
             out.push(Move { from: i, to: t, is_flip: false });
         }
     }
-    if !captures_only {
-        for i in 0..N_CELLS {
-            let c = &st.cells[i];
-            if c.rank == RANK_EMPTY || c.revealed {
-                continue;
-            }
-            if c.side != me && c.side != SIDE_UNKNOWN {
-                continue;
-            }
-            if rules::can_flip(st, i) {
-                out.push(Move { from: i, to: i, is_flip: true });
-            }
+    out
+}
+
+/// ★ ROUND_47：翻棋着法**独立生成**（不进 negamax 树）——翻棋是**机会节点**（结果不可知），
+///   放进确定性搜索树 = peek 未翻子真值 → 污染翻牌决策（根因）。
+///   根层用 `flip_info_bonus`（位置/火力覆盖，不看隐藏内容）单独评分。
+fn gen_flips(st: &State) -> Vec<Move> {
+    let mut out = Vec::new();
+    for i in 0..N_CELLS {
+        // ★ ROUND_47 修 D2：旧 `gen_moves` 翻棋段沿用**旧半区布局**的 `side != me → 跳过`
+        //   过滤（那时 side=UNKNOWN/半区固定色，"己方暗子"=本半区）→ **AI 只能翻自己
+        //   半边的格，敌方格永不是候选**。ROUND_45e 起布局全盘随机（side 预分配），
+        //   该过滤使 AI ①永远翻不出敌方弱子（诊断实锤：敌方弱子 0%）②永远找不到敌方
+        //   雷/旗 → **暗棋胜棋通道（挖满 3 雷 + 扛旗）AI 根本走不通**。
+        //   规则侧 `can_flip` 与 UI ① 分支都允许翻**任意**暗子（ruleflip「轮流翻棋」）
+        //   → AI 候选必须与之一致：**去掉 side 过滤**。
+        if rules::can_flip(st, i) {
+            out.push(Move { from: i, to: i, is_flip: true });
         }
     }
     out
 }
 
+/// ★ ROUND_47：搜索内模拟翻棋用【盲翻】——翻完后把该格**恢复为未翻**，
+///   使 `evaluate` 跳过它 → 评估看不到真 rank/归属 → **消除"揭示=材料增减"污染**
+///   （根因：把机会节点当确定节点 = peek 未翻子真值）。
+///
+///   副作用（保守近似，规格登记）：该子在本节点内仍视为"未揭示"→ 对手不能立刻吃它。
+///   故搜索对"翻出后可被吃"的时序**偏乐观**，属已知简化（真机 depth4 影响可控）。
+fn apply_flip_blind(st: &mut State, idx: usize) -> bool {
+    if !rules::can_flip(st, idx) {
+        return false;
+    }
+    let old_side = st.cells[idx].side;
+    let old_rev = st.cells[idx].revealed;
+    let hidden = if old_side == SIDE_UNKNOWN {
+        crate::state::State::hidden_side_of(idx)
+    } else {
+        old_side
+    };
+    // 走一遍真翻棋的**局面后果**（定色 + 切回合）
+    {
+        let c = &mut st.cells[idx];
+        c.side = hidden;
+        c.revealed = true;
+    }
+    if st.ai_side == SIDE_UNKNOWN {
+        st.ai_side = hidden.opposite();
+        st.turn = st.ai_side;
+    } else {
+        st.turn = st.turn.opposite();
+    }
+    // ★ 盲化：把该格恢复为暗态 → `evaluate` 跳过它（看不到真 rank/归属）→ 无材料泄漏。
+    st.cells[idx].side = old_side;
+    st.cells[idx].revealed = old_rev;
+    // 终局收口**不做**：盲态下局面与翻前等价（仅回合切换），终局状态不变；
+    //   若真翻会让对手困毙（罕见），搜索看不到该胜着 → 保守近似（规格登记）。
+    true
+}
+
 /// 应用着法（翻/走），返回是否成功（try_move 失败 → 不切 turn，调用方跳过）。
+/// ★ ROUND_47：翻棋走【盲翻】（apply_flip_blind）→ 搜索不窥视未翻子真值。
 fn apply(st: &mut State, mv: Move) -> bool {
     if mv.is_flip {
-        rules::flip(st, mv.from)
+        apply_flip_blind(st, mv.from)
     } else {
         rules::try_move(st, mv.from, mv.to).is_ok()
     }
@@ -1479,7 +1603,13 @@ fn apply(st: &mut State, mv: Move) -> bool {
 /// 合法着法枚举（公开，含不确定吃未翻暗子）——供数据层守恒/渗透等非 AI 强度判据用，
 /// 避免这些判据依赖 AI 强度（深搜）导致测试过慢或与 AI 耦合。
 pub fn legal_moves(st: &State) -> Vec<Move> {
-    gen_moves(st, false)
+    // ★ ROUND_47：必须**含翻牌**——本 API 语义是"当前局面的全部合法动作"（走子 + 翻棋）。
+    //   拆走翻牌（机会节点不进搜索树）后若此处仍只返 `gen_moves`，暗棋开局（无已翻子）
+    //   → 返回空 → ①设备钩子 undotest/replaytest 恒 fail ②`board_conservation` 暗棋局
+    //   变成**空跑假绿**（无着法可走 → 循环立刻 break → 守恒"通过"）。二者都是假绿。
+    let mut out = gen_moves(st, false);
+    out.extend(gen_flips(st));
+    out
 }
 
 #[cfg(test)]
@@ -1524,13 +1654,13 @@ mod tests {
                 if c.rank == RANK_EMPTY || c.revealed {
                     continue;
                 }
-                if c.side != me && c.side != SIDE_UNKNOWN {
-                    continue;
-                }
                 if crate::rules::can_flip(&st, i) {
                     brute.push(Move { from: i, to: i, is_flip: true });
                 }
             }
+            // ★ ROUND_47：翻牌候选已从 `gen_moves` 拆到 `gen_flips`（机会节点，不进树）
+            //   → 本测只对账**走子**部分；翻牌部分见 `gen_flips_equals_brute_force_can_flip`。
+            brute.retain(|m| !m.is_flip);
             let got = gen_moves(&st, false);
             let mut a = got.clone();
             let mut b = brute;
@@ -1542,6 +1672,31 @@ mod tests {
                 st,
                 a,
                 b
+            );
+        }
+    }
+
+    /// ★ ROUND_47：翻牌候选集合 == 暴力 `can_flip` 全枚举（**无 side 过滤**）。
+    ///   旧 `gen_moves` 翻牌段沿用旧半区布局的 `side != me → 跳过` → AI 只能翻自己
+    ///   半边（敌方格永不是候选）→ 暗棋下 AI 永远找不到敌方雷/旗（胜棋通道不可达）。
+    #[test]
+    fn gen_flips_equals_brute_force_can_flip() {
+        for st in sample_positions() {
+            let mut brute: Vec<Move> = Vec::new();
+            for i in 0..N_CELLS {
+                if crate::rules::can_flip(&st, i) {
+                    brute.push(Move { from: i, to: i, is_flip: true });
+                }
+            }
+            let mut a = gen_flips(&st);
+            a.sort_by_key(|m| (m.from, m.to, m.is_flip));
+            brute.sort_by_key(|m| (m.from, m.to, m.is_flip));
+            assert_eq!(
+                a, brute,
+                "gen_flips 与暴力 can_flip 枚举不一致（AI 翻牌候选被缩窄？）：\nst={:?}\ngot={:?}\nbrute={:?}",
+                st,
+                a,
+                brute
             );
         }
     }

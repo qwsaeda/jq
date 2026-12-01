@@ -66,8 +66,14 @@ fn c_flip_all_hidden_including_flag() {
     put(&mut s, 6, 1, 11, SIDE_RED, false); // 己方红区未翻地雷（可翻）
     let mv = ai_pick(&s, 3).unwrap();
     assert!(mv.is_flip, "AI 应有翻棋候选");
-    // 军旗(6,0) 与地雷(6,1) 都可翻，AI 取遍历先到的 6,0
-    assert_eq!(mv.from, cell_index(6,0), "暗棋军旗可翻（旧口径会拒→softlock）");
+    // ★ ROUND_47：翻牌候选按【翻牌启发式】（位置/火力覆盖，不看隐藏子真值）选，
+    //   不再是"遍历先到"——故断言【意图】而非具体格：军旗必须可翻（否则 softlock）。
+    assert!(
+        junqi_rs::rules::can_flip(&s, cell_index(6, 0)),
+        "暗棋军旗可翻（旧口径会拒→softlock）"
+    );
+    assert!(mv.from == cell_index(6, 0) || mv.from == cell_index(6, 1),
+        "翻牌候选应来自两处可翻格之一，实际 from={}", mv.from);
 }
 
 // 分支⑤：★ ROUND_41（用户裁决「未翻暗子只能翻成明子才有业务」）——

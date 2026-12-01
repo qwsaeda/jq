@@ -81,6 +81,9 @@ fn validate_action(before: &junqi_rs::state::State, after: &junqi_rs::state::Sta
 }
 
 fn play(dark: bool, games: usize, cap: usize) -> Result<(), String> {
+    // ★ ROUND_47 防空跑假绿：若 `legal_moves` 漏返翻牌（暗棋开局无已翻子 → 无走子），
+    //   循环会立刻 break → 守恒"通过"但**一着没走** = 假绿。故统计总着数并设下限。
+    let mut total_moves_applied = 0usize;
     for g in 0..games {
         let mut st = if dark { make_flip_layout() } else { make_default_layout() };
         st.cfg = [1, 1, 1, 1, if dark { 1 } else { 0 }];
@@ -115,6 +118,7 @@ fn play(dark: bool, games: usize, cap: usize) -> Result<(), String> {
                         validate_action(&before_try, &st, mv.from, mv.to, true)
                             .map_err(|e| format!("G{} dark={} {}", g, dark, e))?;
                         acted = true;
+                        total_moves_applied += 1;
                         break;
                     }
                 } else {
@@ -123,6 +127,7 @@ fn play(dark: bool, games: usize, cap: usize) -> Result<(), String> {
                             validate_action(&before_try, &st, mv.from, mv.to, false)
                                 .map_err(|e| format!("G{} dark={} ev={:?} {}", g, dark, ev, e))?;
                             acted = true;
+                            total_moves_applied += 1;
                             break;
                         }
                         Err(_) => {
@@ -136,6 +141,14 @@ fn play(dark: bool, games: usize, cap: usize) -> Result<(), String> {
                 break;
             }
         }
+    }
+    // ★ 防空跑假绿下限：暗棋 500 局必须真的走出大量着法（每局平均 ≥ 20 着）。
+    let min_expected = games * 20;
+    if total_moves_applied < min_expected {
+        return Err(format!(
+            "守恒判据空跑假绿：{} 局仅走出 {} 着（期望 ≥ {}）→ legal_moves 漏返翻牌？",
+            games, total_moves_applied, min_expected
+        ));
     }
     Ok(())
 }
