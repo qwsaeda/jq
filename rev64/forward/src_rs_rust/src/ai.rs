@@ -1246,6 +1246,24 @@ fn evaluate(st: &State) -> i32 {
         } else if c.side == opp {
             s -= m + adv + bonus + pst;
         }
+        // ★ ROUND_51 规则层（SDD §2.2）：威胁罚——**强子**（rank≤3 司令/军长/师长）被威胁
+        //   必须保（逃命，罚 = 材料+80）；**弱子**被威胁不罚（当炮灰牺牲，保持进攻——否则
+        //   AI 一被威胁就逃，进攻性尽失 → 和棋剧增，实测胜率 5/30→2/30 回归）。
+        //   敌子被威胁 → 奖（想吃）；但**攻击者是我方炸弹 → 不给奖**（炸弹待机进营，
+        //   不主动威胁——威胁奖会鼓励炸弹出营威胁敌强子，实测炸弹营内率 80%→62% 回归）。
+        if c.revealed {
+            let my_rank = i32::from(rank_of(c));
+            if piece_threatener(st, i, me).is_some() {
+                if my_rank <= 3 {
+                    s -= threat_penalty(my_rank);
+                }
+            } else if let Some(att) = piece_threatener(st, i, opp) {
+                let att_rank = i32::from(rank_of(&st.cells[att]));
+                if att_rank != RANK_BOMB.0 as i32 {
+                    s += threat_penalty(my_rank);
+                }
+            }
+        }
     }
     // ★ ROUND_32 挖雷进度：军棋赢棋的唯一路径是扛旗，而扛旗须先挖满 3 雷
     //   （rules.rs cfg4 门控 mines_cleared>=3）——每挖掉一枚敌雷都是向胜利推进一步。
@@ -1326,6 +1344,9 @@ fn draw_pressure(st: &State) -> i32 {
 ///   +奖使其反超吃子 → 有子不吃；深搜：司令 10->15 安全吃工兵被师长占营反超）。
 ///   设计参数（原文未定义）；< 最低净吃 70。
 const ROOT_CAMP_BONUS: i32 = 7;
+/// ★ ROUND_51 规则层（SDD §2.4）：无威胁 + 无安全吃子时占营奖（先占营待敌）。
+///   量级：> 推进+advance 最大 ~50（旧 7 被压过 → "有营不先占"），< 安全吃子 70（R1 仍优先）。
+const ROOT_CAMP_BONUS_IDLE: i32 = 60;
 
 /// 军棋吃子规则：`atk`（我方 rank）能否吃 `vic`（敌 rank）。
 ///   大压小：rank 数值小=强（军长 2 吃师长 3）；同级互杀；工兵(9) 吃雷/旗(11/12)；
@@ -1342,47 +1363,86 @@ fn rank_can_eat(atk: Rank, vic: Rank) -> bool {
     }
 }
 
-/// 我方子（rank `ar`）从 `from_idx` 吃入 `vic_idx`（敌子在此，被吃后我方占位）后能否存活：
-///   ① 同级互杀（非工兵/炸弹特例）双方皆亡 → 攻击方不存活；
-///   ② 邻格敌子能回吃我（rank_can_eat）→ 不存活；
-///   ③ 否则存活（安全吃）。
-fn attacker_survives(st: &State, ar: Rank, vic: Rank, atk_side: crate::state::Side, vic_idx: usize, from_idx: usize) -> bool {
-    // 同级互杀（工兵对工兵也是同级互杀；炸弹同归由调用方排除）→ 双方皆亡。
-    if ar.0 as i32 == vic.0 as i32 && ar != RANK_BOMB {
-        return false;
+/// ★ ROUND_51 规则层（SDD §2.1）：我方子 `idx` 是否被敌已翻子**威胁**（下一步可被吃）。
+///   规则依据：rulelay/ruleflip「行营、大本营是个安全岛」——敌**不能吃**营中子，
+///   → **安全岛免疫**（营/大本营中子不算威胁）。
+///   威胁 = 敌 atk 在**一步可达**（`is_road_step`：正交一步或行营斜线一步，非工兵铁路
+///   直线滑行威胁另见诚实边界 §4）且 `rank_can_eat(atk_rank, my_rank)`
+///   且我**不能吃 atk**（我能吃它 → 有反制手段，交给搜索权衡吃/逃——否则静态罚会造成
+///   双重计分、让 AI 拒吃好交换 [probe_protected_good_exchange_taken]）。
+///   ★ 返回**威胁者 cell**（`Some` = 被威胁；`None` = 安全/免疫）——调用方据此区分
+///   "攻击者是不是炸弹"（威胁奖不含炸弹威胁，炸弹待机进营不主动威胁）。
+fn piece_threatener(st: &State, idx: usize, me: crate::state::Side) -> Option<usize> {
+    let my = &st.cells[idx];
+    if my.is_empty() || !my.revealed || my.side != me {
+        return None;
     }
-    let vr = crate::board::cell_row(vic_idx) as i32;
-    let vc = crate::board::cell_col(vic_idx) as i32;
-    for er in (vr - 1)..=(vr + 1) {
-        for ec in (vc - 1)..=(vc + 1) {
-            if er < 0 || er >= crate::board::BOARD_ROWS as i32
-                || ec < 0 || ec >= crate::board::BOARD_COLS as i32 {
+    let my_rank = rank_of(my);
+    let (mr, mc) = (crate::board::cell_row(idx) as i32, crate::board::cell_col(idx) as i32);
+    // 安全岛免疫（行营/大本营中子不被吃 → 不算威胁）
+    if crate::board::is_camp(mr, mc) || crate::board::is_base(mr, mc) {
+        return None;
+    }
+    let opp = me.opposite();
+    for ar in (mr - 1)..=(mr + 1) {
+        for ac in (mc - 1)..=(mc + 1) {
+            if ar < 0 || ar >= crate::board::BOARD_ROWS as i32
+                || ac < 0 || ac >= crate::board::BOARD_COLS as i32 {
                 continue;
             }
-            let ei = crate::board::cell_index(er as usize, ec as usize);
-            if ei == from_idx {
-                continue; // 源格已空（我方子移出）
-            }
-            let e = &st.cells[ei];
-            if e.is_empty() || !e.revealed || e.side == atk_side {
+            if ar == mr && ac == mc {
                 continue;
             }
-            let erk = rank_of(e);
-            if rank_can_eat(erk, ar) {
-                return false; // 敌子 e 能回吃我 → 不安全
+            // 仅一步可达（正交一步 / 行营斜线一步）；非可达斜线（非行营）不构成一步威胁
+            if !crate::board::is_road_step(mr, mc, ar, ac) {
+                continue;
             }
+            let ai = crate::board::cell_index(ar as usize, ac as usize);
+            let a = &st.cells[ai];
+            if a.is_empty() || !a.revealed || a.side != opp {
+                continue;
+            }
+            let a_rank = rank_of(a);
+            if !rank_can_eat(a_rank, my_rank) {
+                continue;
+            }
+            // 我能否吃 atk（rank_can_eat）→ 有反制手段，**不算静态威胁**（交给搜索权衡）
+            if rank_can_eat(my_rank, a_rank) {
+                continue;
+            }
+            return Some(ai);
         }
     }
-    true
+    None
 }
 
-/// 当前行动方（st.turn）是否存在**安全强吃**着法（吃相邻敌子且吃后不被回吃）。
-///   用于 ROUND_45h 根占营奖的全局门控：有安全强吃机会时不发占营奖（搜索已含吃子收益）。
-fn position_has_safe_capture(st: &State) -> bool {
+/// ★ ROUND_51：`piece_threatener` 的 bool 包装（R4 占营门控 / 快速检查用）。
+fn piece_threatened(st: &State, idx: usize, me: crate::state::Side) -> bool {
+    piece_threatener(st, idx, me).is_some()
+}
+
+/// ★ ROUND_51 规则层（SDD §2.1）：`me` 方是否存在**任一**已翻明子被威胁（R4 占营门控用）。
+///   无威胁（安全）时 AI 才"先占营"；有威胁则优先逃命（威胁罚已处理）。
+fn any_piece_threatened(st: &State, me: crate::state::Side) -> bool {
+    for i in 0..st.cells.len() {
+        if piece_threatened(st, i, me) {
+            return true;
+        }
+    }
+    false
+}
+
+/// ★ ROUND_51 规则层（SDD §2.4）：`st.turn` 方是否存在**净得正**的吃子候选（ai_score>30，
+///   排除同级互杀=1 / 亏吃=-300）。占营奖（R4 先占营）只在**无净得正吃**时发——
+///   有得吃就该吃（R1 安全吃子/净交换优先于占营），无得吃才先占营待敌（R4）。
+///   ⚠ 比 `position_has_safe_capture`（仅安全吃子）宽：**净交换**（吃后回吃但净赚，如
+///   ROUND_48 排长吃工兵+敌排长同归于尽净 +60）也是"得吃"，不该让占营奖压过。
+fn any_net_positive_capture(st: &State) -> bool {
+    let me = st.turn;
     for fi in 0..st.cells.len() {
         let a = &st.cells[fi];
-        if a.is_empty() || !a.revealed || a.side != st.turn {
-            continue; // 只看当前行动方已翻明子
+        if a.is_empty() || !a.revealed || a.side != me {
+            continue;
         }
         let ar = rank_of(a);
         let (fr, fc) = (crate::board::cell_row(fi) as i32, crate::board::cell_col(fi) as i32);
@@ -1399,11 +1459,13 @@ fn position_has_safe_capture(st: &State) -> bool {
                 }
                 let vi = crate::board::cell_index(vr as usize, vc as usize);
                 let v = &st.cells[vi];
-                if v.is_empty() || !v.revealed || v.side == a.side {
+                if v.is_empty() || !v.revealed || v.side == me {
                     continue;
                 }
                 let vrk = rank_of(v);
-                if rank_can_eat(ar, vrk) && attacker_survives(st, ar, vrk, a.side, vi, fi) {
+                if rank_can_eat(ar, vrk)
+                    && ai_score(ar.0 as i32, vrk.0 as i32, true).is_some_and(|s| s > 30)
+                {
                     return true;
                 }
             }
@@ -1417,15 +1479,21 @@ fn root_camp_bonus(st: &State, mv: &Move) -> i32 {
         return 0; // 翻棋/吃子不走占营奖
     }
     let src = &st.cells[mv.from];
+    let src_rank = i32::from(rank_of(src));
     if i32::from(rank_of(src)) == RANK_BOMB.0 as i32 {
         return 0; // 炸弹已有 CAMP_BONUS_BOMB + BOMB_EXPOSE_PENALTY（ROUND_45g）
     }
     let (r, c) = (crate::board::cell_row(mv.to) as i32, crate::board::cell_col(mv.to) as i32);
     if crate::board::is_camp(r, c) || crate::board::is_base(r, c) {
-        // ★ ROUND_45h：仅"防御性占营"发奖——有安全强吃机会时搜索已含吃子收益，
-        //   发占营奖 = 重复计分 → 全局门控抑制（position_has_safe_capture）。
-        if position_has_safe_capture(st) {
+        // ★ ROUND_51 规则层（SDD §2.4）：净得正吃候选存在 → 占营奖不发（该吃就吃，R1>R4）。
+        if any_net_positive_capture(st) {
             return 0;
+        }
+        // ★ ROUND_51：先占营（R4）只对**弱子**（rank≥4）——弱子驻安全岛待敌（"有营不先占"
+        //   智残实锤）；**强子**（rank≤3）推进进攻，不因占营拖累（否则 AI 一有营就待机，
+        //   进攻性尽失 → 和棋剧增，实测胜率 5/30→2/30 回归）。弱子无威胁 → 高额占营奖。
+        if src_rank >= 4 && !any_piece_threatened(st, st.turn) {
+            return ROOT_CAMP_BONUS_IDLE;
         }
         ROOT_CAMP_BONUS
     } else {
@@ -1655,6 +1723,16 @@ fn advance_bonus(side: crate::state::Side, row: i32) -> i32 {
 ///   本奖励保证 AI 不因"行营无分"而完全无视安全岛。
 /// ★ ROUND_34：覆盖**大本营**（ruleflip「行营、大本营是个安全岛」两处并列）。
 const CAMP_BONUS: i32 = 60;
+/// ★ ROUND_51 规则层（SDD §2.2）：威胁罚。我子被敌威胁（下一步可被吃，非安全岛）→ 罚；
+///   敌子被威胁 → 奖。量级 = 被威胁子材料 + 80（确保"逃命"压过推进/接敌/占营——被威胁
+///   时 AI 优先逃，而不是推进/送死）。依据原文「行营、大本营是个安全岛」（安全岛免疫）。
+///   设计参数（原文未定义威胁珍惜度；> 一次推进/接敌最大分，< 必胜 MATE 半程）。
+const THREAT_BASE: i32 = 80;
+/// 我方被威胁子 → 罚 `material(my_rank) + THREAT_BASE`（强子被威胁罚重，弱子罚轻——弱子
+///   可作炮灰牺牲，强子必须保）。敌子被威胁 → 等量奖（敌子将被吃=好）。
+fn threat_penalty(rank: i32) -> i32 {
+    material(rank) + THREAT_BASE
+}
 /// ★ ROUND_45g：炸弹专属安全岛奖励（>普通子 CAMP_BONUS，<炸弹吃高价值 304）。
 ///   炸弹被碰=同归=浪费（唯一能杀司令的子），进安全岛=保威慑。设计参数（原文未定义）。
 const CAMP_BONUS_BOMB: i32 = 50;

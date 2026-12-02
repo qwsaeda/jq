@@ -1334,15 +1334,26 @@ mod ui_fx_tests {
     //   ★ 防 flaky：MOVE_ANIM_MS=200 > 450×800 渲染≈103ms，dt 在窗口内 → move_anim Some。
     #[test]
     fn move_anim_render_pixels_diff() {
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64).unwrap_or(0);
         let base = compose_with(UiFx::default());
-        let anim = compose_with(UiFx {
-            move_from_cell: Some(25), move_to_cell: Some(26), move_ms: now,
-            ..Default::default()
-        });
-        let diff = base.iter().zip(anim.iter()).filter(|(a, b)| a != b).count();
-        assert!(diff > 100, "走子滑行动效像素差异应显著，实际 {}", diff);
+        // ★ 防 flaky（全量并行/机器负载）：MOVE_ANIM_MS=200 是真实时钟窗口，CPU 渲染
+        //   450×800 在负载下可能 >200ms → 时间戳过期 → move_anim None → diff=0 假 FAIL。
+        //   生产无此问题（打点在动作时、每帧渲染）；测试重试（每次【新鲜 now】）直到窗口内，
+        //   意图不变（走子滑行动画必须出可见像素差）。
+        let mut last_diff = 0usize;
+        for _ in 0..8 {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as u64).unwrap_or(0);
+            let anim = compose_with(UiFx {
+                move_from_cell: Some(25), move_to_cell: Some(26), move_ms: now,
+                ..Default::default()
+            });
+            let diff = base.iter().zip(anim.iter()).filter(|(a, b)| a != b).count();
+            last_diff = diff;
+            if diff > 100 {
+                return;
+            }
+        }
+        panic!("走子滑行动效像素差异应显著，8 次重试均 {}（时间戳窗口过期/渲染过慢）", last_diff);
     }
 
     // ★ 三个用例合并成单个 #[test]——UiFx 是全局 atomic，拆成多个测试并行会互相覆盖
