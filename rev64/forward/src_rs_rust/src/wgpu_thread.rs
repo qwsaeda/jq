@@ -214,16 +214,36 @@ mod imp {
         //   GPU 路径 ~60fps（vsync 封顶），CPU 兜底路径也不空转烧 CPU。
         const FRAME_TARGET_MS: u64 = 16; // 60fps 目标（vsync 封顶，实际显示刷新率）
         let mut last_frame = std::time::Instant::now();
-        // ★ ROUND_51b 帧率实测钩子状态（见循环内发布 jq.render_fps）
+        // ★ ROUND_51b 时钟自校准：模拟器里 clock_gettime 穿翻译层可能极慢——若每次
+        //   Instant::now() 代价 X 微秒，则我加的 N 次时钟读 = N*X/1000 毫秒会**污染**
+        //   帧耗时测量。发布一次 10000 次时钟读的实测单价，供判读"测量本身是否在作怪"。
+        {
+            let t = std::time::Instant::now();
+            let mut acc = std::time::Duration::ZERO;
+            for _ in 0..10000 {
+                let a = std::time::Instant::now();
+                acc += a.duration_since(a);
+            }
+            let per_ns = t.elapsed().as_nanos() / 10000;
+            crate::log::setprop("jq.clock_ns", &format!("{}", per_ns));
+        }
+        // ★ ROUND_51b 帧率实测钩子状态（见循环内发布 jq.render_fps / jq.render_cpu_ms）
         let mut fps_cnt: u64 = 0;
+        let mut cpu_us_acc: u64 = 0;
+        let mut snap_us_acc: u64 = 0;
+        let mut frame_us_acc: u64 = 0;
+        let mut hooks_us_acc: u64 = 0;
         let mut fps_window = std::time::Instant::now();
         loop {
+            let t_loop = std::time::Instant::now();
             if STOP.load(Ordering::SeqCst) { break; }
             // ★ JNI 异常安全：本线程 attach JVM 后长期运行，上一帧若某次 JNI 调用抛异常
             //   会挂到本帧 → 下次 JNI 调用 "No pending exception expected" abort。
             //   每帧开头清一次，保证帧间异常不累积（canvas.rs 内部也清 lockCanvas 异常）。
             if env.exception_check().unwrap_or(false) { let _ = env.exception_clear(); }
+            let t_hooks = std::time::Instant::now();
             crate::jni::run_test_hooks(env.get_raw()); // 真机验证钩子（setRenderer 移除后 OnUpdate 不调，改由此线程驱动）
+            hooks_us_acc += t_hooks.elapsed().as_micros() as u64;
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 // ★ 真实 surface 尺寸：OnGraphChange → jni::render_size 为主；
                 //   但真机实证 App.OnGraphChange 未被回调（jq.graph_size=NONE，smali 链断裂），
@@ -237,22 +257,35 @@ mod imp {
                     crate::log::setprop("jq.render_size", &format!("{}x{}", s.0, s.1));
                     s
                 };
-                let rgba = {
+                let t_cpu = std::time::Instant::now();
+                // ★ ROUND_51b：GPU 路径像素写入 renderer 的**复用缓冲**（out_buf），此处只持有
+                //   "CPU 兜底合成"的备用像素（GPU 成功时为 None → 零分配）。
+                let fallback_px: Option<Vec<u8>> = {
+                    // ★ ROUND_51b 细分：快照（含 GAME Mutex 等待 + State 克隆）单独计时——
+                    //   区分"锁竞争/克隆开销"与"build_scene 建 quad 开销"。
+                    let t_snap = std::time::Instant::now();
                     let (board, screen, stats, fx) = match crate::jni::board_snapshot() { Some(b) => b, None => return };
+                    snap_us_acc += t_snap.elapsed().as_micros() as u64;
                     // ★ 用户 2026-11-24：设置 UI 视觉反馈（选中高亮/吃子/翻棋动画）供 build_scene 读取
                     crate::asset::set_ui_fx(fx);
                     // ★ GPU 优先：wgpu render pass 直接按 quad 列表画棋盘/棋子/UI；
                     //   任一帧失败则降级 CPU 合成并落 jq.gpu_state，判据据此区分真 GPU 出屏与兜底。
-                    match gpu.as_mut().and_then(|g| {
-                        crate::render::gpu::render_scene(g, rw, rh, Some(&board), screen, Some(&stats))
-                    }) {
-                        Some(px) => px,
-                        None => {
-                            crate::log::setprop("jq.gpu_state", "cpu_fallback");
-                            crate::asset::compose_board_rgba(rw as usize, rh as usize, Some(&board), screen, Some(&stats))
-                        }
+                    let ok = match gpu.as_mut() {
+                        Some(g) => crate::render::gpu::render_scene(g, rw, rh, Some(&board), screen, Some(&stats)).is_some(),
+                        None => false,
+                    };
+                    if ok {
+                        None
+                    } else {
+                        crate::log::setprop("jq.gpu_state", "cpu_fallback");
+                        Some(crate::asset::compose_board_rgba(rw as usize, rh as usize, Some(&board), screen, Some(&stats)))
                     }
                 };
+                // ★ ROUND_51b CPU 侧帧工作耗时（诊断）：本块 = 棋盘快照克隆 + build_scene
+                //   建 quad + build_vertices + write_buffer + 提交/present 提交路径。
+                //   与帧总耗时对比可区分【代码浪费】（CPU 占比高→可优化，真机同样受益）
+                //   vs【仿真 GPU 开销】（CPU 占比低→非代码瓶颈，真机原生 GPU 无此开销）。
+                cpu_us_acc += t_cpu.elapsed().as_micros() as u64;
                 // ★ P0 根治（local reference table overflow）：本线程 attach 一次后永久循环，
                 //   旧实现每帧 getHolder/getSurface/isValid + canvas 内 ~7 个 JObject 局部引用
                 //   从不删除（注释"用完自动释放"是错误认知——jni-rs 的 JObject Drop 不删局部 ref），
@@ -284,7 +317,13 @@ mod imp {
                                     )
                                 };
                                 let rc = if cur_win.is_null() { -1 } else {
-                                    let r = unsafe { crate::log::native_window_draw(cur_win, &rgba, rw as i32, rh as i32) };
+                                    // ★ ROUND_51b：像素来源 = renderer 复用缓冲（GPU 路径）
+                                    //   或 CPU 兜底合成结果（GPU 失败时）。
+                                    let px: &[u8] = match fallback_px.as_deref() {
+                                        Some(v) => v,
+                                        None => gpu.as_ref().map(|g| g.out_buf.as_slice()).unwrap_or(&[]),
+                                    };
+                                    let r = unsafe { crate::log::native_window_draw(cur_win, px, rw as i32, rh as i32) };
                                     unsafe { crate::log::window_release(cur_win); }
                                     r
                                 };
@@ -304,14 +343,37 @@ mod imp {
                 crate::log::setprop("jq.err", &msg.chars().take(40).collect::<String>());
                 crate::log::setprop("jq.wgpu_state3", "frame_panic"); break;
             }
-            // ★ ROUND_51b 帧率实测钩子：每帧计数，每秒发布 jq.render_fps——把"60fps 目标补时
-            //   sleep 结构性保证"坐实成**设备实测数值**（同 jq.wgpu_state3 的诊断 setprop 口径，
-            //   供 rust_all/e2e 读 getprop 验证卡顿根治，不引入每帧额外 I/O——仅每秒一次）。
+            // ★ ROUND_51b 帧率实测钩子：每帧计数，每秒发布 jq.render_fps + jq.render_cpu_ms
+            //   ——把"60fps 目标补时 sleep 结构性保证"坐实成**设备实测数值**（同 jq.wgpu_state3
+            //   的诊断 setprop 口径，**无每帧额外 I/O**——仅每秒一次）。
+            //   jq.render_cpu_ms = 本窗口内 CPU 侧帧工作平均毫秒（与帧总耗时对比可判定
+            //   "代码浪费" vs "仿真 GPU 开销"）。
             fps_cnt += 1;
+            frame_us_acc += t_loop.elapsed().as_micros() as u64;
             let ws = fps_window.elapsed().as_millis() as u64;
             if ws >= 1000 {
                 crate::log::setprop("jq.render_fps", &format!("{}", fps_cnt * 1000 / ws));
+                // 原始微秒和（每窗口）+ 帧体总耗时：便于直接算各段差值定位缺口
+                crate::log::setprop("jq.cpu_us", &format!("{}", cpu_us_acc));
+                crate::log::setprop("jq.snap_us", &format!("{}", snap_us_acc));
+                crate::log::setprop("jq.frame_us", &format!("{}", frame_us_acc));
+                crate::log::setprop("jq.hooks_us", &format!("{}", hooks_us_acc));
+                // ★ GPU 侧帧耗时细分（build=建顶点+上传 / scope=**每帧强制 CPU-GPU 同步** /
+                //   total=render_frame 全体）：定位残差是代码浪费还是仿真 GPU 开销。
+                if let Some(g) = gpu.as_mut() {
+                    let (b, s, t, n, sc) = crate::render::gpu::take_frame_timings(g);
+                    if n > 0 {
+                        crate::log::setprop("jq.gpu_build_ms", &format!("{}", b / 1000 / n));
+                        crate::log::setprop("jq.gpu_scope_ms", &format!("{}", s / 1000 / n));
+                        crate::log::setprop("jq.gpu_total_ms", &format!("{}", t / 1000 / n));
+                        crate::log::setprop("jq.scene_ms", &format!("{}", sc / 1000 / n));
+                    }
+                }
                 fps_cnt = 0;
+                cpu_us_acc = 0;
+                snap_us_acc = 0;
+                frame_us_acc = 0;
+                hooks_us_acc = 0;
                 fps_window = std::time::Instant::now();
             }
             // ★ ROUND_02 D1-13 修复：第3帧不再无条件写 rendering——旧逻辑会覆盖当帧的

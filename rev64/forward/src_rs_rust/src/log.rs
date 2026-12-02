@@ -42,20 +42,12 @@ mod imp {
         let stride = buf.stride.max(1) as usize;
         let bits = buf.bits as *mut u8;
         if bits.is_null() { ANativeWindow_unlockAndPost(window); return -3; }
-        for y in 0..bh.min(h.max(0) as usize) {
-            let sy = (y as f32 / bh as f32 * h as f32) as usize;
-            for x in 0..bw.min(w.max(0) as usize) {
-                let sx = (x as f32 / bw as f32 * w as f32) as usize;
-                let si = (sy * w as usize + sx) * 4;
-                if si + 3 >= rgba.len() { continue; }
-                let di = y * stride * 4 + x * 4;
-                // window RGBA_8888 小端 = R,G,B,A 字节序，与 rgba 直接一致
-                *bits.add(di) = rgba[si];
-                *bits.add(di + 1) = rgba[si + 1];
-                *bits.add(di + 2) = rgba[si + 2];
-                *bits.add(di + 3) = 255;
-            }
-        }
+        // ★ ROUND_51b 性能根治（用户"画面卡顿"残余根因②）：像素拷贝走平台无关核心
+        //   `blit_rgba_window`（同尺寸整行 memcpy 快速路径；不等尺寸保留逐像素缩放）。
+        //   旧实现逐像素浮点缩放 + 4 次单字节写 = 每帧 ~576 万次字节写（模拟器 ~20ms/帧）。
+        let total = stride * bh * 4;
+        let slice = std::slice::from_raw_parts_mut(bits, total);
+        super::blit_rgba_window(slice, stride, rgba, w, h, bw, bh);
         ANativeWindow_unlockAndPost(window)
     }
     /// 写系统属性（adb getprop 可读，houdini 转译下比 logcat 可靠）
@@ -154,6 +146,58 @@ mod imp {
     pub fn info(msg: &str) { log_buf(ANDROID_LOG_INFO, msg); }
     pub fn error(msg: &str) { log_buf(ANDROID_LOG_ERROR, msg); }
 }
+
+/// ★ ROUND_51b 平台无关像素拷贝核心（android `native_window_draw` 与桌面单测共用）。
+///
+/// `rgba` = 源 RGBA8888 **紧排**（w*h*4 字节）；`bits`/`stride` = 目标窗口缓冲。
+/// - **快路径**（bw==w 且 bh==h，窗口与源同尺寸——`setBuffersGeometry` 保证）：
+///   整行 `copy_nonoverlapping`（memcpy），再把每像素 alpha 字节置 255。
+///   旧实现逐像素浮点缩放取样 + 4 次单字节写 = 900×1600 每帧 ~576 万次字节写，
+///   模拟器实测 ~20ms/帧（占帧 55%），真机同样逐字节写。
+/// - **慢路径**（尺寸不一致需缩放）：保留原逐像素浮点缩放语义。
+///
+/// 语义等价性：两条路径都强制 alpha=255（窗口不透明），故**逐字节等价**——
+/// 由 `log_blit_fast_matches_slow_path` 单测锁定（不靠注释声明）。
+#[allow(clippy::too_many_arguments)]
+#[allow(dead_code)] // 桌面构建不调用（android 路径 + 单测用）
+pub(crate) fn blit_rgba_window(
+    bits: &mut [u8], stride: usize, rgba: &[u8], w: i32, h: i32, bw: usize, bh: usize,
+) {
+    let wu = w.max(0) as usize;
+    let hu = h.max(0) as usize;
+    if bw == wu && bh == hu && rgba.len() >= wu * hu * 4 {
+        for y in 0..hu {
+            let s = y * wu * 4;
+            let d = y * stride * 4;
+            let row = &mut bits[d..d + wu * 4];
+            row.copy_from_slice(&rgba[s..s + wu * 4]);
+            // alpha 强制 255（与慢路径同语义；源 alpha 实际恒 255——wgpu ALPHA_BLENDING
+            // 的 alpha 分量为 (One, OneMinusSrcAlpha) → 目标 alpha 恒 1.0）
+            let mut i = 3;
+            while i < row.len() {
+                row[i] = 255;
+                i += 4;
+            }
+        }
+        return;
+    }
+    for y in 0..bh.min(hu) {
+        let sy = (y as f32 / bh as f32 * h as f32) as usize;
+        for x in 0..bw.min(wu) {
+            let sx = (x as f32 / bw as f32 * w as f32) as usize;
+            let si = (sy * wu + sx) * 4;
+            if si + 3 >= rgba.len() { continue; }
+            let di = y * stride * 4 + x * 4;
+            if di + 3 >= bits.len() { continue; }
+            // window RGBA_8888 小端 = R,G,B,A 字节序，与 rgba 直接一致
+            bits[di] = rgba[si];
+            bits[di + 1] = rgba[si + 1];
+            bits[di + 2] = rgba[si + 2];
+            bits[di + 3] = 255;
+        }
+    }
+}
+
 #[cfg(target_os = "android")]
 #[cfg(target_os = "android")]
 pub use imp::{error, getprop, hook_triggered, info, native_window_draw, setprop, surface_to_window, window_release, write_result};
@@ -169,3 +213,68 @@ pub fn getprop(_name: &str) -> String { String::new() }
 pub fn hook_triggered(_name: &str) -> bool { false }
 #[cfg(not(target_os = "android"))]
 pub fn write_result(_n: &str, _v: &str) {}
+
+#[cfg(test)]
+mod blit_tests {
+    use super::blit_rgba_window;
+
+    /// ★ ROUND_51b 等价性单测：快路径（整行 memcpy + alpha=255）与旧逐像素路径
+    ///   **逐字节等价**——不靠注释声明，靠断言锁定（含源 alpha < 255 的情形）。
+    fn reference_slow(bits: &mut [u8], stride: usize, rgba: &[u8], w: i32, h: i32, bw: usize, bh: usize) {
+        let wu = w.max(0) as usize;
+        let hu = h.max(0) as usize;
+        for y in 0..bh.min(hu) {
+            let sy = (y as f32 / bh as f32 * h as f32) as usize;
+            for x in 0..bw.min(wu) {
+                let sx = (x as f32 / bw as f32 * w as f32) as usize;
+                let si = (sy * wu + sx) * 4;
+                if si + 3 >= rgba.len() { continue; }
+                let di = y * stride * 4 + x * 4;
+                if di + 3 >= bits.len() { continue; }
+                bits[di] = rgba[si];
+                bits[di + 1] = rgba[si + 1];
+                bits[di + 2] = rgba[si + 2];
+                bits[di + 3] = 255;
+            }
+        }
+    }
+
+    #[test]
+    fn log_blit_fast_matches_slow_path() {
+        let (w, h) = (7i32, 5i32);
+        let wu = w as usize;
+        let hu = h as usize;
+        let stride = wu + 3; // 故意加 padding 覆盖 stride≠w*4/4
+        let mut src = vec![0u8; wu * hu * 4];
+        let mut seed = 0x1234_5678u32;
+        for b in src.iter_mut() {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            // alpha 刻意混入 <255 的值（源 alpha 实际恒 255，但等价性不能依赖该不变量）
+            *b = (seed >> 24) as u8;
+        }
+        let mut fast = vec![0u8; stride * hu * 4];
+        let mut slow = vec![0u8; stride * hu * 4];
+        blit_rgba_window(&mut fast, stride, &src, w, h, wu, hu);
+        reference_slow(&mut slow, stride, &src, w, h, wu, hu);
+        assert_eq!(fast, slow, "快路径（整行 memcpy）必须与旧逐像素路径逐字节等价");
+        // alpha 全部强制 255（窗口不透明）
+        for y in 0..hu {
+            for x in 0..wu {
+                assert_eq!(fast[y * stride * 4 + x * 4 + 3], 255, "alpha 必须强制 255");
+            }
+        }
+    }
+
+    #[test]
+    fn log_blit_slow_path_preserved_when_scaled() {
+        // 尺寸不一致 → 走缩放慢路径（行为与旧实现一致，且不得越界 panic）
+        let (w, h) = (4i32, 3i32);
+        let stride = 8usize;
+        let src = vec![200u8; (w * h * 4) as usize];
+        let mut out = vec![0u8; stride * 6 * 4];
+        blit_rgba_window(&mut out, stride, &src, w, h, 8, 6);
+        let mut expect = vec![0u8; stride * 6 * 4];
+        reference_slow(&mut expect, stride, &src, w, h, 8, 6);
+        assert_eq!(out, expect, "缩放慢路径必须与旧实现一致");
+    }
+}

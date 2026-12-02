@@ -127,3 +127,18 @@ Rust so `libjunqi_rs.so`（469968B，14 JNI 符号）+ STORE + v1+v2+v3 三签�
 - 但 houdini 下 present 不产生可见画面（亮红清屏截图仍全黑）→ 默认保持 offscreen GPU render + readback + Canvas。
 - surface 直出屏代码保留为真 ARM64 设备可选开关：`/data/local/tmp/jq_wgpu_surface` 存在即启用。
 - 默认路径真机 32 项判据全 PASS。
+
+### 10.1 ★ ROUND_51c 实测补充（2026-12-02，模拟器 10.0.182.152:5555）
+- **直出屏路径实测 60fps**：设备上 `touch /data/local/tmp/jq_wgpu_surface` 启用 → 
+  `jq.gpu_surface=presented` + **fps=60**（vs 回读路径 35fps），但**截图非黑像素 0.0% = 全黑**
+  → **再次实证 houdini 转译层把 wgpu surface 内容送不到屏幕**（与 2026-11-23 旧实证一致）。
+- **两条结论**：① 直出屏路径**本身零性能问题**（60fps 封顶）→ 真机 arm64 原生 GPU 上预期 60fps；
+  ② 模拟器/转译环境**只能用回读路径**，故默认不启用。
+- **诚实边界（不变）**：真机直出屏**仍未验证**（无真机）→ "出屏 PENDING" 仍成立；
+  **不**把 opt-in 改为按平台默认启用（改默认 = 真机可能黑屏 = 灾难性回归，无真机验证不冒险）。
+  **待办（真机到手即做）**：`echo 1 > /data/local/tmp/jq_wgpu_surface` → 重启 → 截图非黑
+  + `jq.render_fps`≈60 → 再议按平台默认启用。
+- **回读路径已根治的两个真缺陷**（详见 EXPERIENCE_LOG ROUND_51c）：① 每帧 `vec![0u8; 5.76MB]`
+  分配+清零 → `GpuRenderer.out_buf` 复用；② `native_window_draw` 逐像素浮点缩放 + 4 次单字节写
+  （每帧 ~576 万次字节写，~20ms/帧）→ 同尺寸整行 memcpy 快速路径（等价性由单测逐字节锁定）。
+  → 模拟器帧率 **2.5 → 35fps**。

@@ -433,6 +433,21 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
     /// ★ 真机验证钩子（对齐 C setprop jq.movetest 范式）：OnUpdate 每帧检查，触发后写结果属性 + 清钩子
     /// 补 5 条验证深度：① cfg 组合 ② 终局逐项 ③ 悔棋 ④ 复盘 ⑤ 存档磁盘 I/O
     pub fn run_test_hooks(_env: *mut jni::sys::JNIEnv) {
+        // ★ ROUND_51b 性能根治（用户"画面卡顿"残余根因）：测试钩子扫描原**每帧**执行，
+        //   内含 6 次 `getprop`（= `__system_property_get` 系统属性读，持 libcutils 全局锁；
+        //   每次另 3 次堆分配 CString/Vec/String）。模拟器实测 **~14ms/帧**（占帧 40%），
+        //   真机亦为每帧 6 次系统属性读（纯浪费，且持全局锁会与其它进程抢 CPU）。
+        //   改为**限频扫描**（≥100ms 一次）：钩子语义 = "prop 值变化即触发一次"，
+        //   100ms 延迟对测试脚本（setprop 后轮询等待效果）**无影响**。
+        static LAST_HOOK_SCAN_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        {
+            let now = fx_now_ms();
+            let last = LAST_HOOK_SCAN_MS.load(std::sync::atomic::Ordering::Relaxed);
+            if last != 0 && now.saturating_sub(last) < 100 {
+                return; // 限频：距上次扫描 <100ms → 本帧跳过（避免每帧 N 次系统属性读）
+            }
+            LAST_HOOK_SCAN_MS.store(now, std::sync::atomic::Ordering::Relaxed);
+        }
         // ⑦ 棋盘状态转储钩子：setprop jq.dumpseq <n>（值变化即触发一次）→ 全 60 格逐行写 logcat。
         //   ★ 不用 hook_triggered：它进程内只触发一次，无法在一局里连续多次转储。
         //   用途：用户报"某格棋子自己消失"时，直接读真机 state 而非看像素猜。

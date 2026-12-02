@@ -19,8 +19,8 @@
 ## Rust 正向交付物基准（★ 2026-11-23 补录，关闭"MANIFEST 无 Rust APK 基准"边界）
 | 项 | 值 |
 |---|---|
-| APK | `dist/phase_rs_rust.apk` md5 = **496d070a29e2c4019834761b129adeb4**（27MB，包名 `com.qwsaeda.junqirs`） |
-| arm64 so（APK 内） | `lib/arm64-v8a/libjunqi.so` md5 = **e6a8e0cfade7b95814e30438fd176ec9**（Rust `src_rs_rust` 交叉编译，14 `Java_com_qwsaeda_App_*`） |
+| APK | `dist/phase_rs_rust.apk` md5 = **e7d08a3c798713c24ad299815fce71b9**（27MB，包名 `com.qwsaeda.junqirs`） |
+| arm64 so（APK 内） | `lib/arm64-v8a/libjunqi.so` md5 = **bc87f767aa53f9882553d515bbf5168e**（Rust `src_rs_rust` 交叉编译，14 `Java_com_qwsaeda_App_*`） |
 | 签名 | v1+v2+v3 true（apksigner verify 实锤，1 signer） |
 | 设备对账判据 | `rust_all.sh --device` 以**本 APK 内 so** 为基准比对设备装机 so（并发编译时本地 target/so 会刷新，不作基准） |
 | 真机实证 | 10.0.182.152 全判据 PASS：GPU `render_ok` + `jq.render_size == wm size` + 走子/悔棋/终局/重进/切后台回前台 + 0 Fatal |

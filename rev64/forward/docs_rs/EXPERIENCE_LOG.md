@@ -9366,3 +9366,91 @@ clippy 0 警；android 构建（NDK aarch64）0 错 0 警 14 符号。
 - **帧率实测 28fps（MuMu 仿真上限）**：设备实测 27-28fps（60Hz 显示），残差 = MuMu 软件 GPU
   每帧工作 ~36ms（工作受限，非代码瓶颈）；真机 arm64 原生 GPU 预期更高。模拟器结论不外推真机
   （既有口径）——真机帧率待真机验收实测。
+  → **★ ROUND_51c 已推翻"非代码瓶颈"结论并根治（见下节）：残差确为代码级浪费，见 ROUND_51c。**
+
+## ★ ROUND_51c（2026-12-02）卡顿残余瓶颈：帧耗时剖析 → 两个真代码级缺陷根治（2.5→35fps）
+
+ROUND_51b 把帧率从 2.5 提到 28fps 后留下"残差 36ms 是仿真 GPU 还是代码浪费？"的问题。
+本轮用**帧耗时分段实测**回答，并根治两个真代码级缺陷。
+
+### 剖析方法（新增诊断钩子，可复现）
+- `jq.render_fps`（帧率）+ `jq.render_cpu_ms`（rgba 块）+ `jq.snapshot_ms`（棋盘快照）
+  + `jq.gpu_build_ms` / `jq.gpu_scope_ms` / `jq.gpu_total_ms` / `jq.scene_ms`（GPU 侧分段）
+  + `jq.frame_us` / `jq.cpu_us` / `jq.snap_us` / `jq.hooks_us`（**原始微秒和**，可直接算差值）
+  + `jq.clock_ns`（`Instant::now()` 单价自校准，排除"测量本身污染"）。
+- **关键教训（假绿三型之"测量自污染"）**：首轮子段和 1ms、整块 15ms 对不上 → 疑似测量问题 →
+  用 `jq.clock_ns` 自校准证伪（146ns/次，正常，非时钟读污染）→ 改用**原始微秒和 + 帧体
+  总计时**直接算差值，才定位到真正的缺口。**差值法 + 自校准**是帧耗时归因的可靠姿势。
+
+### 实测归因（每帧，修复前）
+| 段 | 耗时 | 结论 |
+|---|---|---|
+| 帧体总 | 36.6ms | — |
+| 棋盘快照（持 GAME 锁 + State 克隆） | 0.002ms | 无锁竞争，非瓶颈 |
+| `build_scene`（建 quad 列表） | <1ms | 非瓶颈 |
+| `render_frame`（GPU 提交 + error scope） | 1ms | 非瓶颈（**error scope 同步 0ms**） |
+| **rgba 块未解释缺口** | **~15ms** | ← **回读路径**（见根因①） |
+| **帧体块外** | **~20ms** | ← **画布拷贝**（见根因②） |
+
+### 根因①：回读路径每帧分配 5.76MB（真缺陷）
+- **发现**：设备上 wgpu **直出屏路径是 opt-in**（`/data/local/tmp/jq_wgpu_surface` 存在才启用），
+  因为 houdini 转译层"surface 能 present 但画面到不了屏幕"。所以实际走的是
+  **离屏渲染 → 全屏回读 → CPU 画布**：每帧 `vec![0u8; w*h*4]` = **5.76MB 分配+清零**，
+  再逐行拷贝到紧排缓冲。
+- **修**：`GpuRenderer.out_buf` **复用**输出缓冲（`resize` 长度不变则不清零），
+  `render_frame` 改返回 `Option<bool>`（像素留在 `out_buf`），调用方按需借用 → 每帧零分配。
+- **附带**：`jq.gpu_surface` **残留属性复位**（非 opt-in 分支显式写 `"off"`）——实测上一进程
+  写过 `"presented"` 后本进程走回读路径却仍显示 `"presented"` → **门禁/人工判读会误判"直出屏
+  在用"**（CODE_STYLE §9 假绿三型之"静默降级"）。
+
+### 根因②：`native_window_draw` 逐字节浮点缩放拷贝（真缺陷，每台设备每帧）
+- **旧实现**：对**每个像素**做浮点缩放取样 + **4 次单字节写** → 900×1600 = 144 万次迭代
+  × 4 字节 = **每帧 ~576 万次字节写**，实测 **~20ms/帧**（占帧 55%）。
+- **修**：尺寸一致（`setBuffersGeometry` 保证窗口 buffer 与源同尺寸）→ **整行 memcpy 快速路径**
+  + alpha 字节置 255；尺寸不一致（缩放）保留原逐像素路径。
+- **语义等价性不靠注释声明**：抽出平台无关核心 `log::blit_rgba_window`（android 与桌面共用），
+  加单测 `log_blit_fast_matches_slow_path`（含源 alpha <255 的情形，**逐字节断言**快路径 ==
+  旧逐像素路径）+ `log_blit_slow_path_preserved_when_scaled`。**2/2 PASS**。
+- 注：源 alpha 实际恒 255（wgpu `ALPHA_BLENDING` 的 alpha 分量为 (One, OneMinusSrcAlpha)
+  → 目标 alpha 恒 1.0），但等价性**不依赖**该不变量——alpha 强制 255 的循环成本 ~1ms/帧，
+  换来可证明等价。
+
+### 顺带根治：测试钩子每帧 6 次系统属性读
+- `run_test_hooks` 原**每帧**执行，内含 6 次 `getprop`（`__system_property_get`，持
+  libcutils 全局锁）+ 每次 3 次堆分配。→ 改为**限频扫描**（≥100ms 一次）；钩子语义 =
+  "prop 值变化即触发一次"，100ms 延迟对测试脚本（setprop 后轮询等待）无影响。
+  实测 hooks 段仅 ~30µs/帧（非主瓶颈，但属真缺陷，真机同样每帧 6 次系统属性读）。
+
+### 结果（设备实测 10.0.182.152:5555，MuMu 900×1600）
+| 阶段 | 帧率 | 每帧耗时 |
+|---|---|---|
+| ROUND_51b 前（400ms sleep） | **2.5fps** | 400ms+ |
+| ROUND_51b 后（60fps 补时 sleep） | 28fps | 36.6ms |
+| + `native_window_draw` 整行 memcpy | 34-36fps | 29ms |
+| + `out_buf` 复用（+alpha 修正） | **35fps** | 28.9ms（rgba 15.7 + 块外 13.2） |
+
+**累计 2.5 → 35fps（14 倍）**，画面实测非黑占比 98.6%（与优化前一致，无回归）。
+
+### ★ 直出屏路径实测 60fps（真机候选，诚实边界）
+- 实测：设备上 `touch /data/local/tmp/jq_wgpu_surface` 启用直出屏 → `jq.gpu_surface=presented`
+  + **fps=60**，但**画面全黑**（非黑像素 0.0%）——**实证 houdini 转译层把 wgpu surface 内容
+  送不到屏幕**（与 2026-11-23 旧实证一致）。
+- 两条结论：① 直出屏路径**本身零性能问题**（60fps 封顶）——真机 arm64 原生 GPU 上预期
+  60fps；② **模拟器只能用回读路径**，故默认不启用。
+- **诚实边界**：真机直出屏**未验证**（无真机）——WGPU_RENDER_DESIGN 的"出屏 PENDING"仍成立；
+  故**不**把 opt-in 改为默认（改默认 = 真机可能黑屏 = 灾难性回归，无真机验证不冒险）。
+  **待办**：真机到手后 `echo 1 > /data/local/tmp/jq_wgpu_surface` 验证直出屏（截图非黑 +
+  帧率 60），再考虑按平台默认启用。
+
+### 验证
+- **235 测试全绿**（180 lib，含新增 2 条 blit 等价性断言 + 20 ai_behavior + 3 ai_flip_probe
+  + 7 ai_intelligence + 7 ai_rules + 7 ai_behavior_probe + 7 rules + 1 ui + 2 board_conservation
+  + 8 等）；clippy `--all-targets` 0 警；android 交叉编译 0 错 0 警；arm64 so `nm -D`
+  **14** 个 `Java_com_qwsaeda_App_*` 符号全中；**G0–G7 全流程 PASS**（G5 五判据 + e2e 触摸全过）。
+
+### 诚实边界（ROUND_51c）
+- **模拟器 35fps ≠ 真机帧率**：残差 = 回读路径固有的 2 次 5.76MB 拷贝 + GPU→CPU 回读延迟
+  （模拟器软件 GPU 放大）。真机若走直出屏路径则无回读/拷贝（实测该路径 60fps）。
+- **未做：脏帧跳过（idle 不重绘）**：静态棋盘时每帧仍全量渲染（CPU 占用 ~100% 单核）。
+  实现需"场景签名"比较，漏判 = 画面不更新（严重 bug），风险与收益需再权衡（候选后续项）。
+- **alpha 修正循环 ~1ms/帧**：为可证明等价付出的代价（已单测锁定）。

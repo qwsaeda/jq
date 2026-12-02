@@ -146,6 +146,28 @@ pub(crate) struct GpuRenderer {
     offscreen: Option<(wgpu::Texture, u32, u32)>,
     readback: Option<wgpu::Buffer>,
     readback_bytes: u64,
+    /// ★ ROUND_51b 帧耗时细分累加器（诊断）：每帧累加 build/scope/total 微秒，
+    ///   由渲染循环每秒取走并发布一次 setprop（避免**每帧** setprop 的 I/O 开销干扰测量）。
+    pub(crate) dbg_build_us: u64,
+    pub(crate) dbg_scope_us: u64,
+    pub(crate) dbg_total_us: u64,
+    pub(crate) dbg_frames: u64,
+    pub(crate) dbg_scene_us: u64,
+    /// ★ ROUND_51b 性能根治：回读输出缓冲**复用**（旧实现每帧 `vec![0u8; w*h*4]`
+    ///   = 5.76MB 分配 + 清零 + 页错误，模拟器实测数 ms/帧；真机每帧 5.76MB 堆分配更贵）。
+    pub(crate) out_buf: Vec<u8>,
+}
+
+/// ★ ROUND_51b 帧耗时细分取件（诊断）：取走并清零累加器，由渲染循环每秒发布一次 setprop。
+///   返回 (build_us, scope_us, total_us, frames) —— 帧数用于求平均。
+pub(crate) fn take_frame_timings(r: &mut GpuRenderer) -> (u64, u64, u64, u64, u64) {
+    let out = (r.dbg_build_us, r.dbg_scope_us, r.dbg_total_us, r.dbg_frames, r.dbg_scene_us);
+    r.dbg_build_us = 0;
+    r.dbg_scope_us = 0;
+    r.dbg_total_us = 0;
+    r.dbg_frames = 0;
+    r.dbg_scene_us = 0;
+    out
 }
 
 /// 获取 wgpu gles device/queue（原 RenderCtx::create_wgpu_device，随死路径清理迁入本模块）
@@ -207,6 +229,9 @@ impl GpuRenderer {
             // ★ ROUND_41 D4-01：无 surface（未 opt-in / win 为空）同样显式清零，
             //   防上一局残留 true 导致 window 用已销毁 ANativeWindow 指针（UAF）。
             SURFACE_MODE.store(false, std::sync::atomic::Ordering::Release);
+            // ★ ROUND_51b 假绿根治：属性复位——上一进程写过 "presented" 时，本进程走回读
+            //   路径却仍显示 "presented"（实测残留）→ 门禁/人工判读会误判"直出屏在用"。
+            setprop("jq.gpu_surface", "off");
             let (d, q) = create_wgpu_device()?;
             (None, None, d, q, wgpu::TextureFormat::Rgba8Unorm)
         };
@@ -307,6 +332,8 @@ impl GpuRenderer {
             bind_groups: HashMap::new(), tex_sizes: HashMap::new(),
             vbuf, vbuf_bytes: 4096,
             offscreen: None, readback: None, readback_bytes: 0,
+            dbg_build_us: 0, dbg_scope_us: 0, dbg_total_us: 0, dbg_frames: 0, dbg_scene_us: 0,
+            out_buf: Vec::new(),
         };
         // 预热全部纹理（解码一次 + 上传一次，跨帧复用）
         for &tex in ALL_TEX {
@@ -406,8 +433,13 @@ impl GpuRenderer {
     }
 
     /// 按 quad 列表渲染一帧（surface 直出屏 或 offscreen readback）
-        pub(crate) fn render_frame(&mut self, quads: &[Quad], w: u32, h: u32) -> Option<Vec<u8>> {
+        /// 返回 Some(true)=渲染成功（离屏路径像素在 self.out_buf；surface 直出屏无需像素），
+    ///   None=失败（调用方降级 CPU 合成）。
+    pub(crate) fn render_frame(&mut self, quads: &[Quad], w: u32, h: u32) -> Option<bool> {
             if quads.is_empty() { return None; }
+            // ★ ROUND_51b 每帧耗时细分（诊断）：定位帧时间去向——build（建顶点+上传）/
+            //   scope（**每帧强制 CPU-GPU 同步**的 error scope pop）/total（render_frame 全体）。
+            let t_frame = std::time::Instant::now();
             let verts = self.build_vertices(quads, w, h)?;
             let need = (verts.len() * std::mem::size_of::<Vertex>()) as u64;
             if need > self.vbuf_bytes {
@@ -422,6 +454,7 @@ impl GpuRenderer {
             self.queue.write_buffer(&self.vbuf, 0, unsafe {
                 std::slice::from_raw_parts(verts.as_ptr() as *const u8, verts.len() * std::mem::size_of::<Vertex>())
             });
+            let build_us = t_frame.elapsed().as_micros() as u64;
 
             // ★ surface 直出屏：拿当前交换链纹理；尺寸变化时重新 configure（OnGraphChange 真值）
             let surface_tex = if let Some((surface, config)) = self.surface.as_mut() {
@@ -514,16 +547,28 @@ impl GpuRenderer {
             );
         }
         self.queue.submit(Some(enc.finish()));
+        let t_submit = std::time::Instant::now();
+        // ★ ROUND_51b 诊断：`pollster::block_on(scope.pop())` = **每帧强制 CPU-GPU 同步**
+        //   （等 GPU 完成本帧才继续）→ 摧毁 CPU/GPU 流水线重叠，真机同样付此代价。
+        //   实测本段耗时占帧比（jq.gpu_scope_ms）决定是否改为异步 error 回调。
         if let Some(e) = pollster::block_on(scope.pop()) {
             setprop("jq.gpu_err", &format!("render:{:?}", e).chars().take(60).collect::<String>());
             setprop("jq.gpu_state", "render_err");
             return None;
         }
+        let t_scope = std::time::Instant::now();
+        let scope_us = t_scope.duration_since(t_submit).as_micros() as u64;
+        let total_us = t_frame.elapsed().as_micros() as u64;
+        // ★ 累加（不每帧 setprop——每帧 I/O 会干扰测量本身）；由渲染循环每秒取走发布
+        self.dbg_build_us += build_us;
+        self.dbg_scope_us += scope_us;
+        self.dbg_total_us += total_us;
+        self.dbg_frames += 1;
         if surface_tex.is_some() {
             drop(surface_tex); // SurfaceTexture Drop = present（wgpu 30 无显式 present）
             setprop("jq.gpu_surface", "presented");
             setprop("jq.gpu_state", "render_ok");
-            return Some(Vec::new()); // 空 RGBA = surface 直出屏，wgpu_thread 跳过 Java Canvas
+            return Some(true); // surface 直出屏 → wgpu_thread 跳过 Java Canvas
         }
 
         let (tx, rx) = std::sync::mpsc::channel();
@@ -537,16 +582,21 @@ impl GpuRenderer {
             return None;
         };
         let mapped = rb.get_mapped_range(0..rb_bytes).ok()?;
-        let mut out = vec![0u8; (w * h * 4) as usize];
+        // ★ ROUND_51b：输出缓冲**复用**（resize 长度不变时不清零）——去掉每帧 5.76MB 分配
+        let need_px = (w as usize) * (h as usize) * 4;
+        if self.out_buf.len() != need_px {
+            self.out_buf.resize(need_px, 0);
+        }
         for y in 0..h as usize {
             let src = &mapped[y * bpr as usize..y * bpr as usize + w as usize * 4];
-            out[y * w as usize * 4..(y + 1) * w as usize * 4].copy_from_slice(src);
+            self.out_buf[y * w as usize * 4..(y + 1) * w as usize * 4].copy_from_slice(src);
         }
         drop(mapped);
         rb.unmap();
         let _ = self.readback_bytes;
+        setprop("jq.gpu_surface", "readback");
         setprop("jq.gpu_state", "render_ok");
-        Some(out)
+        Some(true)
     }
 
     fn build_vertices(&self, quads: &[Quad], w: u32, h: u32) -> Option<Vec<Vertex>> {
@@ -670,7 +720,10 @@ pub(crate) fn probe_window_surface(win: *mut std::ffi::c_void) -> String {
 pub(crate) fn render_scene(r: &mut GpuRenderer, w: u32, h: u32,
                     board: Option<&crate::state::State>,
                     screen: crate::ui::Screen,
-                    stats: Option<&crate::evt::EventCounter>) -> Option<Vec<u8>> {
+                    stats: Option<&crate::evt::EventCounter>) -> Option<bool> {
+    // ★ ROUND_51b 细分：build_scene（建 quad 列表）与 render_frame（GPU）分开计时
+    let t_scene = std::time::Instant::now();
     let quads = scene_quads(w as usize, h as usize, board, screen, stats);
+    r.dbg_scene_us += t_scene.elapsed().as_micros() as u64;
     r.render_frame(&quads, w, h)
 }
