@@ -9228,3 +9228,33 @@ clippy 0 警；android 构建（NDK aarch64）0 错 0 警 14 符号。
 - **③ 已研究并成文**：`UI_AUTONOMOUS_DESIGN.md §5 回合机制与动效`（回合指示/走子滑行/上一步
   高亮/合法落点提示 的现状、缺口、设计参数、实现入口、不变量；走子滑行 = 最大视觉缺口，
   P1 待实现）。
+
+## ★ ROUND_50（2026-12-02）用户"做" → 走子滑行动效落地（§5.4 P1，最大视觉缺口）
+
+用户对 ROUND_49 待办"走子滑行动效落地（P1，最大视觉缺口）"答复"做"，本轮实现。
+
+### 实现（asset.rs + jni.rs，走子滑行 = 视觉层，不触规则层）
+- **`G_FX_MOVE` 原子**（jni.rs）：from/to 各 6 bit + ms 低 32 位打包（`pack_move`/`unpack_move`，
+  哨兵 `0xFFFF_FFFF_FFFF_FFFF`=无；from/to≥60 判 None 防坏数据画出棋盘）。单原子写读，
+  同 ROUND_26 D1-01 防"新 cell 旧 ms"撕裂。`fx_move(from,to)` 写，`board_snapshot` 读入 `UiFx`
+  新字段 `move_from_cell`/`move_to_cell`/`move_ms`。
+- **`record_move_fx` 对**所有**走子打点**（旧只在 `ev.is_capture()` 打点，空移无动效=瞬移）：
+  `fx_move(from,to)` 无条件调用，吃子/翻棋原有打点保留。
+- **`asset::move_anim()`**：读 `G_FX_MOVE`，实时时钟判 `MOVE_ANIM_MS=200` 窗口，返回
+  `(from, to, ease)`；`ease = 1-(1-p)^2`（ease-out-quad，起步快收尾缓，无过冲）。
+- **build_scene 插值置顶绘制**：命中 `move_anim` 时，该子画在 `lerp(from_center,to_center,e)`
+  （**置顶**，z 序最上防与静态子穿插）；**to 格本体跳过**（防"to 格一个+插值途中一个"双画）；
+  **同归（to 空）不画**（两子同归于尽已消失，仅光环打点）。from 格移出后已空（循环自然跳过）。
+
+### 验证
+- 新增 2 单测：`pack_move_roundtrip`（打包/哨兵/越界/ms 高位还原）+ `move_anim_render_pixels_diff`
+  （动画帧 to 格消失+移动子在途，像素差显著，防 flaky：MOVE_ANIM_MS=200 > 450×800 渲染≈103ms）。
+- **226 测试全绿**（178 lib + 20 ai_behavior + 3 ai_flip_probe + 7 ai_intelligence + 7+1+2+8）；
+  clippy 0 警；android 交叉编译（NDK aarch64）0 错 0 警 14 符号。
+
+### 诚实边界（§5.4 其余三项未做）
+- 走子滑行**已实现**（本轮）；**行动方微亮**（§5.4-2）、**上一步高亮+合法落点提示**（§5.4-3）、
+  **铁路沿线插值**（§5.4-4，走子动效现按直线 lerp，多格铁路滑行非沿线分段）为**后续候选**，
+  未做——本轮只兑现 P1 最大缺口。
+- **不变量保持**：动效不阻断输入（`pending_cell` 缓冲仍登记）；动效走 `record_move_fx` 单一真值
+  路径（玩家/AI/测试钩子共用）；`MOVE_ANIM_MS=200 < AI_REPLY_DELAY_MS=500`（玩家看清落位再等 AI）。

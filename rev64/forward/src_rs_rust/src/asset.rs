@@ -110,6 +110,12 @@ pub struct UiFx {
     pub sound_on: bool,
     pub btn_sound_on: bool,
     pub volume: u8, // 0-100
+    /// ★ ROUND_50 走子滑行动效：最近一次移动（from→to）+ 时间戳（ms）。
+    ///   走子（空移/推进/吃子）棋子从 from 平滑滑到 to，治"棋子瞬移"观感
+    ///   （旧版只有吃子打点，空移无动效）。None = 无进行中的走子动画。
+    pub move_from_cell: Option<usize>,
+    pub move_to_cell: Option<usize>,
+    pub move_ms: u64,
 }
 
 // 全局 UI 视觉反馈快照（渲染线程每帧从 jni::board_snapshot 设置，build_scene 读取）。
@@ -137,6 +143,25 @@ fn pack_capture_piece(cell: usize, rank: u8, side: u8) -> u64 {
     ((cell as u64) << 16) | ((rank as u64) << 8) | (side as u64)
 }
 static FX_CAPTURE_PIECE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0xFFFF_FFFF);
+/// ★ ROUND_50 走子滑行动效：bits 0-5=from cell，bits 6-11=to cell，bits 32-63=ms 低 32 位。
+///   from/to 0-59 合法，60-63 = 哨兵（None）。单原子打包写读（同 ROUND_26 D1-01 防撕裂）。
+///   0xFFFF_FFFF_FFFF_FFFF = 无。
+static FX_MOVE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0xFFFF_FFFF_FFFF_FFFF);
+#[inline]
+fn pack_move(from: usize, to: usize, ms: u64) -> u64 {
+    ((ms & 0xFFFF_FFFF) << 32) | (((to as u64) & 0x3F) << 6) | (from as u64 & 0x3F)
+}
+#[inline]
+fn unpack_move(v: u64) -> (Option<usize>, Option<usize>, u64) {
+    let from = (v & 0x3F) as usize;
+    let to = ((v >> 6) & 0x3F) as usize;
+    let ms = (v >> 32) as u32 as u64;
+    if from >= crate::board::N_CELLS || to >= crate::board::N_CELLS {
+        (None, None, ms)
+    } else {
+        (Some(from), Some(to), ms)
+    }
+}
 /// ★ 声音设置三控件状态（datah_001）：总静音开关 / 按键声音开关 / 音量 0-100
 static FX_SOUND_ON: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
 static FX_BTN_SOUND_ON: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
@@ -154,6 +179,12 @@ pub fn set_ui_fx(fx: UiFx) {
     FX_PENDING.store(fx.pending_cell.map(|v| v as i32).unwrap_or(-1), Relaxed);
     FX_CAPTURE_PIECE.store(
         fx.capture_piece_cell.map(|c| pack_capture_piece(c, fx.capture_piece_rank, fx.capture_piece_side)).unwrap_or(0xFFFF_FFFF),
+        Relaxed);
+    FX_MOVE.store(
+        match (fx.move_from_cell, fx.move_to_cell) {
+            (Some(f), Some(t)) => pack_move(f, t, fx.move_ms),
+            _ => 0xFFFF_FFFF_FFFF_FFFF,
+        },
         Relaxed);
     FX_SOUND_ON.store(if fx.sound_on { 1 } else { 0 }, Relaxed);
     FX_BTN_SOUND_ON.store(if fx.btn_sound_on { 1 } else { 0 }, Relaxed);
@@ -202,6 +233,29 @@ fn capture_piece_at(cell: usize) -> Option<(u8, u8)> {
     if v == 0xFFFF_FFFF { return None; }
     if ((v >> 16) as usize) != cell { return None; }
     Some((((v >> 8) & 0xFF) as u8, (v & 0xFF) as u8))
+}
+
+/// ★ ROUND_50 走子滑行动效时长（ms，自主设计参数）。
+///   BGA 建议 ≤0.5s；Pico-8 chess 实证"过快迟钝、过慢拖沓"——200ms 为"快而不跳"。
+///   ease-out-quad（起步快收尾缓）。必须 < AI_REPLY_DELAY_MS(500)，玩家看清落位再等 AI。
+pub(crate) const MOVE_ANIM_MS: u32 = 200;
+/// 走子滑行动效：返回 (from, to, ease 进度 0..1)，None = 无进行中的走子动画。
+///   ease-out-quad：起步快、收尾缓（军事棋无过冲，过冲显轻浮）。
+#[inline]
+fn move_anim() -> Option<(usize, usize, f32)> {
+    use std::sync::atomic::Ordering::Relaxed;
+    let v = FX_MOVE.load(Relaxed);
+    let (from, to, t) = unpack_move(v);
+    let (from, to) = (from?, to?);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u32).unwrap_or(t as u32);
+    let dt = now.wrapping_sub(t as u32);
+    if dt >= MOVE_ANIM_MS {
+        return None;
+    }
+    let p = dt as f32 / MOVE_ANIM_MS as f32; // 0→1 线性
+    let e = 1.0 - (1.0 - p) * (1.0 - p); // ease-out-quad
+    Some((from, to, e))
 }
 
 /// 绘制目标抽象：CPU 像素合成器 / GPU quad 收集器都实现它。
@@ -657,6 +711,12 @@ mod imp {
         let show_pieces = !matches!(screen, crate::ui::Screen::Menu);
         if show_pieces {
             if let Some(st) = board {
+                // ★ ROUND_50 走子滑行动效：读一次（每帧），移动子画在 from→to 插值位置（置顶）。
+                //   from 格已空（子移出）、to 格有子（状态落位）——插值让"从哪到哪"可见，
+                //   治旧版"空移瞬移、看不出动"的最大视觉缺口。
+                let mv = if let Some((from, to, e)) = super::move_anim() {
+                    if to < st.cells.len() { Some((from, to, e)) } else { None }
+                } else { None };
                 let (aw, ah) = match texture_rgba(Tex::PieceFront) {
                     Some((_, w, h)) => (*w, *h), None => (0, 0),
                 };
@@ -757,6 +817,11 @@ mod imp {
                             t.fill(bx0 + bw - edge, by0, edge, bh, glow);
                         }
                         if c.is_empty() { continue; } // 空格：动画已画，跳过棋子本体
+                        // ★ ROUND_50 走子滑行动效：to 格由插值移动子置顶画（此处跳过本体，
+                        //   避免"to 格一个 + 插值途中一个"双画）。
+                        if let Some((_, mt, _)) = mv {
+                            if cell_idx == mt { continue; }
+                        }
                         let cell_w = (aw / 4) as usize;
                         let cell_h = (ah / 7) as usize;
                         let base: [u8; 3] = if c.side == crate::state::SIDE_RED { [222,132,51] } else { [82,137,179] };
@@ -769,6 +834,39 @@ mod imp {
                             else if c.side == crate::state::SIDE_RED { subrow } else { 3 + subrow };
                         let uv_h = if hidden { cell_h.saturating_sub(3) } else { cell_h };
                         t.piece(hidden, sc, sr, cell_w, cell_h, uv_h, cx, cy, pw, ph, base);
+                    }
+                }
+                // ★ ROUND_50 走子滑行动效：插值位置画移动子（置顶；from 格已空、to 格已跳过）。
+                //   ease-out-quad 由 move_anim() 给出；同归（to 空）不画（子已消失，光环已打点）。
+                if let Some((from, to, e)) = mv {
+                    if to < st.cells.len() && !st.cells[to].is_empty() {
+                        let c = &st.cells[to];
+                        let frow = from / 5; let fcol = from % 5;
+                        let trow = to / 5; let tcol = to % 5;
+                        let (fx, fy) = vt.to_view(
+                            BG_COL0_CX + fcol as f32 * BG_COL_W,
+                            bg_row_cy(11 - frow),
+                        );
+                        let (tx, ty) = vt.to_view(
+                            BG_COL0_CX + tcol as f32 * BG_COL_W,
+                            bg_row_cy(11 - trow),
+                        );
+                        let ix = fx + (tx - fx) * e;
+                        let iy = fy + (ty - fy) * e;
+                        let ph = (BG_ROW_H * vt.s * 0.82) as usize;
+                        let pw = (BG_COL_W * vt.s * 0.59) as usize;
+                        let cell_w = (aw / 4) as usize;
+                        let cell_h = (ah / 7) as usize;
+                        let base: [u8; 3] = if c.side == crate::state::SIDE_RED { [222,132,51] } else { [82,137,179] };
+                        let hidden = st.mode == crate::state::MODE_FLIP && !c.revealed;
+                        let rank = u8::from(crate::state::rank_of(c)) as usize;
+                        let r_idx = rank.saturating_sub(1).min(11);
+                        let sc = if hidden { 0 } else { r_idx % 4 };
+                        let subrow = r_idx / 4;
+                        let sr = if hidden { 6 }
+                            else if c.side == crate::state::SIDE_RED { subrow } else { 3 + subrow };
+                        let uv_h = if hidden { cell_h.saturating_sub(3) } else { cell_h };
+                        t.piece(hidden, sc, sr, cell_w, cell_h, uv_h, ix, iy, pw, ph, base);
                     }
                 }
             }
@@ -1203,6 +1301,23 @@ mod ui_fx_tests {
         FX_CAPTURE_PIECE.store(0xFFFF_FFFF, std::sync::atomic::Ordering::Relaxed);
     }
 
+    // ★ ROUND_50 走子滑行动效打包 round-trip：pack_move(from,to,ms) → unpack_move 还原，
+    //   哨兵 0xFFFF_FFFF_FFFF_FFFF（无动画）→ (None,None,ms)；from/to 越界（≥60）→ None。
+    #[test]
+    fn pack_move_roundtrip() {
+        let v = pack_move(3, 22, 0x1_0000_0005u64);
+        assert_eq!(unpack_move(v), (Some(3), Some(22), 5u64), "from/to/ms 低 32 位保真");
+        let v0 = pack_move(59, 0, 0); // 边界：cell 59（60 格最大索引）合法
+        assert_eq!(unpack_move(v0), (Some(59), Some(0), 0u64), "cell 59 边界合法");
+        assert_eq!(unpack_move(0xFFFF_FFFF_FFFF_FFFF), (None, None, 0xFFFF_FFFFu64), "哨兵 → None（ms 低 32 位全 1）");
+        // 越界哨兵（from≥60）→ None（防坏数据画到棋盘外）
+        let bad = (0x3F_u64 << 6) | 0x3F_u64; // to=63, from=63（越界哨兵）
+        assert_eq!(unpack_move(bad), (None, None, 0u64), "越界 from/to → None");
+        // ms 高位不影响 from/to
+        let vh = pack_move(10, 40, u64::MAX);
+        assert_eq!(unpack_move(vh), (Some(10), Some(40), 0xFFFF_FFFFu64), "ms 高 32 位取低 32 位");
+    }
+
     fn compose_with(fx: UiFx) -> Vec<u8> {
         set_ui_fx(fx);
         let st = crate::gametest::make_flip_layout();
@@ -1211,6 +1326,23 @@ mod ui_fx_tests {
         //   这是"渲染耗时 > 动画窗口"的测试设计缺陷（非生产 bug：生产打点在动作时、每帧渲染）。
         //   测试用 450×800（渲染 ≈103ms < 320ms 窗口），时间戳在窗口内，测试稳定。
         compose_board_rgba(450, 800, Some(&st), Screen::Game, None)
+    }
+
+    // ★ ROUND_50 走子滑行动效渲染回归：move 动画帧 must 在 from→to 插值位置画移动子、
+    //   且 to 格跳过本体（不双画）。选 25(蓝)→26(蓝) 相邻满子格：动画帧 to=26 本体消失
+    //   （移动子滑在途中，e<0.5 尚未到 26）→ 与无动画基线像素差异显著。
+    //   ★ 防 flaky：MOVE_ANIM_MS=200 > 450×800 渲染≈103ms，dt 在窗口内 → move_anim Some。
+    #[test]
+    fn move_anim_render_pixels_diff() {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64).unwrap_or(0);
+        let base = compose_with(UiFx::default());
+        let anim = compose_with(UiFx {
+            move_from_cell: Some(25), move_to_cell: Some(26), move_ms: now,
+            ..Default::default()
+        });
+        let diff = base.iter().zip(anim.iter()).filter(|(a, b)| a != b).count();
+        assert!(diff > 100, "走子滑行动效像素差异应显著，实际 {}", diff);
     }
 
     // ★ 三个用例合并成单个 #[test]——UiFx 是全局 atomic，拆成多个测试并行会互相覆盖
@@ -1235,6 +1367,7 @@ mod ui_fx_tests {
                         ai_flip_cell: None, ai_flip_ms: 0, pending_cell: None,
                         mutual_from_cell: None, mutual_from_ms: 0,
                         capture_piece_cell: None, capture_piece_rank: 0, capture_piece_side: 0,
+                        move_from_cell: None, move_to_cell: None, move_ms: 0,
                         sound_on: true, btn_sound_on: true, volume: 100 };
         let anim = compose_with(fx);
         let diff = base.iter().zip(anim.iter()).filter(|(a, b)| a != b).count();

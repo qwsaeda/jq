@@ -59,7 +59,7 @@
 |---|---|---|
 | 翻棋 | 玩家白闪渐隐 320ms（`FX_FLIP`）、AI 橙脉冲（`FX_AI_FLIP`） | ✅ 已闭环 |
 | 吃子 | 落点橙圈渐缩 + 同归起点圈 + 被吃子**正面渐缩揭示**（`FX_CAPTURE`/`FX_MUTUAL_FROM`/`FX_CAPTURE_PIECE`） | ✅ 已闭环（治"棋子无故消失"） |
-| **走子（空移/推进）** | **无**——棋子从 from 瞬移到 to（`record_move_fx` 只在 `ev.is_capture()` 打点，空移不打） | ❌ **待加（最大视觉缺口）**：棋子 from→to **滑行插值**（lerp，~200ms，ease-out），移动子**最后画**（置顶防 z 穿） |
+| **走子（空移/推进）** | **✅ 已闭环（ROUND_50）**：棋子 from→to **滑行插值**（`MOVE_ANIM_MS=200ms` ease-out-quad），移动子**最后画**（置顶防 z 穿），`record_move_fx` 对**所有**走子打点（空移/推进/吃子） | 落点：`G_FX_MOVE` 原子 + `asset::move_anim()`（实时时钟判窗口）+ build_scene 插值置顶绘制；判据 `move_anim_render_pixels_diff`（动画帧 to 格消失+移动子在途，像素差显著） |
 | 铁路滑行 | 无（棋子瞬移多格） | ⚠ 走子动效落地时按铁路线**沿线**插值（非工兵直行/工兵拐弯），避免"一格瞬移"观感 |
 | 上一步高亮 | 无 | ⚠ 可选：from/to 格淡黄叠层（chess `lastMove`；BGA "动画解释从哪到哪"） |
 | 回合切换 | AI 延迟提供节奏，但无"轮到你"脉冲 | ⚠ 可选：控制权回玩家时目标格/边框轻微脉冲 |
@@ -77,9 +77,12 @@
   占敌格画圆环（chess `.valid-move` 双态）。仅在有选中态时绘制，开销 O(60) can_move/帧（已有同量级循环）。
 
 ### 5.4 实现入口（按可独立交付排序，每项带回归判据）
-1. **走子滑行动效**（最大缺口）：`jni.rs` 加 `G_FX_MOVE`(from_cell,to_cell,ms) 原子 + `record_move_fx` 空移时也打点；
-   `asset.rs` 画棋子时若命中 `G_FX_MOVE`，按 `ui_anim` 进度把该子画在 `lerp(from_center,to_center,t)`。
-   判据：`e2e` 触摸走子后 200ms 内棋子中心从 from 连续滑到 to（打点日志 + 截图序列）。
+1. **走子滑行动效**（最大缺口）——**✅ 已实现（ROUND_50）**：`jni.rs` 加 `G_FX_MOVE`(from_cell,to_cell,ms) 原子
+   （`pack_move`/`unpack_move` 布局，from/to 各 6 bit + ms 高 32 位）+ `record_move_fx` 对**所有**走子打点；
+   `asset.rs` 加 `move_anim()`（实时时钟判 200ms 窗口，ease-out-quad）+ build_scene 命中时把该子画在
+   `lerp(from_center,to_center,t)`（**置顶**，且 to 格本体跳过防双画；同归 to 空不画）。
+   判据：`pack_move_roundtrip`（打包/哨兵/越界还原）+ `move_anim_render_pixels_diff`（动画帧 vs 基线像素差
+   显著，to 格消失+移动子在途）；设备判据 `e2e` 触摸走子后 200ms 内棋子中心 from→to 连续（打点日志+截图序列）。
 2. **行动方微亮**：`asset.rs` 对局绘制时按 `state.turn` 给上/下半区棋子加轻量提亮（复用 tint）。
    判据：`draw` 钩子截图蓝/红半区 alpha 差 > 阈值；触摸仍全棋盘有效。
 3. **上一步高亮 + 合法落点提示**（可选，P2）：`asset.rs` 叠加层，复用现有几何。判据：截图 + 触摸回归。

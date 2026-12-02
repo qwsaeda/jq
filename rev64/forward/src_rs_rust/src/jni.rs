@@ -211,6 +211,17 @@ mod android_impl {
     pub(crate) static G_FX_CAPTURE_PIECE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0xFFFF_FFFF);
     static G_FX_FLIP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(FX_NONE);
     static G_FX_AI_FLIP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(FX_NONE);
+    /// ★ ROUND_50 走子滑行动效：from→to 打包（同 asset::pack_move 布局）。
+    ///   由 record_move_fx 对**所有**走子（空移/推进/吃子）打点——旧版只在吃子打点，
+    ///   空移无动效 → 棋子瞬移观感。
+    static G_FX_MOVE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0xFFFF_FFFF_FFFF_FFFF);
+    #[inline]
+    fn fx_move(from: usize, to: usize) {
+        G_FX_MOVE.store(
+            ((fx_now_ms() & 0xFFFF_FFFF) << 32) | (((to as u64) & 0x3F) << 6) | (from as u64 & 0x3F),
+            std::sync::atomic::Ordering::Release,
+        );
+    }
     #[inline]
     fn fx_now_ms() -> u64 {
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
@@ -267,6 +278,9 @@ mod android_impl {
     /// ★ 2026-11-26：`before` 为动作前快照（调用方有），据此读被吃子身份做揭示。
     #[inline]
     pub(crate) fn record_move_fx(before: &State, st: &State, from: usize, to: usize, ev: crate::state::Ev) {
+        // ★ ROUND_50 走子滑行动效：**所有**走子（空移/推进/吃子）都打 from→to 滑行点。
+        //   旧版只在吃子打点，空移无动效 → 棋子瞬移（最大视觉缺口）。
+        fx_move(from, to);
         if ev.is_capture() {
             fx_capture(to);
             if st.cells[to].is_empty() {
@@ -820,6 +834,10 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
             capture_piece_cell: { let v = G_FX_CAPTURE_PIECE.load(std::sync::atomic::Ordering::Acquire); if v == 0xFFFF_FFFF { None } else { Some((v >> 16) as usize) } },
             capture_piece_rank: { let v = G_FX_CAPTURE_PIECE.load(std::sync::atomic::Ordering::Acquire); ((v >> 8) & 0xFF) as u8 },
             capture_piece_side: { let v = G_FX_CAPTURE_PIECE.load(std::sync::atomic::Ordering::Acquire); (v & 0xFF) as u8 },
+            // ★ ROUND_50 走子滑行动效：读 G_FX_MOVE（from/to/ms 打包），交给渲染层插值。
+            move_from_cell: { let v = G_FX_MOVE.load(std::sync::atomic::Ordering::Acquire); let f = (v & 0x3F) as usize; if f < crate::board::N_CELLS { Some(f) } else { None } },
+            move_to_cell: { let v = G_FX_MOVE.load(std::sync::atomic::Ordering::Acquire); let t = ((v >> 6) & 0x3F) as usize; if t < crate::board::N_CELLS { Some(t) } else { None } },
+            move_ms: { let v = G_FX_MOVE.load(std::sync::atomic::Ordering::Acquire); (v >> 32) as u32 as u64 },
             sound_on,
             btn_sound_on,
             volume,
