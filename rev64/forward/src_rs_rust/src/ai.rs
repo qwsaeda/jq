@@ -1260,6 +1260,10 @@ fn evaluate(st: &State) -> i32 {
     if st.mode == crate::state::MODE_FLIP && st.cfg[4] == 1 {
         s += MINE_CLEAR_BONUS
             * (mine_progress(st, me) - mine_progress(st, opp));
+        // ★ ROUND_49：暗棋胜机（工兵保存 + 扛旗威胁）——见 worker_win_pressure / flag_win_threat。
+        //   MINE_CLEAR_BONUS 只奖"已挖"，不奖"还有工兵能挖/能扛"；旧版 AI 有子不执行胜法。
+        s += worker_win_pressure(st, me);
+        s += flag_win_threat(st, me);
     }
     // ★ ROUND_34 新增：**可动子数差**（原文依据 = rulelay/ruleflip「杀光对方所有能移动的
     //   棋子则获得胜利」）。旧评估只算材料总额 → 同级互换（材料差 0）与"安全空走"同分，
@@ -1476,7 +1480,10 @@ fn dig_pressure(st: &State, me: crate::state::Side) -> i32 {
         }
     }
     if st.mines_cleared[me as usize] >= 3 {
-        if let Some(fp) = enemy_flag_pos(st, opp) {
+        // ★ ROUND_49 修复：enemy_flag_pos(X) 返回"side != X 的旗"（X 的敌旗）。
+        //   旧写 enemy_flag_pos(opp) → 返回**我方自己的旗**（工兵朝自家旗挖，而非敌旗）。
+        //   修：enemy_flag_pos(me) 返回 opp 的旗（我方要扛的敌旗）。
+        if let Some(fp) = enemy_flag_pos(st, me) {
             targets.push(fp);
         }
     }
@@ -1575,6 +1582,13 @@ fn hunt_targets(st: &State, side: crate::state::Side) -> Vec<(i32, i32)> {
         if r == RANK_FLAG.0 as i32 || r == RANK_MINE.0 as i32 {
             continue;
         }
+        // ★ ROUND_49（用户"炸弹不主要进营等别人来撞"实锤）：**炸弹不是接敌目标**。
+        //   炸弹是**一次性防御武器**（碰即同归），不该被"接敌压力"拉着朝敌子靠拢
+        //   （旧版把炸弹也当 pursuit 目标 → 炸弹被鼓励游走/追敌，而非进营待机）。
+        //   同时敌方炸弹也是**陷阱**（我子不该被奖励去接近它）。
+        if r == RANK_BOMB.0 as i32 {
+            continue;
+        }
         v.push((crate::board::cell_row(i) as i32, crate::board::cell_col(i) as i32));
     }
     v
@@ -1597,11 +1611,13 @@ fn enemy_flag_pos(st: &State, side: crate::state::Side) -> Option<(i32, i32)> {
 fn hunting_pressure(st: &State, me: crate::state::Side) -> i32 {
     let opp = me.opposite();
     let mut mine = hunt_targets(st, me);
-    let mut theirs = hunt_targets(st, opp);
-    // 敌方军旗 = 直接胜棋目标 → 我方子应向它靠拢
-    if let Some(fp) = enemy_flag_pos(st, opp) {
-        theirs.push(fp);
-    }
+    let theirs = hunt_targets(st, opp);
+    // ★ ROUND_49 修复：**不把敌方军旗加入"接敌目标"**。旧版把敌旗加进 `theirs` →
+    //   所有子（含非工兵）都被"接敌压力"朝敌旗靠拢 → 挖满 3 雷后非工兵在旗旁打转
+    //   （实测 seed201：非工兵在 (7,1)↔(7,2) 距旗 1-2 格来回 80+ 步，但非工兵**不能扛旗**）。
+    //   军旗是**工兵专属**胜法（rules.rs：工兵扛旗），工兵→旗的驱动由 `flag_threat_of`
+    //   （工兵专属、按距旗格位陡峭加分）承担，非工兵不应被"接敌"拉着去旗边空转。
+    //   我方军旗仍在 `mine`（防御：敌子离我旗越远越好），下方保留。
     if let Some(fp) = enemy_flag_pos(st, me) {
         mine.push(fp);
     }
@@ -1680,6 +1696,161 @@ const DRAW_AVOID_BONUS_CAP: i32 = 160;
 /// 每挖掉一枚敌雷的战略分：扛旗须先挖满 3 雷（rules.rs cfg4 门控），
 ///   挖雷是把"唯一赢棋通道"往前推的动作，须 > 一次低值吃子才不被浅评估压下。
 const MINE_CLEAR_BONUS: i32 = 90;
+
+/// ★ ROUND_49（用户"AI 智商还是很低，没办法陪人玩"实锤）：**暗棋胜机项**。
+///   原文（ruleflip）唯一胜法 = 「工兵挖3雷 + 工兵扛旗」。旧评估：
+///   ① 工兵材料只 60（最低）→ AI 把**唯一能赢的子**当消耗品送死（实测 6 局工兵送死 8 次）；
+///   ② 挖满 3 雷后无"扛旗威胁"项 → AI 从不执行胜法（实测 6 局 0 胜、扛旗 0 次、
+///      挖满 3 雷仍 70 步和棋）。
+///   修：暗棋（mode==FLIP && cfg4）下
+///   ① `WORKER_K` 每存活工兵 = 胜机价值（工兵 ≠ 材料 60，是唯一胜法载体）；
+///   ② `FLAG_THREAT_K` 挖满 3 雷后工兵越接近敌旗胜机越高（主导材料，逼 AI 行军扛旗）。
+///   （设计参数，原文未定义；量纲 = 材料分，受 MATE 上界约束。）
+///   ★ ROUND_49 调幅：旧 WORKER_K=100/FLAG_THREAT_K=220 过度主导评估 → AI 全押胜棋路径、
+///   忽视炸弹进营/防御，实测 lvl3 vs lvl1 由 14-0 退到 0胜1负、炸弹营内 83.9%→42.4%。
+///   调低到"足以保存工兵/鼓励扛旗，但不压过防御与炸弹进营"。
+const WORKER_K: i32 = 70;
+/// ★ ROUND_49 调幅（非线性格位）：旧线性 `(HUNT_MAX_DIST - best) * K` 把威胁**摊平**到全盘——
+///   工兵距旗 8 格仍得 640 分，但 AI 看不到"长途奔袭扛旗"（depth4 极限），
+///   只见"走一步距旗反而更远"（被己方子卡住）→ 工兵原地打转/挖完雷后搁浅（seed201 实测：
+///   挖满 3 雷后工兵被己方司令/师长卡在 (1,2)，38 步未动）。
+///   改**陡峭格位**：距旗 1 格（几乎必杀）给近胜分、2 格明确胜机、3 格方向，4 格以上才用
+///   线性轻引。这样 AI **只在工兵接近敌旗时全力投入**，不会因远端轻引牺牲防御/炸弹进营。
+const FLAG_THREAT_DIST1: i32 = 1500; // 距旗 1 格：下一手扛旗（ai_score 旗=5000，此处是"接近"驱动）
+const FLAG_THREAT_DIST2: i32 = 600; // 距旗 2 格：明确胜机，驱动推进
+const FLAG_THREAT_DIST3: i32 = 250; // 距旗 3 格：胜机方向
+
+/// 某方已翻明存活的工兵数（未翻暗子不算——公开信息外；旗/雷/它子不计）。
+fn count_workers(st: &State, side: crate::state::Side) -> i32 {
+    st.cells
+        .iter()
+        .filter(|c| {
+            !c.is_empty() && c.revealed && c.side == side
+                && rank_of(c).0 as i32 == RANK_WORKER.0 as i32
+        })
+        .count() as i32
+}
+
+/// 暗棋工兵胜机（我方存活工兵数 − 敌方存活工兵数，× WORKER_K）。
+fn worker_win_pressure(st: &State, me: crate::state::Side) -> i32 {
+    let opp = me.opposite();
+    WORKER_K * (count_workers(st, me) - count_workers(st, opp))
+}
+
+/// 挖满 3 雷后的"扛旗威胁"（我方 − 敌方）。工兵离敌旗越近，胜机越高。
+fn flag_win_threat(st: &State, me: crate::state::Side) -> i32 {
+    let opp = me.opposite();
+    flag_threat_of(st, me) - flag_threat_of(st, opp)
+}
+
+fn flag_threat_of(st: &State, side: crate::state::Side) -> i32 {
+    if st.mines_cleared[side as usize] < 3 {
+        return 0; // 未挖满 3 雷 → 无扛旗胜法（rules.rs cfg4 门控）
+    }
+    let flag = match enemy_flag_pos(st, side) {
+        Some(f) => f,
+        None => return 0, // 敌旗未翻明 → 无已知目标
+    };
+    // ★ ROUND_49：最近存活工兵到敌旗的**BFS 路径距离**（取代旧曼哈顿）。
+    //   曼哈顿距离在"工兵被己方子卡住"时是局部极小（seed201 实测：工兵@(1,2) 距旗 8 格，
+    //   被己方司令/师长卡住，所有方向都增加曼哈顿距离 → 工兵原地打转 38 步）。
+    //   BFS 从旗向外扩展（公路一步 + 行营斜线），己方非工兵阻挡、空格/敌子可过，
+    //   返回最近工兵的**真实路径格数**；被彻底堵死 → i32::MAX → 胜机 0（无法扛旗）。
+    let d = worker_bfs_dist(st, side, flag);
+    if d == i32::MAX {
+        return 0; // 无工兵可达 → 无法执行胜法
+    }
+    // 陡峭格位：d 小（工兵近旗）→ 威胁大；d 大（绕行）→ 递减到轻引。
+    // 单调递减，且 d≥4 恒 < FLAG_THREAT_DIST3（不反向压近距）。
+    match d {
+        1 => FLAG_THREAT_DIST1,
+        2 => FLAG_THREAT_DIST2,
+        3 => FLAG_THREAT_DIST3,
+        4 => 200,
+        5 => 170,
+        6 => 140,
+        7 => 110,
+        8 => 90,
+        9 => 70,
+        // 远（≥10 格）：轻引（不压防御/炸弹进营），只让工兵"大致朝旗方向走"。
+        _ => 50,
+    }
+}
+
+/// ★ ROUND_49：工兵到敌旗的**真实路径距离**（BFS，考虑阻挡/绕行）。
+///   从旗向外做 BFS：每步 = 公路一步（4 邻 + 行营斜线）。己方**非工兵**格阻挡
+///   （工兵不能吃己方子、不能穿过）；空格可过；敌子可过（吃敌子代价忽略——
+///   BFS 是路径长度的下界，保守偏长，符合"能到就行"的威胁口径）。
+///   返回最近**己方工兵**的路径格数；无工兵可达 → i32::MAX。
+///   ★ 只做公路一步（不建模铁路滑行）：保守（铁路只会缩短路径，此处理性偏长不偏短），
+///   且正确捕获"被己方子堵死"这一真实根因（曼哈顿做不到）。
+fn worker_bfs_dist(st: &State, side: crate::state::Side, flag: (i32, i32)) -> i32 {
+    const INF: i32 = i32::MAX / 2;
+    let fi = crate::board::cell_index(flag.0 as usize, flag.1 as usize);
+    if fi >= crate::board::N_CELLS {
+        return INF;
+    }
+    let mut dist = [INF; crate::board::N_CELLS];
+    dist[fi] = 0;
+    let mut q = std::collections::VecDeque::new();
+    q.push_back(fi);
+    while let Some(cur) = q.pop_front() {
+        let d = dist[cur];
+        let cr = crate::board::cell_row(cur) as i32;
+        let cc = crate::board::cell_col(cur) as i32;
+        // 4 邻 + 行营斜线（统一用 is_road_step 判定）
+        for (dr, dc) in [
+            (-1i32, 0i32),
+            (1, 0),
+            (0, -1),
+            (0, 1),
+            (-1, -1),
+            (-1, 1),
+            (1, -1),
+            (1, 1),
+        ] {
+            let nr = cr + dr;
+            let nc = cc + dc;
+            if nr < 0 || nr >= crate::board::BOARD_ROWS as i32 || nc < 0 || nc >= crate::board::BOARD_COLS as i32 {
+                continue;
+            }
+            if !crate::board::is_road_step(cr, cc, nr, nc) {
+                continue;
+            }
+            let ni = crate::board::cell_index(nr as usize, nc as usize);
+            if dist[ni] != INF {
+                continue; // 已访问（BFS 首达即最短）
+            }
+            let c = &st.cells[ni];
+            if c.is_empty() {
+                dist[ni] = d + 1;
+                q.push_back(ni);
+            } else if c.side != side {
+                dist[ni] = d + 1; // 敌子可过（吃，代价忽略）
+                q.push_back(ni);
+            } else if rank_of(c).0 as i32 == RANK_WORKER.0 as i32 {
+                dist[ni] = d + 1; // 己方工兵 = 终点（记录，不扩展——它堵住通路）
+            }
+            // 己方非工兵 → 阻挡（不记录，不扩展）
+        }
+    }
+    // 最近己方工兵的路径距离
+    let mut best = INF;
+    for (i, c) in st.cells.iter().enumerate() {
+        if c.is_empty() || !c.revealed || c.side != side {
+            continue;
+        }
+        if rank_of(c).0 as i32 != RANK_WORKER.0 as i32 {
+            continue;
+        }
+        best = best.min(dist[i]);
+    }
+    if best >= INF {
+        i32::MAX
+    } else {
+        best
+    }
+}
 
 /// 着法排序键（升序 = 高分先搜，alpha-beta 剪枝效率关键）。
 fn order_key(st: &State, mv: &Move) -> i32 {
@@ -2138,5 +2309,37 @@ mod tests {
             plain_lay,
             "布局玩法下挖雷进度不参与评估（原文：任何棋子都能扛军旗）"
         );
+    }
+
+    // ★ ROUND_49：工兵到旗的 BFS 路径距离（取代曼哈顿）。曼哈顿在"工兵被己方子堵死"时
+    //   是局部极小（所有方向都增加距离 → 工兵原地打转）；BFS 应正确给出绕行路径长度，
+    //   被彻底堵死 → i32::MAX（胜机 0，AI 不再幻想扛旗）。
+    #[test]
+    fn worker_bfs_dist_detects_blocker() {
+        let flag = (8i32, 1i32);
+        let fi = crate::board::cell_index(8, 1);
+        // ① 开放场：蓝工兵@(5,1)，红旗@(8,1)，无阻挡 → BFS = 曼哈顿 = 3
+        let mut st = State::new();
+        st.cells[fi] = Cell { rank: Rank(12), side: SIDE_RED, revealed: true };
+        let wi = crate::board::cell_index(5, 1);
+        st.cells[wi] = Cell { rank: Rank(9), side: SIDE_BLUE, revealed: true };
+        assert_eq!(worker_bfs_dist(&st, SIDE_BLUE, flag), 3, "开放场 BFS=曼哈顿=3");
+
+        // ② 堵死：在 (6,1)/(7,1) 放蓝司令（非工兵）→ 工兵须绕 (5,0)→(6,0)→(7,0)→(8,0)→(8,1)
+        //    长度 5（>3，检测到绕行，非局部极小打转）。
+        st.cells[crate::board::cell_index(6, 1)] = Cell { rank: Rank(7), side: SIDE_BLUE, revealed: true };
+        st.cells[crate::board::cell_index(7, 1)] = Cell { rank: Rank(7), side: SIDE_BLUE, revealed: true };
+        let d2 = worker_bfs_dist(&st, SIDE_BLUE, flag);
+        assert!(d2 > 3, "被己方堵住应绕行增大（非曼哈顿局部极小）: d2={d2}");
+
+        // ③ 完全围死：旗四邻（7,1)/(9,1)/(8,0)/(8,2) 全蓝非工兵 → 工兵不可达 → MAX
+        let mut st3 = State::new();
+        st3.cells[fi] = Cell { rank: Rank(12), side: SIDE_RED, revealed: true };
+        st3.cells[wi] = Cell { rank: Rank(9), side: SIDE_BLUE, revealed: true };
+        for (r, c) in [(7i32, 1i32), (9, 1), (8, 0), (8, 2)] {
+            st3.cells[crate::board::cell_index(r as usize, c as usize)] =
+                Cell { rank: Rank(7), side: SIDE_BLUE, revealed: true };
+        }
+        assert_eq!(worker_bfs_dist(&st3, SIDE_BLUE, flag), i32::MAX, "完全围死 → 不可达");
     }
 }
