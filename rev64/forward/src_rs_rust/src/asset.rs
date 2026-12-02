@@ -292,6 +292,20 @@ pub const MOVE_ANIM_FX_MS: u32 = 320;
 /// 反馈段"有效"部分（ms）：被吃方渐缩 + 落点涟漪（SDD §3 M3 / M5）。
 pub const MOVE_ANIM_FB_MS: u32 = 120;
 
+/// ★ ROUND_51e SDD 审计补齐：走子动画**时序编排**单一真值（游戏线程与验收判据共用）。
+///
+/// 返回 `(dur_ms, feedback_at_ms)`：
+/// - `dur_ms` = 滑行时长（自适应，SDD §3 M4）；
+/// - `feedback_at_ms` = 反馈段起点（= 滑行结束时刻）→ **吃子/同归反馈延迟到此刻**
+///   （SDD §3 M3 / INV-4"滑行段与反馈段不重叠"的唯一真值来源）。
+///
+/// 此前时长公式散落在 jni.rs、延迟时刻由调用方各自拼装 → 判据无法断言二者一致
+/// （"不重叠"这条 SDD 判据因此名存实亡）。现改为**同一函数**产出，两者必然对齐。
+pub fn schedule_timing(started_ms: u64, path_len: usize) -> (u32, u64) {
+    let dur = (160u32 + 60u32 * (path_len as u32).saturating_sub(1)).clamp(160, 420);
+    (dur, started_ms + dur as u64)
+}
+
 /// 当前走子动画（游戏线程发布，渲染线程读取）。
 static MOVE_ANIM: std::sync::Mutex<Option<MoveAnim>> = std::sync::Mutex::new(None);
 
@@ -303,8 +317,10 @@ pub fn publish_move_anim(desc: MoveAnim) {
 }
 
 /// 渲染侧看到的动画视图（SDD §2 M0 → 渲染投影）。
+/// ★ ROUND_51e SDD 审计补齐：`pub` —— §4 验收判据"滑行段与反馈段不重叠"需要直接观测
+///   阶段切换（feedback 标志 + 滑行进度），此前判据只断言常量关系 = 名存实亡。
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct MoveAnimView {
+pub struct MoveAnimView {
     /// 插值后的设备行坐标（浮点 0..11）
     pub row: f32,
     /// 插值后的设备列坐标（浮点 0..4）
@@ -339,7 +355,9 @@ fn now_ms_u32() -> u32 {
 
 /// 路径插值：把总进度 p∈[0,1] 映射到路径弧长，逐段线性插值取点。
 ///   工兵绕行 → 沿铁路拐弯行走；铁路多格 → 逐格推进（不再"一下飞过去"）。
-fn path_point(path: &[usize], p: f32) -> (f32, f32) {
+/// ★ ROUND_51e SDD 审计补齐：提升为 `pub` —— §4 验收判据"插值点始终落在路径上"
+///   需要**采样若干进度**断言（此前只测了"段长为 1"，判据名义存在而实质缺失）。
+pub fn path_point(path: &[usize], p: f32) -> (f32, f32) {
     if path.is_empty() {
         return (0.0, 0.0);
     }
@@ -373,7 +391,7 @@ fn path_point(path: &[usize], p: f32) -> (f32, f32) {
 }
 
 /// 当前走子动画视图（渲染线程每帧调用）。None = 无进行中动画。
-pub(crate) fn move_anim() -> Option<MoveAnimView> {
+pub fn move_anim() -> Option<MoveAnimView> {
     let g = MOVE_ANIM.lock().ok()?;
     let a = g.as_ref()?;
     let now = now_ms_u32();

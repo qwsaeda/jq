@@ -141,10 +141,92 @@ fn anim_slide_and_feedback_do_not_overlap() {
         std::hint::black_box(MOVE_ANIM_FX_MS),
     );
     assert!(fb <= fx, "反馈有效段必须短于反馈窗口");
-    // 时长自适应（SDD M4）：1 格 160ms，每多一格 +60ms，封顶 420ms
-    let dur_of = |path_len: usize| -> u32 { (160u32 + 60u32 * (path_len as u32).saturating_sub(1)).clamp(160, 420) };
+    // 时长自适应（SDD M4）：调用**单一真值** `schedule_timing`（不在测试里重写公式——
+    // ★ 审计修正：原判据本地重写了一份时长公式 = 第二真值，公式漂移不会被发现）。
+    use junqi_rs::asset::schedule_timing;
+    let base = 1_000_000u64;
+    let dur_of = |path_len: usize| -> u32 { schedule_timing(base, path_len).0 };
     assert_eq!(dur_of(1), 160);
     assert_eq!(dur_of(2), 220);
     assert_eq!(dur_of(5), 400);
     assert_eq!(dur_of(9), 420, "长路径封顶 420ms");
+}
+
+// ══════════ ROUND_51e SDD 审计补齐（原先"判据写了但没做"的三条）══════════
+
+/// ★ 审计补齐①：SDD §4「工兵动画的插值点**始终落在路径上**（采样若干进度断言）」
+///   —— 原判据只断言"路径段长为 1"，**并未采样插值点**（名义存在、实质缺失）。
+///   现按 SDD 原文补齐：采样 21 个进度，断言每个插值点都**落在路径折线上**
+///   （到最近线段的垂距 ≈ 0）。
+#[test]
+fn anim_interpolated_point_stays_on_path_sampled() {
+    use junqi_rs::asset::path_point;
+    let path = vec![30usize, 35, 40, 45, 50, 51, 52, 53, 54];
+    let rc = |i: usize| ((i / 5) as f32, (i % 5) as f32);
+    // 点到线段的垂距（2D）
+    let dist_to_path = |p: (f32, f32)| -> f32 {
+        let mut best = f32::MAX;
+        for w in path.windows(2) {
+            let (r0, c0) = rc(w[0]);
+            let (r1, c1) = rc(w[1]);
+            let (dx, dy) = (r1 - r0, c1 - c0);
+            let len2 = dx * dx + dy * dy;
+            let t = if len2 > 0.0 {
+                (((p.0 - r0) * dx + (p.1 - c0) * dy) / len2).clamp(0.0, 1.0)
+            } else { 0.0 };
+            let (qx, qy) = (r0 + dx * t, c0 + dy * t);
+            let d = (p.0 - qx).hypot(p.1 - qy);
+            if d < best { best = d; }
+        }
+        best
+    };
+    for i in 0..=20 {
+        let p = i as f32 / 20.0;
+        let pt = path_point(&path, p);
+        let d = dist_to_path(pt);
+        assert!(d < 1e-3, "进度 {:.2} 的插值点 {:?} 偏离路径 {:.4}（应恒在路径上）", p, pt, d);
+    }
+    // 端点断言：p=0 → 首格；p=1 → 末格
+    let a = path_point(&path, 0.0);
+    let b = path_point(&path, 1.0);
+    assert!((a.0 - rc(path[0]).0).abs() < 1e-6 && (a.1 - rc(path[0]).1).abs() < 1e-6, "p=0 应在首格");
+    assert!((b.0 - rc(*path.last().unwrap()).0).abs() < 1e-6 && (b.1 - rc(*path.last().unwrap()).1).abs() < 1e-6, "p=1 应在末格");
+}
+
+/// ★ 审计补齐②：SDD §4「吃子：滑行段与反馈段**不重叠**（时间戳断言）」
+///   —— 原判据只断言常量 `FB_MS <= FX_MS`，**并未断言打点被延迟到滑行结束**（名存实亡）。
+///   现补齐两条真断言：
+///   ① 时序编排单一真值：`schedule_timing` 产出的反馈起点 == 滑行结束时刻；
+///   ② 阶段切换点实测：发布描述符后 `move_anim()` 的 `feedback` 标志恰在 dur 处分界
+///      （dur-5ms 仍在滑行 / dur+5ms 已进反馈）。
+#[test]
+fn anim_slide_and_feedback_phases_do_not_overlap() {
+    use junqi_rs::asset::{move_anim, schedule_timing};
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64).unwrap_or(0);
+    // ① 单一真值：反馈起点 = 滑行结束时刻（不重叠的充要条件）
+    for len in [1usize, 2, 5, 9] {
+        let (dur, feedback_at) = schedule_timing(now, len);
+        assert_eq!(feedback_at, now + dur as u64, "反馈起点必须恰为滑行结束时刻（len={}）", len);
+        assert!((160..=420).contains(&dur), "时长须在 [160,420]（实际 {}）", dur);
+    }
+    // ② 阶段切换实测：dur-5ms 仍在滑行，dur+5ms 已进反馈
+    let (dur, _) = schedule_timing(now, 2); // 1 格一步 → 220ms
+    let mk = |started_ms: u64| MoveAnim {
+        path: vec![30, 31],
+        mover_rank: 8,
+        mover_side: SIDE_BLUE.to_raw(),
+        victim_rank: 0,
+        victim_side: 0,
+        victim_revealed: false,
+        outcome: MoveOutcome::Move,
+        started_ms,
+        dur_ms: dur,
+    };
+    publish_move_anim(mk(now - dur as u64 + 5));
+    let v = move_anim().expect("滑行中应有动画视图");
+    assert!(!v.feedback, "滑行结束前 5ms 仍应是滑行段");
+    publish_move_anim(mk(now - dur as u64 - 5));
+    let v2 = move_anim().expect("反馈段应有动画视图");
+    assert!(v2.feedback, "滑行结束后 5ms 应进入反馈段");
 }

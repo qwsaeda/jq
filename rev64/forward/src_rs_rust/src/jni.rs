@@ -306,8 +306,11 @@ mod android_impl {
         } else {
             crate::asset::MoveOutcome::Capture
         };
-        // 时长自适应（SDD §3 M4）：1 格 160ms，每多一格 +60ms，封顶 420ms
-        let dur = (160u32 + 60u32 * (path.len() as u32).saturating_sub(1)).clamp(160, 420);
+        // ★ ROUND_51e SDD 审计补齐：时序编排改为**单一真值** `asset::schedule_timing`
+        //   （时长 + 反馈起点同源产出）→ SDD §4"滑行段与反馈段不重叠"这条判据才可被断言
+        //   （此前时长公式在 jni.rs、延迟时刻另行拼装 → 二者可漂移，判据名存实亡）。
+        let started_ms = fx_now_ms();
+        let (dur, feedback_at) = crate::asset::schedule_timing(started_ms, path.len());
         crate::asset::publish_move_anim(crate::asset::MoveAnim {
             path: path.clone(),
             mover_rank,
@@ -316,7 +319,7 @@ mod android_impl {
             victim_side,
             victim_revealed,
             outcome,
-            started_ms: fx_now_ms(),
+            started_ms,
             dur_ms: dur,
         });
         // ★ ROUND_51e 设备级诊断：动画描述符摘要（路径格数 / 时长 / 结果类型 / 移动方）
@@ -327,7 +330,7 @@ mod android_impl {
         );
         if ev.is_capture() {
             // ★ ROUND_51e（SDD INV-4）：吃子反馈**延迟到滑行结束**（at = 起点 + dur）。
-            let at = fx_now_ms() + dur as u64;
+            let at = feedback_at; // = started + dur（滑行结束时刻，与滑行段不重叠）
             fx_capture_at(to, at);
             if st.cells[to].is_empty() {
                 fx_mutual_from_at(from, at);

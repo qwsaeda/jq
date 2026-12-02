@@ -67,7 +67,7 @@ Crate `junqi_rs` v1.0.0，cdylib+rlib；Android 依赖 jni0.21/wgpu30(gles)/poll
 | **工具清单** | `rev64/tools/TOOLS.md`（唯一权威清单，逆向专用工具已删）|
 
 ## 6. 交付物 `dist/`
-- `phase_rs_rust.apk`（27MB，md5 `3afac731…`，包名 com.qwsaeda.junqirs，arm64 so `3d455f4b…`，v1+v2+v3）
+- `phase_rs_rust.apk`（27MB，md5 `6a1d9e26…`，包名 com.qwsaeda.junqirs，arm64 so `ff165ec5…`，v1+v2+v3）
 - phase0-3.apk（四阶段）、`MANIFEST.md`（57 行，哈希基准 + 真机五判据）
 
 ## 规模汇总

@@ -31,7 +31,14 @@ log(){ echo "[rebuild_rust_apk] $*"; }
 LOCK_FILE="$WORK/rebuild_rust.lock"
 if [ "${JQ_RUST_LOCKED:-}" != "1" ]; then
   mkdir -p "$WORK"
-  exec flock -w 300 "$LOCK_FILE" env JQ_RUST_LOCKED=1 bash "$0" "$@"
+  # ★ ROUND_51f 工具链 P0 根治（审计实测踩中）：原 `flock -w 300` **不带 -o** →
+  #   flock 执行的脚本体**继承锁 fd** → 脚本体启动的 **adb fork-server 继承该 fd** →
+  #   adb daemon 存活期间锁**永不释放** → 后续每次 rebuild 都在 flock 上等满 300s 失败
+  #   （实测：日志 0 行、EXIT=1；`fuser rebuild_rust.lock` → 持有者 = adb daemon）。
+  #   这正是 ROUND_35 记的那类死锁，但当时的修法（外层 self-reexec）**没挡住 fd 继承**。
+  #   正解：`flock -o`（--close）—— flock 父进程**继续持锁**，而**子进程（脚本体 → adb）不继承 fd**
+  #   → 互斥语义不变，锁随脚本退出即释放。
+  exec flock -w 300 -o "$LOCK_FILE" env JQ_RUST_LOCKED=1 bash "$0" "$@"
 fi
 log "已获构建锁（外层 flock self-reexec）"
 

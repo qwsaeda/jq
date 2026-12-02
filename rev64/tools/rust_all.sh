@@ -250,6 +250,19 @@ print(len(cols))
       GV=$(adb -s "$DEV" shell getprop jq.gametest_res 2>/dev/null | tr -d '\r')
       case "$GV" in ok:*) break;; esac
       sleep 1; done
+    # ★ ROUND_51e SDD 审计补齐（MOVE_ANIM_SDD §4 第 4 条"性能判据"此前**完全不存在**）：
+    #   **渲染循环频率**门禁——循环被节流/阻塞 = 卡顿回归（用户 2026-12-02 投诉项）。
+    #   指标 = jq.render_loop_hz（循环迭代/秒 = 渲染帧 + 跳过帧）。
+    #   ★ 指标选择的关键（审计实测踩坑）：**不能**用 jq.render_fps——它语义是"实际渲染帧/秒"，
+    #     脏帧跳过生效时（静止棋盘）天然为 2-3 → 用它做门禁会**误报**（实测 render_fps=2 而
+    #     画面完全正常）。循环频率才是"渲染线程活着且未被节流"的正确不变式。
+    #   下限依据：修复前 sleep(400ms) → 循环 2.5Hz（画面 2.5fps）；修复后 60Hz。
+    #   取 20Hz 作门禁（= 修复前的 8 倍，足够抓严重回归，又不因 CI 负载 flaky）。
+    adb_ensure
+    RLOOP=$(adb -s "$DEV" shell getprop jq.render_loop_hz 2>/dev/null | tr -d '\r')
+    awk -v r="${RLOOP:-0}" 'BEGIN{exit !(r+0 >= 20)}' \
+      && log "PASS 渲染循环频率 (render_loop_hz=$RLOOP ≥ 20)" \
+      || { log "FAIL 渲染循环频率过低 (render_loop_hz=$RLOOP < 20，渲染被节流/阻塞=卡顿回归)"; fail=1; }
     # ★ ROUND_04 D5-01 加固：必须同时有明棋 ok: 段 + 发货暗棋 |dark: 段，防"只跑明棋"假绿
     case "$GV" in
       ok:*\|dark:*) log "PASS 设备 60 局完整对局（明棋+暗棋双模式 $GV）";;

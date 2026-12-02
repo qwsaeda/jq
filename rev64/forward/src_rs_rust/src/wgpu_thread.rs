@@ -393,6 +393,12 @@ mod imp {
                 // ★ 渲染帧数（实际视觉更新/秒）+ 跳过率（idle 省电效果）
                 crate::log::setprop("jq.render_fps", &format!("{}", fps_cnt * 1000 / ws));
                 let iter = fps_cnt + skip_cnt;
+                // ★ 渲染**循环频率**（迭代/秒 = 渲染帧 + 跳过帧）——**不卡顿不变式的正确指标**：
+                //   渲染循环本身必须持续运转（否则 = 被节流/阻塞 → 画面卡死）。
+                //   对照：ROUND_51b 修复前 `sleep(400ms)` → 循环频率 2.5Hz（画面 2.5fps）；
+                //   修复后 60Hz。注意**不能用 render_fps 当此门禁**：它的语义是"实际渲染帧/秒"，
+                //   脏帧跳过生效时（静止棋盘）天然为 2-3 → 用它做门禁会误报（审计实测）。
+                crate::log::setprop("jq.render_loop_hz", &format!("{}", iter * 1000 / ws));
                 crate::log::setprop(
                     "jq.render_skip_pct",
                     &format!("{}", if iter > 0 { skip_cnt * 100 / iter } else { 0 }),
