@@ -9325,6 +9325,13 @@ clippy 0 警；android 构建（NDK aarch64）0 错 0 警 14 符号。
    刷新率调速），400ms 额外 sleep 叠加致命。**修**：改【目标间隔补时 sleep】——`FRAME_TARGET_MS=16`
    （60fps 目标），本帧耗时 <16ms 才补足剩余，present 已 vsync 阻塞（耗时 ≥16ms）则不再睡；
    `last_frame` 每帧重置。GPU 路径 ~60fps（vsync 封顶），CPU 兜底不空转烧 CPU。
+   - **帧率实测钩子**：渲染循环加 `jq.render_fps`（每秒一次 setprop，与 `jq.wgpu_state3` 同
+     诊断口径，无每帧额外 I/O）——把"结构性保证"坐实成**设备实测数值**。
+   - **设备实测（10.0.182.152:5555，MuMu 900×1600）**：修复后稳态 **27-28fps**（`wgpu_state3=
+     rendering`），较旧 2.5fps 提升 **~11 倍**。显示实测 60Hz（`dumpsys display`
+     peak-refresh-rate=60.00，active config fps=60）→ 28fps **非**显示 vsync 封顶，而是 MuMu
+     **软件 GPU 仿真**下每帧实际工作 ~36ms（工作受限，`FRAME_TARGET_MS` 补时 sleep 从不触发，
+     帧率=1000/36≈28）。真机 arm64 原生 GPU 帧工作 <16ms 时可达 vsync 60fps 上限。
 
 ### 问题①（有营不占）——根因：占营奖门控是**全局**而非逐子
 - **取证**（`tests/diag_camp.rs` 临时，已删；AI=红 level3 vs 蓝 level1，10 局模拟）：
@@ -9356,4 +9363,6 @@ clippy 0 警；android 构建（NDK aarch64）0 错 0 警 14 符号。
   占营奖弱化（IDLE 60→3）让弱子更倾向进攻；纪律指标 100%，不作硬门禁。
 - **1v1 空盘弱子不占营（仍可复现）**：终局必和局面占营奖与推进同分，IDLE=3 下 AI 选推进
   ——这是**终局合理性**（和局无差别），非中局"有营不占"；中局判据已 0%。
-- **模拟器结论不外推真机**（既有口径）：卡顿根治的帧率提升待真机 G5 验收实测。
+- **帧率实测 28fps（MuMu 仿真上限）**：设备实测 27-28fps（60Hz 显示），残差 = MuMu 软件 GPU
+  每帧工作 ~36ms（工作受限，非代码瓶颈）；真机 arm64 原生 GPU 预期更高。模拟器结论不外推真机
+  （既有口径）——真机帧率待真机验收实测。

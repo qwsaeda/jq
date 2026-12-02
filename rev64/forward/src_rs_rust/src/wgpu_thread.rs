@@ -214,6 +214,9 @@ mod imp {
         //   GPU 路径 ~60fps（vsync 封顶），CPU 兜底路径也不空转烧 CPU。
         const FRAME_TARGET_MS: u64 = 16; // 60fps 目标（vsync 封顶，实际显示刷新率）
         let mut last_frame = std::time::Instant::now();
+        // ★ ROUND_51b 帧率实测钩子状态（见循环内发布 jq.render_fps）
+        let mut fps_cnt: u64 = 0;
+        let mut fps_window = std::time::Instant::now();
         loop {
             if STOP.load(Ordering::SeqCst) { break; }
             // ★ JNI 异常安全：本线程 attach JVM 后长期运行，上一帧若某次 JNI 调用抛异常
@@ -300,6 +303,16 @@ mod imp {
                     .unwrap_or("?");
                 crate::log::setprop("jq.err", &msg.chars().take(40).collect::<String>());
                 crate::log::setprop("jq.wgpu_state3", "frame_panic"); break;
+            }
+            // ★ ROUND_51b 帧率实测钩子：每帧计数，每秒发布 jq.render_fps——把"60fps 目标补时
+            //   sleep 结构性保证"坐实成**设备实测数值**（同 jq.wgpu_state3 的诊断 setprop 口径，
+            //   供 rust_all/e2e 读 getprop 验证卡顿根治，不引入每帧额外 I/O——仅每秒一次）。
+            fps_cnt += 1;
+            let ws = fps_window.elapsed().as_millis() as u64;
+            if ws >= 1000 {
+                crate::log::setprop("jq.render_fps", &format!("{}", fps_cnt * 1000 / ws));
+                fps_cnt = 0;
+                fps_window = std::time::Instant::now();
             }
             // ★ ROUND_02 D1-13 修复：第3帧不再无条件写 rendering——旧逻辑会覆盖当帧的
             //   nwdraw_err/canvas_err/surface_invalid 诊断，把失败伪装成成功（CODE_STYLE §9 静默降级）。
