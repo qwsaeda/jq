@@ -227,6 +227,18 @@ mod imp {
             let per_ns = t.elapsed().as_nanos() / 10000;
             crate::log::setprop("jq.clock_ns", &format!("{}", per_ns));
         }
+        // ★ ROUND_51c 脏帧跳过状态：上一帧已渲染的**场景签名** + 上次实际渲染时刻。
+        //   签名 = board(State) + screen + stats(EventCounter) + fx(UiFx)——覆盖全部 11 个
+        //   渲染相关 FX 原子量（UiFx 字段一一对应，见 asset.rs set_ui_fx）。
+        let mut last_board: Option<crate::state::State> = None;
+        let mut last_screen: Option<crate::ui::Screen> = None;
+        let mut last_stats: Option<crate::evt::EventCounter> = None;
+        let mut last_fx: Option<crate::asset::UiFx> = None;
+        let mut last_render_at: Option<std::time::Instant> = None;
+        let mut skip_cnt: u64 = 0;
+        // ★ 安全刷新窗口：无论签名判据是否漏判，最多 300ms 强制重绘一次
+        //   （漏判后果 = 画面最多滞后 300ms，而非永久冻结）。
+        const SKIP_REFRESH_MS: u64 = 300;
         // ★ ROUND_51b 帧率实测钩子状态（见循环内发布 jq.render_fps / jq.render_cpu_ms）
         let mut fps_cnt: u64 = 0;
         let mut cpu_us_acc: u64 = 0;
@@ -266,6 +278,29 @@ mod imp {
                     let t_snap = std::time::Instant::now();
                     let (board, screen, stats, fx) = match crate::jni::board_snapshot() { Some(b) => b, None => return };
                     snap_us_acc += t_snap.elapsed().as_micros() as u64;
+                    // ★ ROUND_51c 脏帧判定（idle 不重绘）：签名未变 + 无进行中动画 +
+                    //   距上次渲染 < 安全窗口 → 跳过本帧渲染（画面内容本就无变化，
+                    //   ANativeWindow 保留上次内容）。
+                    let now_ms = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_millis() as u32)
+                        .unwrap_or(0);
+                    let anim = crate::asset::fx_anim_active(&fx, now_ms);
+                    let changed = last_board.as_ref() != Some(&board)
+                        || last_screen != Some(screen)
+                        || last_stats.as_ref() != Some(&stats)
+                        || last_fx != Some(fx);
+                    let fresh = last_render_at.map(|t| t.elapsed().as_millis() as u64).unwrap_or(u64::MAX);
+                    if !changed && !anim && fresh < SKIP_REFRESH_MS {
+                        skip_cnt += 1;
+                        return; // 跳过本帧渲染（画面无变化）
+                    }
+                    last_board = Some(board.clone());
+                    last_screen = Some(screen);
+                    last_stats = Some(stats.clone());
+                    last_fx = Some(fx);
+                    last_render_at = Some(std::time::Instant::now());
+                    fps_cnt += 1;
                     // ★ 用户 2026-11-24：设置 UI 视觉反馈（选中高亮/吃子/翻棋动画）供 build_scene 读取
                     crate::asset::set_ui_fx(fx);
                     // ★ GPU 优先：wgpu render pass 直接按 quad 列表画棋盘/棋子/UI；
@@ -348,11 +383,16 @@ mod imp {
             //   的诊断 setprop 口径，**无每帧额外 I/O**——仅每秒一次）。
             //   jq.render_cpu_ms = 本窗口内 CPU 侧帧工作平均毫秒（与帧总耗时对比可判定
             //   "代码浪费" vs "仿真 GPU 开销"）。
-            fps_cnt += 1;
             frame_us_acc += t_loop.elapsed().as_micros() as u64;
             let ws = fps_window.elapsed().as_millis() as u64;
             if ws >= 1000 {
+                // ★ 渲染帧数（实际视觉更新/秒）+ 跳过率（idle 省电效果）
                 crate::log::setprop("jq.render_fps", &format!("{}", fps_cnt * 1000 / ws));
+                let iter = fps_cnt + skip_cnt;
+                crate::log::setprop(
+                    "jq.render_skip_pct",
+                    &format!("{}", if iter > 0 { skip_cnt * 100 / iter } else { 0 }),
+                );
                 // 原始微秒和（每窗口）+ 帧体总耗时：便于直接算各段差值定位缺口
                 crate::log::setprop("jq.cpu_us", &format!("{}", cpu_us_acc));
                 crate::log::setprop("jq.snap_us", &format!("{}", snap_us_acc));
@@ -370,6 +410,7 @@ mod imp {
                     }
                 }
                 fps_cnt = 0;
+                skip_cnt = 0;
                 cpu_us_acc = 0;
                 snap_us_acc = 0;
                 frame_us_acc = 0;

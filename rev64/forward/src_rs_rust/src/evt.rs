@@ -58,7 +58,7 @@ impl Ev {
 }
 
 /// 事件统计器（规格 §11：码分流计数 + 总计数）
-#[derive(Default)]
+#[derive(Default, PartialEq, Clone)]
 pub struct EventCounter {
     /// 7 码计数 [EV_MOVE..EV_FLIP]
     pub by_code: [u64; 7],

@@ -9454,3 +9454,68 @@ ROUND_51b 把帧率从 2.5 提到 28fps 后留下"残差 36ms 是仿真 GPU 还�
 - **未做：脏帧跳过（idle 不重绘）**：静态棋盘时每帧仍全量渲染（CPU 占用 ~100% 单核）。
   实现需"场景签名"比较，漏判 = 画面不更新（严重 bug），风险与收益需再权衡（候选后续项）。
 - **alpha 修正循环 ~1ms/帧**：为可证明等价付出的代价（已单测锁定）。
+
+## ★ ROUND_51d（2026-12-02）脏帧跳过：静态棋盘不再满速重绘（渲染线程 CPU 64% → 4%）
+
+ROUND_51c 遗留项"未做：脏帧跳过"本轮完成——**每帧全量重绘**在静态棋盘上是纯浪费
+（实测渲染线程持续 **64% CPU**）：功耗/发热，且与 AI 搜索线程抢 CPU。
+
+### 判据设计（防"画面不更新"这个灾难性 bug）
+跳过本帧渲染需**同时**满足三条：
+1. **场景签名未变**：签名 = `board(State)` + `screen` + `stats(EventCounter)` + `fx(UiFx)`。
+   签名覆盖**全部 11 个渲染相关 FX 原子量**（`UiFx` 字段与 `set_ui_fx` 一一对应：
+   FX_SEL/CAPTURE/MUTUAL_FROM/FLIP/AI_FLIP/PENDING/CAPTURE_PIECE/MOVE/SOUND×2/VOLUME）。
+2. **无进行中动画**：`asset::fx_anim_active(&fx, now_ms)` —— 窗口与渲染层**完全一致**
+   （`ui_anim` 320ms 驱动 FX_CAPTURE/MUTUAL_FROM/FLIP/AI_FLIP；`move_anim` 200ms 驱动 FX_MOVE），
+   u32 墙钟回绕语义与 `ui_anim` 的 `now.wrapping_sub(t)` 逐位一致。
+3. **安全刷新窗口**：距上次实际渲染 < 300ms。→ **即使签名判据漏判，画面最多滞后 300ms，
+   而非永久冻结**（这是本设计的安全网，也是敢上线的依据）。
+- 时间依赖源已**穷举**：`asset.rs` 渲染路径只有 `ui_anim`（行 220）与 `move_anim`（行 250）
+  两处读墙钟，无第三处 → 判据无遗漏面。
+
+### 实现
+- `UiFx` / `EventCounter` 加 `PartialEq`（+ `EventCounter: Clone`）→ 签名可比较。
+- 渲染循环：取快照后判脏；命中则 `return` 跳过本帧（**不** build_scene / 不渲染 / 不写画布；
+  ANativeWindow 保留上次内容 = 画面不变）。
+- 指标：`jq.render_fps` 改为**实际渲染帧/秒**（视觉更新率）+ 新增 `jq.render_skip_pct`（跳过率）。
+
+### 单测（判据本身必须可测）
+`asset::dirty_frame_tests` **4/4 PASS**：
+① `fx_anim_active_detects_capture_window`（窗口内 100/319ms 判活动；窗口外 321/5000ms 不判）
+② `fx_anim_active_ignores_unset_fx`（全零 FX 不构成动画，否则退化为全量渲染）
+③ `fx_anim_active_move_window`（走子动画 200ms 窗口独立于 320ms）
+④ `fx_anim_active_handles_u32_wraparound`（u32 回绕语义与 `ui_anim` 逐位一致：
+回绕前 51ms 的事件仍在窗口内 → 必须重绘）
+- ★ 一次**断言写反**的复盘：初版把"回绕前 51ms 事件"断言为"不活动"，实测 FAIL →
+  复核发现 **wrapping 差 = 151ms（真实间隔 51ms）→ 判活动才是正确语义** → 修正断言（非改实现）。
+  教训：跨模块复用同一时间语义时，先对齐语义再写断言。
+
+### 设备实测（10.0.182.152:5555，MuMu 900×1600）
+| 场景 | 渲染线程 CPU | render_fps | skip_pct |
+|---|---|---|---|
+| 空闲（菜单静态，修复前） | **64%** | 35（全量重绘） | 0% |
+| 空闲（菜单静态，修复后） | **4.0%** | 2（= 300ms 安全刷新） | 94% |
+| 对局中（棋盘静态等玩家） | 4% | 2-3 | 92-94% |
+| 有交互（点击/走子/动画） | — | 恢复满帧 | 0% |
+
+### ★ 决定性验证（像素差，不是"属性没报错"）
+- **点击前 vs 点击后**：像素变化 **30.34%** → 事件发生时画面**确实更新**（脏帧判据无漏判）。
+- **点击后 vs +3s**：像素变化 **0.00%** → 静止时**零冗余重绘**（无抖动、无多余帧）。
+- 权威回归：`rust_all.sh --device` 五判据 **全 PASS**（含 60 局 AI 对弈明/暗双模式、
+  走子/悔棋/终局/重进/切后台回前台/6 钩子/0 Fatal）+ `e2e_touch_check.sh` **全 PASS**
+  （暗棋单击即翻 / 切明棋 / 重进）+ **G0–G7 全流程 PASS**。
+
+### 验证
+- **239 测试全绿**（184 lib，含新增 4 条脏帧判据断言 + 2 条 blit 等价断言 + 20 ai_behavior
+  + 3 ai_flip_probe + 7 ai_intelligence + 7 ai_rules + 7 ai_behavior_probe + 7 rules + 1 ui
+  + 2 board_conservation + 8 等）；clippy `--all-targets` 0 警；android 交叉编译 0 错 0 警；
+  arm64 so `nm -D` **14** 个 `Java_com_qwsaeda_App_*` 符号全中。
+
+### 诚实边界（ROUND_51d）
+- **`jq.render_fps` 语义已变** = 实际视觉更新/秒（空闲 2-3，不是"卡顿"而是"无变化不重绘"）；
+  判读须配合 `jq.render_skip_pct`（94% = 空闲省电生效）。旧口径（帧率=循环速率）不再适用。
+- **300ms 安全窗口** = 漏判时的最坏画面滞后（非零）；若将来新增"时间驱动但不在 UiFx 里"的
+  渲染源，须同步扩 `fx_anim_active`，否则该动画会被跳过（**扩展点风险，已在代码注释标注**）。
+- **只对静态场景省电**：对局中 AI 连续走子 → 签名持续变化 → 满帧渲染（35fps）不变；
+  收益集中在**菜单/等待玩家/弹窗**等静态时段。
+- 模拟器 35fps ≠ 真机帧率（沿用 ROUND_51c 口径，未变）。

@@ -75,7 +75,7 @@ pub(crate) enum Tex {
 
 /// ★ 用户 2026-11-24 质问"选中棋子没有选中效果/吃子没动画"：UI 视觉反馈状态。
 ///   由 jni.rs 帧快照构造，渲染层据此画选中高亮框 + 吃子闪烁动画。
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct UiFx {
     /// 当前选中格（Ui::selected 的渲染快照），None=无选中
     pub sel: Option<usize>,
@@ -256,6 +256,31 @@ fn move_anim() -> Option<(usize, usize, f32)> {
     let p = dt as f32 / MOVE_ANIM_MS as f32; // 0→1 线性
     let e = 1.0 - (1.0 - p) * (1.0 - p); // ease-out-quad
     Some((from, to, e))
+}
+
+/// ★ ROUND_51c：当前是否有**进行中**的动画（渲染结果随墙钟变化 → 必须重绘）。
+///
+/// 时间窗口与渲染层**完全一致**（不另立标准）：
+/// - `ui_anim` 窗口 320ms（驱动 FX_CAPTURE / FX_MUTUAL_FROM / FX_FLIP / FX_AI_FLIP）
+/// - `move_anim` 窗口 MOVE_ANIM_MS=200ms（驱动 FX_MOVE）
+///
+/// `now_ms` 为 u32 墙钟毫秒（与 `ui_anim` 的 `now.wrapping_sub(t)` 同一空间，避免
+/// 32 位回绕与 64 位 epoch 混算）。`t == 0` = 该 FX 从未发生 → 不构成动画。
+/// 墙钟回绕/倒退时 `wrapping_sub` 得大值 → 判为"无动画"，方向安全（宁可多渲染）。
+#[allow(dead_code)] // 桌面构建不调用（android 渲染循环 + 单测用）
+pub(crate) fn fx_anim_active(fx: &UiFx, now_ms: u32) -> bool {
+    const UI_ANIM_WINDOW_MS: u32 = 320;
+    let near = |t: u64, w: u32| {
+        if t == 0 {
+            return false;
+        }
+        now_ms.wrapping_sub(t as u32) < w
+    };
+    near(fx.capture_ms, UI_ANIM_WINDOW_MS)
+        || near(fx.mutual_from_ms, UI_ANIM_WINDOW_MS)
+        || near(fx.flip_ms, UI_ANIM_WINDOW_MS)
+        || near(fx.ai_flip_ms, UI_ANIM_WINDOW_MS)
+        || near(fx.move_ms, MOVE_ANIM_MS)
 }
 
 /// 绘制目标抽象：CPU 像素合成器 / GPU quad 收集器都实现它。
@@ -1454,3 +1479,53 @@ mod ui_fx_tests {
 
 }
 
+
+#[cfg(test)]
+mod dirty_frame_tests {
+    use super::{fx_anim_active, UiFx, MOVE_ANIM_MS};
+
+    fn fx_at(ms: u64) -> UiFx {
+        UiFx { capture_ms: ms, ..Default::default() }
+    }
+
+    /// ★ ROUND_51c 脏帧判据单测：动画窗口内必须判"活动"（→ 必须重绘）。
+    #[test]
+    fn fx_anim_active_detects_capture_window() {
+        let now = 1_000_000u32;
+        // 窗口内（ui_anim 320ms）
+        assert!(fx_anim_active(&fx_at(now as u64 - 100), now), "窗口内必须重绘");
+        assert!(fx_anim_active(&fx_at(now as u64 - 319), now), "窗口边界内必须重绘");
+        // 窗口外
+        assert!(!fx_anim_active(&fx_at(now as u64 - 321), now), "窗口外不应重绘");
+        assert!(!fx_anim_active(&fx_at(now as u64 - 5_000), now), "久远事件不应重绘");
+    }
+
+    /// 未发生（ms=0）的 FX 不构成动画（否则每帧都判活动 → 退化为全量渲染）。
+    #[test]
+    fn fx_anim_active_ignores_unset_fx() {
+        let now = 1_000_000u32;
+        assert!(!fx_anim_active(&UiFx::default(), now), "全零 FX 不构成动画");
+    }
+
+    /// 走子滑行动效窗口（MOVE_ANIM_MS=200ms）独立于 320ms 窗口。
+    #[test]
+    fn fx_anim_active_move_window() {
+        let now = 1_000_000u32;
+        let fx = UiFx { move_ms: now as u64 - (MOVE_ANIM_MS as u64 - 1), ..Default::default() };
+        assert!(fx_anim_active(&fx, now), "走子动画窗口内必须重绘");
+        let fx2 = UiFx { move_ms: now as u64 - MOVE_ANIM_MS as u64, ..Default::default() };
+        assert!(!fx_anim_active(&fx2, now), "走子动画窗口外不应重绘");
+    }
+
+    /// 32 位墙钟回绕：语义必须与 `ui_anim` 的 `now.wrapping_sub(t)` **完全一致**。
+    ///   回绕前 51ms 的事件（t = MAX-50，now = 100）→ wrapping 差 = 151ms → 窗口内 → 活动
+    ///   （真实间隔就是 51ms，判活动是**正确**的）；回绕前 10 秒的事件 → 差 10000ms → 不活动。
+    #[test]
+    fn fx_anim_active_handles_u32_wraparound() {
+        let now = 100u32; // 墙钟刚回绕
+        let recent = UiFx { capture_ms: (u32::MAX - 50) as u64, ..Default::default() };
+        assert!(fx_anim_active(&recent, now), "回绕前 51ms 的事件仍在窗口内 → 必须重绘");
+        let old = UiFx { capture_ms: (now.wrapping_sub(10_000)) as u64, ..Default::default() };
+        assert!(!fx_anim_active(&old, now), "回绕前 10 秒的事件 → 不活动");
+    }
+}
