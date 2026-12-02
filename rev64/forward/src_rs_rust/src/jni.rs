@@ -243,17 +243,18 @@ mod android_impl {
     fn ai_force_due() {
         G_AI_DUE_MS.store(fx_now_ms(), std::sync::atomic::Ordering::Release);
     }
-    /// 吃子/走子动画打点（落点 cell）；翻棋动画打点（翻的格）
+    /// ★ ROUND_51e（SDD §3 M3 / INV-4）：吃子反馈**延迟到滑行结束**才打点——
+    ///   玩家先看到"冲过去"，再看到"吃掉了"（因果可读），不再是两者并行。
     #[inline]
-    fn fx_capture(cell: usize) {
+    fn fx_capture_at(cell: usize, ms: u64) {
         // ★ ROUND_26 D1-01：单次打包写（cell+ms 配对原子），消除"新 cell 旧 ms"撕裂
-        G_FX_CAPTURE.store(pack_fx(cell, fx_now_ms()), std::sync::atomic::Ordering::Release);
+        G_FX_CAPTURE.store(pack_fx(cell, ms), std::sync::atomic::Ordering::Release);
     }
-    /// 同归起点格反馈：炸弹同归 / 同级互杀时，起点格与落点格一起清空。
+    /// ★ ROUND_51e：同归起点格反馈的**延迟**版本（与吃子反馈同时刻）。
     /// 判据由调用方给：吃子后落点格为空 ⟺ 同归（见 is_capture 注释与 rules.rs 逐分支）。
     #[inline]
-    fn fx_mutual_from(cell: usize) {
-        G_FX_MUTUAL_FROM.store(pack_fx(cell, fx_now_ms()), std::sync::atomic::Ordering::Release);
+    fn fx_mutual_from_at(cell: usize, ms: u64) {
+        G_FX_MUTUAL_FROM.store(pack_fx(cell, ms), std::sync::atomic::Ordering::Release);
     }
     #[inline]
     fn fx_flip(cell: usize) {
@@ -281,10 +282,55 @@ mod android_impl {
         // ★ ROUND_50 走子滑行动效：**所有**走子（空移/推进/吃子）都打 from→to 滑行点。
         //   旧版只在吃子打点，空移无动效 → 棋子瞬移（最大视觉缺口）。
         fx_move(from, to);
+        // ★ ROUND_51e（`docs_rs/MOVE_ANIM_SDD.md` §2 M0）：发布**动画语义描述符**
+        //   （路径 / 移动方身份 / 被吃方身份 / 结果类型 / 时长），渲染层据此播放。
+        //   描述符用**动作前**状态（before）构造 → 同归时落点格为空也能取到移动方身份。
+        let path = crate::rules::move_path(before, from, to).unwrap_or_else(|| vec![from, to]);
+        let mover = &before.cells[from];
+        let mover_rank = crate::state::rank_of(mover).0;
+        let mover_side = mover.side.to_raw();
+        let victim = &before.cells[to];
+        let has_victim = !victim.is_empty();
+        let victim_rank = if has_victim { crate::state::rank_of(victim).0 } else { 0 };
+        let victim_side = victim.side.to_raw();
+        let victim_revealed = has_victim && victim.revealed;
+        // 结果类型（INV-3：由事件 + 落点是否为空显式判定，不靠推断）
+        let outcome = if matches!(ev, crate::state::Ev::Mine) {
+            crate::asset::MoveOutcome::Mine
+        } else if !ev.is_capture() {
+            crate::asset::MoveOutcome::Move
+        } else if st.cells[to].is_empty() {
+            crate::asset::MoveOutcome::Mutual // 同归：落点格也空了
+        } else if matches!(ev, crate::state::Ev::Flag) {
+            crate::asset::MoveOutcome::Flag
+        } else {
+            crate::asset::MoveOutcome::Capture
+        };
+        // 时长自适应（SDD §3 M4）：1 格 160ms，每多一格 +60ms，封顶 420ms
+        let dur = (160u32 + 60u32 * (path.len() as u32).saturating_sub(1)).clamp(160, 420);
+        crate::asset::publish_move_anim(crate::asset::MoveAnim {
+            path: path.clone(),
+            mover_rank,
+            mover_side,
+            victim_rank,
+            victim_side,
+            victim_revealed,
+            outcome,
+            started_ms: fx_now_ms(),
+            dur_ms: dur,
+        });
+        // ★ ROUND_51e 设备级诊断：动画描述符摘要（路径格数 / 时长 / 结果类型 / 移动方）
+        //   → 真机可读 getprop 验证"动画确实按规则路径播放"（不必只靠桌面胶片图）。
+        crate::log::setprop(
+            "jq.move_anim",
+            &format!("len={} dur={} out={:?} mover={}", path.len(), dur, outcome, mover_rank),
+        );
         if ev.is_capture() {
-            fx_capture(to);
+            // ★ ROUND_51e（SDD INV-4）：吃子反馈**延迟到滑行结束**（at = 起点 + dur）。
+            let at = fx_now_ms() + dur as u64;
+            fx_capture_at(to, at);
             if st.cells[to].is_empty() {
-                fx_mutual_from(from);
+                fx_mutual_from_at(from, at);
             }
             // ★ 被吃子揭示：防守方（before.cells[to]）被消灭时（Eat/Bomb/Flag，非 Dead——
             //   Dead 时防守方存活），若它原本是背面（暗棋未翻），揭示它正面。

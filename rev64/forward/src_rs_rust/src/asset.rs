@@ -152,6 +152,7 @@ fn pack_move(from: usize, to: usize, ms: u64) -> u64 {
     ((ms & 0xFFFF_FFFF) << 32) | (((to as u64) & 0x3F) << 6) | (from as u64 & 0x3F)
 }
 #[inline]
+#[allow(dead_code)] // 遗留 FX_MOVE 通道（UiFx.move_ms 诊断）+ 单测用；动画本体已走描述符
 fn unpack_move(v: u64) -> (Option<usize>, Option<usize>, u64) {
     let from = (v & 0x3F) as usize;
     let to = ((v >> 6) & 0x3F) as usize;
@@ -239,23 +240,179 @@ fn capture_piece_at(cell: usize) -> Option<(u8, u8)> {
 ///   BGA 建议 ≤0.5s；Pico-8 chess 实证"过快迟钝、过慢拖沓"——200ms 为"快而不跳"。
 ///   ease-out-quad（起步快收尾缓）。必须 < AI_REPLY_DELAY_MS(500)，玩家看清落位再等 AI。
 pub(crate) const MOVE_ANIM_MS: u32 = 200;
-/// 走子滑行动效：返回 (from, to, ease 进度 0..1)，None = 无进行中的走子动画。
-///   ease-out-quad：起步快、收尾缓（军事棋无过冲，过冲显轻浮）。
+
+// ══════════════════════════════════════════════════════════════════
+// ★ ROUND_51e 移动动画语义模型（`docs_rs/MOVE_ANIM_SDD.md` §2 M0）
+//   旧实现 = "两点直线插值"(from→to) + 身份从落点格反查 → 三处实锤缺陷：
+//   ① 工兵斜穿整个棋盘（规则要求沿铁路绕行）；② 同归时落点格为空 → 移动子**不画**；
+//   ③ 吃子动画与滑行并行。新模型 = (路径, 移动方身份, 结果类型, 时序) 四要素。
+// ══════════════════════════════════════════════════════════════════
+
+/// 走子结果类型（SDD §3 M3）：决定反馈段表现，**不由"落点格空不空"推断**（INV-3）。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MoveOutcome {
+    /// 空移 / 推进
+    Move,
+    /// 大压小吃子
+    Capture,
+    /// 同级互杀 / 炸弹同归（双方消失）
+    Mutual,
+    /// 扛旗
+    Flag,
+    /// 工兵挖雷
+    Mine,
+}
+
+/// 走子动画描述符（SDD §2 M0 四要素）。由**动作前**状态构造（游戏线程）。
+#[derive(Clone, Debug)]
+pub struct MoveAnim {
+    /// 实际路径（含 from/to），与规则层合法性判定**同源**（INV-1）。
+    pub path: Vec<usize>,
+    /// 移动方身份（rank 1..=12；0 = 无效）
+    pub mover_rank: u8,
+    /// 移动方阵营（0=蓝 1=红）
+    pub mover_side: u8,
+    /// 被吃方 rank（无被吃方时 0）
+    pub victim_rank: u8,
+    /// 被吃方阵营
+    pub victim_side: u8,
+    /// 被吃方原本已翻明（暗棋未翻 → 走既有 FX_CAPTURE_PIECE 揭示通道，不重复画）
+    pub victim_revealed: bool,
+    /// 结果类型
+    pub outcome: MoveOutcome,
+    /// 起始时刻（绝对 ms）
+    pub started_ms: u64,
+    /// 滑行时长（自适应，SDD §3 M4）
+    pub dur_ms: u32,
+}
+
+/// 滑行段结束后的反馈窗口总长（ms）：对齐既有吃子光圈窗口（320ms），
+/// 保证脏帧判据（fx_anim_active）覆盖"光圈已打点但尚未播完"的区间。
+pub const MOVE_ANIM_FX_MS: u32 = 320;
+/// 反馈段"有效"部分（ms）：被吃方渐缩 + 落点涟漪（SDD §3 M3 / M5）。
+pub const MOVE_ANIM_FB_MS: u32 = 120;
+
+/// 当前走子动画（游戏线程发布，渲染线程读取）。
+static MOVE_ANIM: std::sync::Mutex<Option<MoveAnim>> = std::sync::Mutex::new(None);
+
+/// 发布走子动画描述符（游戏线程在走子成功后调用）。
+pub fn publish_move_anim(desc: MoveAnim) {
+    if let Ok(mut g) = MOVE_ANIM.lock() {
+        *g = Some(desc);
+    }
+}
+
+/// 渲染侧看到的动画视图（SDD §2 M0 → 渲染投影）。
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct MoveAnimView {
+    /// 插值后的设备行坐标（浮点 0..11）
+    pub row: f32,
+    /// 插值后的设备列坐标（浮点 0..4）
+    pub col: f32,
+    /// 落点格（路径终点）
+    pub to_cell: usize,
+    /// 移动方 rank（0 = 无效）
+    pub mover_rank: u8,
+    /// 移动方阵营
+    pub mover_side: u8,
+    /// 被吃方 rank（0 = 无）
+    pub victim_rank: u8,
+    /// 被吃方阵营
+    pub victim_side: u8,
+    /// 被吃方原本已翻明
+    pub victim_revealed: bool,
+    /// 结果类型
+    pub outcome: MoveOutcome,
+    /// 是否已进入反馈段（滑行结束）
+    pub feedback: bool,
+    /// 反馈段进度 0..1（滑行中为 0）
+    pub feedback_p: f32,
+}
+
 #[inline]
-fn move_anim() -> Option<(usize, usize, f32)> {
-    use std::sync::atomic::Ordering::Relaxed;
-    let v = FX_MOVE.load(Relaxed);
-    let (from, to, t) = unpack_move(v);
-    let (from, to) = (from?, to?);
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u32).unwrap_or(t as u32);
-    let dt = now.wrapping_sub(t as u32);
-    if dt >= MOVE_ANIM_MS {
+fn now_ms_u32() -> u32 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u32)
+        .unwrap_or(0)
+}
+
+/// 路径插值：把总进度 p∈[0,1] 映射到路径弧长，逐段线性插值取点。
+///   工兵绕行 → 沿铁路拐弯行走；铁路多格 → 逐格推进（不再"一下飞过去"）。
+fn path_point(path: &[usize], p: f32) -> (f32, f32) {
+    if path.is_empty() {
+        return (0.0, 0.0);
+    }
+    if path.len() == 1 {
+        return ((path[0] / 5) as f32, (path[0] % 5) as f32);
+    }
+    let rc = |i: usize| ((i / 5) as f32, (i % 5) as f32);
+    let mut total = 0.0f32;
+    for w in path.windows(2) {
+        let (r0, c0) = rc(w[0]);
+        let (r1, c1) = rc(w[1]);
+        total += (r1 - r0).hypot(c1 - c0);
+    }
+    if total <= 0.0 {
+        let (r, c) = rc(path[0]);
+        return (r, c);
+    }
+    let target = p.clamp(0.0, 1.0) * total;
+    let mut acc = 0.0f32;
+    for w in path.windows(2) {
+        let (r0, c0) = rc(w[0]);
+        let (r1, c1) = rc(w[1]);
+        let d = (r1 - r0).hypot(c1 - c0);
+        if target <= acc + d {
+            let t = if d > 0.0 { (target - acc) / d } else { 0.0 };
+            return (r0 + (r1 - r0) * t, c0 + (c1 - c0) * t);
+        }
+        acc += d;
+    }
+    rc(path[path.len() - 1])
+}
+
+/// 当前走子动画视图（渲染线程每帧调用）。None = 无进行中动画。
+pub(crate) fn move_anim() -> Option<MoveAnimView> {
+    let g = MOVE_ANIM.lock().ok()?;
+    let a = g.as_ref()?;
+    let now = now_ms_u32();
+    let dt = now.wrapping_sub(a.started_ms as u32);
+    if dt >= a.dur_ms + MOVE_ANIM_FX_MS {
         return None;
     }
-    let p = dt as f32 / MOVE_ANIM_MS as f32; // 0→1 线性
-    let e = 1.0 - (1.0 - p) * (1.0 - p); // ease-out-quad
-    Some((from, to, e))
+    let (feedback, p, fp) = if dt < a.dur_ms {
+        (false, dt as f32 / a.dur_ms.max(1) as f32, 0.0)
+    } else {
+        let f = (dt - a.dur_ms) as f32 / MOVE_ANIM_FX_MS as f32;
+        (true, 1.0, f.min(1.0))
+    };
+    let (row, col) = path_point(&a.path, p);
+    Some(MoveAnimView {
+        row,
+        col,
+        to_cell: *a.path.last().unwrap_or(&0),
+        mover_rank: a.mover_rank,
+        mover_side: a.mover_side,
+        victim_rank: a.victim_rank,
+        victim_side: a.victim_side,
+        victim_revealed: a.victim_revealed,
+        outcome: a.outcome,
+        feedback,
+        feedback_p: fp,
+    })
+}
+
+/// 走子动画是否进行中（脏帧判据用，SDD 依赖此保证动画期间持续重绘）。
+#[allow(dead_code)] // 仅 android 渲染线程调用（桌面构建无 wgpu_thread）
+pub(crate) fn move_anim_active(now_ms: u32) -> bool {
+    match MOVE_ANIM.lock() {
+        Ok(g) => match g.as_ref() {
+            Some(a) => now_ms.wrapping_sub(a.started_ms as u32) < a.dur_ms + MOVE_ANIM_FX_MS,
+            None => false,
+        },
+        Err(_) => false,
+    }
 }
 
 /// ★ ROUND_51c：当前是否有**进行中**的动画（渲染结果随墙钟变化 → 必须重绘）。
@@ -729,6 +886,11 @@ mod imp {
             if image_row <= 5 { BG_ROW0_CY + image_row as f32 * BG_ROW_H }
             else { BG_ROW6_CY + (image_row - 6) as f32 * BG_ROW_H }
         };
+        // ★ ROUND_51e：浮点版行坐标（动画插值位置用）
+        let bg_row_cy_f = |image_row: f32| -> f32 {
+            if image_row <= 5.0 { BG_ROW0_CY + image_row * BG_ROW_H }
+            else { BG_ROW6_CY + (image_row - 6.0) * BG_ROW_H }
+        };
         // ★ 用户 2026-11-24 反馈"棋子无故消失"根治：旧实现只在对局/游戏内菜单/复盘画棋子，
         //   打开任何弹窗（声音设置/游戏设置/难度/新局/退出确认/统计）时棋子全部不画——
         //   棋盘线还在、棋子凭空消失，正是用户所见。原版弹窗是【覆盖在实时棋盘之上】的对话框，
@@ -739,9 +901,8 @@ mod imp {
                 // ★ ROUND_50 走子滑行动效：读一次（每帧），移动子画在 from→to 插值位置（置顶）。
                 //   from 格已空（子移出）、to 格有子（状态落位）——插值让"从哪到哪"可见，
                 //   治旧版"空移瞬移、看不出动"的最大视觉缺口。
-                let mv = if let Some((from, to, e)) = super::move_anim() {
-                    if to < st.cells.len() { Some((from, to, e)) } else { None }
-                } else { None };
+                // ★ ROUND_51e（SDD M0）：动画视图 = 路径插值位置 + 移动方身份 + 结果类型。
+                let mv = super::move_anim();
                 let (aw, ah) = match texture_rgba(Tex::PieceFront) {
                     Some((_, w, h)) => (*w, *h), None => (0, 0),
                 };
@@ -844,8 +1005,9 @@ mod imp {
                         if c.is_empty() { continue; } // 空格：动画已画，跳过棋子本体
                         // ★ ROUND_50 走子滑行动效：to 格由插值移动子置顶画（此处跳过本体，
                         //   避免"to 格一个 + 插值途中一个"双画）。
-                        if let Some((_, mt, _)) = mv {
-                            if cell_idx == mt { continue; }
+                        // ★ ROUND_51e：动画期间落点格的棋子本体跳过（移动子画在插值位置）
+                        if let Some(v) = &mv {
+                            if cell_idx == v.to_cell { continue; }
                         }
                         let cell_w = (aw / 4) as usize;
                         let cell_h = (ah / 7) as usize;
@@ -861,38 +1023,69 @@ mod imp {
                         t.piece(hidden, sc, sr, cell_w, cell_h, uv_h, cx, cy, pw, ph, base);
                     }
                 }
-                // ★ ROUND_50 走子滑行动效：插值位置画移动子（置顶；from 格已空、to 格已跳过）。
-                //   ease-out-quad 由 move_anim() 给出；同归（to 空）不画（子已消失，光环已打点）。
-                if let Some((from, to, e)) = mv {
-                    if to < st.cells.len() && !st.cells[to].is_empty() {
-                        let c = &st.cells[to];
-                        let frow = from / 5; let fcol = from % 5;
-                        let trow = to / 5; let tcol = to % 5;
-                        let (fx, fy) = vt.to_view(
-                            BG_COL0_CX + fcol as f32 * BG_COL_W,
-                            bg_row_cy(11 - frow),
-                        );
-                        let (tx, ty) = vt.to_view(
-                            BG_COL0_CX + tcol as f32 * BG_COL_W,
-                            bg_row_cy(11 - trow),
-                        );
-                        let ix = fx + (tx - fx) * e;
-                        let iy = fy + (ty - fy) * e;
-                        let ph = (BG_ROW_H * vt.s * 0.82) as usize;
-                        let pw = (BG_COL_W * vt.s * 0.59) as usize;
-                        let cell_w = (aw / 4) as usize;
-                        let cell_h = (ah / 7) as usize;
-                        let base: [u8; 3] = if c.side == crate::state::SIDE_RED { [222,132,51] } else { [82,137,179] };
-                        let hidden = st.mode == crate::state::MODE_FLIP && !c.revealed;
-                        let rank = u8::from(crate::state::rank_of(c)) as usize;
-                        let r_idx = rank.saturating_sub(1).min(11);
-                        let sc = if hidden { 0 } else { r_idx % 4 };
+                // ★ ROUND_51e 移动动画（SDD §3 M1/M2/M3/M5）：
+                //   ① 移动子沿**实际路径**插值（工兵沿铁路绕行，铁路多格逐格推进）；
+                //   ② 身份用**移动方**（mover_rank/side，来自动作前状态）→ 同归（落点格为空）
+                //      也照常画出移动子（旧实现一帧都不画 = "我的子凭空消失"）；
+                //   ③ 反馈段（滑行结束）：明棋已翻明的被吃方**渐缩**（旧实现明棋下完全
+                //      看不到被吃方）+ 落点涟漪。
+                if let Some(v) = &mv {
+                    let ph = (BG_ROW_H * vt.s * 0.82) as usize;
+                    let pw = (BG_COL_W * vt.s * 0.59) as usize;
+                    let cell_w = (aw / 4) as usize;
+                    let cell_h = (ah / 7) as usize;
+                    // 插值位置（棋盘坐标 → 视图坐标）
+                    let (ix, iy) = vt.to_view(
+                        BG_COL0_CX + v.col * BG_COL_W,
+                        bg_row_cy_f(11.0 - v.row),
+                    );
+                    // 反馈有效段进度 0..MOVE_ANIM_FB_MS → 1（由大到小）
+                    let fb_p = if v.feedback {
+                        (v.feedback_p * super::MOVE_ANIM_FX_MS as f32 / super::MOVE_ANIM_FB_MS as f32).min(1.0)
+                    } else { 0.0 };
+                    let shrink = (1.0 - fb_p).max(0.0);
+                    // ① 移动子（沿路径插值 + 移动方身份）
+                    //   ★ 同归（Mutual）反馈段：移动方**一同消失**（双方同归于尽）→ 渐缩。
+                    //     否则画面显示"我的子还站在落点格" = 同归却像单方存活（语义错）。
+                    let mover_shrink = if v.feedback && v.outcome == super::MoveOutcome::Mutual { shrink } else { 1.0 };
+                    if v.mover_rank > 0 && mover_shrink > 0.02 {
+                        let mside_red = v.mover_side == 1;
+                        let base: [u8; 3] = if mside_red { [222,132,51] } else { [82,137,179] };
+                        let r_idx = (v.mover_rank as usize).saturating_sub(1).min(11);
+                        let sc = r_idx % 4;
                         let subrow = r_idx / 4;
-                        let sr = if hidden { 6 }
-                            else if c.side == crate::state::SIDE_RED { subrow } else { 3 + subrow };
-                        let uv_h = if hidden { cell_h.saturating_sub(3) } else { cell_h };
-                        t.piece(hidden, sc, sr, cell_w, cell_h, uv_h, ix, iy, pw, ph, base);
+                        let sr = if mside_red { subrow } else { 3 + subrow };
+                        let mpw = ((pw as f32) * mover_shrink).max(2.0) as usize;
+                        let mph = ((ph as f32) * mover_shrink).max(2.0) as usize;
+                        t.piece(false, sc, sr, cell_w, cell_h, cell_h, ix, iy, mpw, mph, base);
                     }
+                    // ② 反馈段：被吃方渐缩（**画在移动子之上** → 明棋下能看清"谁被吃掉"；
+                    //   旧实现被移动子完全盖住 = 吃子过程不可见）
+                    if v.feedback && v.victim_revealed && v.victim_rank > 0 && shrink > 0.02 {
+                        let to_r = v.to_cell / 5; let to_c = v.to_cell % 5;
+                        let (vx, vy) = vt.to_view(
+                            BG_COL0_CX + to_c as f32 * BG_COL_W,
+                            bg_row_cy_f(11.0 - to_r as f32),
+                        );
+                        let vbase: [u8; 3] = if v.victim_side == 1 { [222, 132, 51] } else { [82, 137, 179] };
+                        let vr = (v.victim_rank as usize).saturating_sub(1).min(11);
+                        let vsc = vr % 4;
+                        let vsr = if v.victim_side == 1 { vr / 4 } else { 3 + vr / 4 };
+                        let vpw = ((pw as f32) * shrink).max(2.0) as usize;
+                        let vph = ((ph as f32) * shrink).max(2.0) as usize;
+                        t.piece(false, vsc, vsr, cell_w, cell_h, cell_h, vx, vy, vpw, vph, vbase);
+                        // 落点涟漪（SDD M5）：到位后一圈渐隐的浅色环
+                        let e = ((1.0 - fb_p) * 12.0).max(3.0) as usize;
+                        let ripple = [255u8, 240, 200, (shrink * 220.0) as u8];
+                        let pad = 6usize;
+                        let ex0 = (vx as usize).saturating_sub(pad); let ey0 = (vy as usize).saturating_sub(pad);
+                        let ew = pw + pad * 2; let eh = ph + pad * 2;
+                        t.fill(ex0, ey0, ew, e, ripple);
+                        t.fill(ex0, ey0 + eh - e, ew, e, ripple);
+                        t.fill(ex0, ey0, e, eh, ripple);
+                        t.fill(ex0 + ew - e, ey0, e, eh, ripple);
+                    }
+
                 }
             }
         }
@@ -1368,10 +1561,20 @@ mod ui_fx_tests {
         for _ in 0..8 {
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_millis() as u64).unwrap_or(0);
-            let anim = compose_with(UiFx {
-                move_from_cell: Some(25), move_to_cell: Some(26), move_ms: now,
-                ..Default::default()
+            // ★ ROUND_51e：动画由**描述符**驱动（路径 + 身份 + 结果 + 时长），
+            //   不再由 UiFx.move_ms 驱动 → 测试改发布描述符。
+            publish_move_anim(MoveAnim {
+                path: vec![25, 26],
+                mover_rank: 6,
+                mover_side: 0,
+                victim_rank: 0,
+                victim_side: 0,
+                victim_revealed: false,
+                outcome: MoveOutcome::Move,
+                started_ms: now,
+                dur_ms: 160,
             });
+            let anim = compose_with(UiFx::default());
             let diff = base.iter().zip(anim.iter()).filter(|(a, b)| a != b).count();
             last_diff = diff;
             if diff > 100 {

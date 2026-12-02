@@ -285,7 +285,11 @@ mod imp {
                         .duration_since(std::time::UNIX_EPOCH)
                         .map(|d| d.as_millis() as u32)
                         .unwrap_or(0);
-                    let anim = crate::asset::fx_anim_active(&fx, now_ms);
+                    // ★ ROUND_51e：走子动画窗口由**描述符**给出（自适应时长，最长 740ms），
+                    //   比 UiFx.move_ms 的固定 200ms 窗口长 → 必须并入判据，否则动画中途
+                    //   会被脏帧跳过（画面卡在半个动画）。
+                    let anim = crate::asset::fx_anim_active(&fx, now_ms)
+                        || crate::asset::move_anim_active(now_ms);
                     let changed = last_board.as_ref() != Some(&board)
                         || last_screen != Some(screen)
                         || last_stats.as_ref() != Some(&stats)
