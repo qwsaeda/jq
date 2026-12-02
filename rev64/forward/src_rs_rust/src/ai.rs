@@ -1344,9 +1344,14 @@ fn draw_pressure(st: &State) -> i32 {
 ///   +奖使其反超吃子 → 有子不吃；深搜：司令 10->15 安全吃工兵被师长占营反超）。
 ///   设计参数（原文未定义）；< 最低净吃 70。
 const ROOT_CAMP_BONUS: i32 = 7;
-/// ★ ROUND_51 规则层（SDD §2.4）：无威胁 + 无安全吃子时占营奖（先占营待敌）。
-///   量级：> 推进+advance 最大 ~50（旧 7 被压过 → "有营不先占"），< 安全吃子 70（R1 仍优先）。
-const ROOT_CAMP_BONUS_IDLE: i32 = 60;
+/// ★ ROUND_51 规则层（SDD §2.4）：无威胁 + 无净得正吃时占营奖（先占营待敌）。
+///   ★ ROUND_51b 平衡修正：旧 60 → 占营总奖 = CAMP_BONUS(60)+60 = 120，**超过未来吃子材料
+///   (60-100)** → AI 有 2-3 步吃子机会却先占营（over-camp），实测 lvl3 vs lvl1 30 局 6→1 胜
+///   （和棋 24→29，AI 过度防御）回归。改为 **3**：占营总奖 63，仍 > 空闲推进 ~50（先占营待敌
+///   有效），但 < 最低净吃 ~70（R1 吃子仍优先，不因占营放弃吃）。
+///   逐子门控（piece_has_net_capture / piece_threatened）保证：该子有吃 → 不吃营；被威胁 →
+///   逃命；无吃无威胁 → 先占营（空闲弱子）。
+const ROOT_CAMP_BONUS_IDLE: i32 = 3;
 
 /// 军棋吃子规则：`atk`（我方 rank）能否吃 `vic`（敌 rank）。
 ///   大压小：rank 数值小=强（军长 2 吃师长 3）；同级互杀；工兵(9) 吃雷/旗(11/12)；
@@ -1421,53 +1426,37 @@ fn piece_threatened(st: &State, idx: usize, me: crate::state::Side) -> bool {
     piece_threatener(st, idx, me).is_some()
 }
 
-/// ★ ROUND_51 规则层（SDD §2.1）：`me` 方是否存在**任一**已翻明子被威胁（R4 占营门控用）。
-///   无威胁（安全）时 AI 才"先占营"；有威胁则优先逃命（威胁罚已处理）。
-fn any_piece_threatened(st: &State, me: crate::state::Side) -> bool {
-    for i in 0..st.cells.len() {
-        if piece_threatened(st, i, me) {
-            return true;
-        }
+/// ★ ROUND_51b：`fi` 处我子（side `me`）是否存在**净得正**的相邻吃子候选（ai_score>30，
+///   排除同级互杀=1 / 亏吃=-300）。**逐子**门控——`root_camp_bonus` 用它对**该子**判定
+///   "该吃就吃（R1）还是先占营（R4）"，不再全局一刀切（全局在真实对局几乎恒真）。
+fn piece_has_net_capture(st: &State, fi: usize, me: crate::state::Side) -> bool {
+    let a = &st.cells[fi];
+    if a.is_empty() || !a.revealed || a.side != me {
+        return false;
     }
-    false
-}
-
-/// ★ ROUND_51 规则层（SDD §2.4）：`st.turn` 方是否存在**净得正**的吃子候选（ai_score>30，
-///   排除同级互杀=1 / 亏吃=-300）。占营奖（R4 先占营）只在**无净得正吃**时发——
-///   有得吃就该吃（R1 安全吃子/净交换优先于占营），无得吃才先占营待敌（R4）。
-///   ⚠ 比 `position_has_safe_capture`（仅安全吃子）宽：**净交换**（吃后回吃但净赚，如
-///   ROUND_48 排长吃工兵+敌排长同归于尽净 +60）也是"得吃"，不该让占营奖压过。
-fn any_net_positive_capture(st: &State) -> bool {
-    let me = st.turn;
-    for fi in 0..st.cells.len() {
-        let a = &st.cells[fi];
-        if a.is_empty() || !a.revealed || a.side != me {
-            continue;
-        }
-        let ar = rank_of(a);
-        let (fr, fc) = (crate::board::cell_row(fi) as i32, crate::board::cell_col(fi) as i32);
-        for dr in -1i32..=1 {
-            for dc in -1i32..=1 {
-                if dr == 0 && dc == 0 {
-                    continue;
-                }
-                let vr = fr + dr;
-                let vc = fc + dc;
-                if vr < 0 || vr >= crate::board::BOARD_ROWS as i32
-                    || vc < 0 || vc >= crate::board::BOARD_COLS as i32 {
-                    continue;
-                }
-                let vi = crate::board::cell_index(vr as usize, vc as usize);
-                let v = &st.cells[vi];
-                if v.is_empty() || !v.revealed || v.side == me {
-                    continue;
-                }
-                let vrk = rank_of(v);
-                if rank_can_eat(ar, vrk)
-                    && ai_score(ar.0 as i32, vrk.0 as i32, true).is_some_and(|s| s > 30)
-                {
-                    return true;
-                }
+    let ar = rank_of(a);
+    let (fr, fc) = (crate::board::cell_row(fi) as i32, crate::board::cell_col(fi) as i32);
+    for dr in -1i32..=1 {
+        for dc in -1i32..=1 {
+            if dr == 0 && dc == 0 {
+                continue;
+            }
+            let vr = fr + dr;
+            let vc = fc + dc;
+            if vr < 0 || vr >= crate::board::BOARD_ROWS as i32
+                || vc < 0 || vc >= crate::board::BOARD_COLS as i32 {
+                continue;
+            }
+            let vi = crate::board::cell_index(vr as usize, vc as usize);
+            let v = &st.cells[vi];
+            if v.is_empty() || !v.revealed || v.side == me {
+                continue;
+            }
+            let vrk = rank_of(v);
+            if rank_can_eat(ar, vrk)
+                && ai_score(ar.0 as i32, vrk.0 as i32, true).is_some_and(|s| s > 30)
+            {
+                return true;
             }
         }
     }
@@ -1485,14 +1474,17 @@ fn root_camp_bonus(st: &State, mv: &Move) -> i32 {
     }
     let (r, c) = (crate::board::cell_row(mv.to) as i32, crate::board::cell_col(mv.to) as i32);
     if crate::board::is_camp(r, c) || crate::board::is_base(r, c) {
-        // ★ ROUND_51 规则层（SDD §2.4）：净得正吃候选存在 → 占营奖不发（该吃就吃，R1>R4）。
-        if any_net_positive_capture(st) {
-            return 0;
+        // ★ ROUND_51b 逐子门控（修复"有营不占"仍 79.8%）：旧 `any_net_positive_capture` /
+        //   `any_piece_threatened` 是**全局**——真实对局几乎总有某子可吃/被威胁 → R4 占营奖
+        //   几乎从不发 → 弱子被 advance/hunt 拉走不占营。改为**只看源子**：该子自己有净得正吃
+        //   → R1（该吃就吃）；该子被威胁 → R2（逃命）；该子无吃无威胁 → R4 先占营。
+        if piece_has_net_capture(st, mv.from, st.turn) {
+            return 0; // 该子有净得正吃：吃子优先（R1 > R4）
         }
         // ★ ROUND_51：先占营（R4）只对**弱子**（rank≥4）——弱子驻安全岛待敌（"有营不先占"
         //   智残实锤）；**强子**（rank≤3）推进进攻，不因占营拖累（否则 AI 一有营就待机，
         //   进攻性尽失 → 和棋剧增，实测胜率 5/30→2/30 回归）。弱子无威胁 → 高额占营奖。
-        if src_rank >= 4 && !any_piece_threatened(st, st.turn) {
+        if src_rank >= 4 && !piece_threatened(st, mv.from, st.turn) {
             return ROOT_CAMP_BONUS_IDLE;
         }
         ROOT_CAMP_BONUS

@@ -170,7 +170,7 @@ impl Ev {
 }
 
 // ---- 单个格子 ----
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Cell {
     pub rank: Rank,     // newtype（红方已翻开存 +0xc，用 rank_of 还原）
     pub side: Side,     // 类型安全 enum（原 u8 0/1/0xFF 哨兵）
@@ -199,7 +199,7 @@ pub fn rank_of(c: &Cell) -> Rank {
 }
 
 // ---- 对局状态 ----
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct State {
     pub cells: [Cell; N_CELLS],
     /// ★ ROUND_37（W-08 / R-06 裁决）："本局移动进入过大本营"的运行时标记。

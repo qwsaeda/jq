@@ -1017,11 +1017,18 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
     /// 返回 (玩家事件, sound_on)；音效由调用方在锁外播放。
     /// `force`=true 表示玩家的输入在催办——跳过 500ms 等待，本 tick 立即应着
     /// （见 2026-11-25 用户实锤"我点的子没反应"根治）。
+    ///
+    /// ★ ROUND_51b 卡顿根治（用户"画面居然卡顿，这种游戏安卓2.2时代的"）：旧实现把
+    ///   `ai::ai_pick` 放在 `with_game`（GAME Mutex）内 → AI 搜索期间渲染线程 `board_snapshot`
+    ///   同锁阻塞 → 每步 AI 思考（实测 p90=111ms / p95=119ms / max=278ms，14.7% 着法 >100ms）
+    ///   渲染帧停顿 = 画面卡顿。改为**锁外计算**：① 短锁取快照（state+level+vs_ai）并清 due；
+    ///   ② 锁外 `ai_pick`（渲染线程自由，帧不中断）；③ 重锁验证状态未变才应用（测试钩子
+    ///   可能改状态 → 丢弃并重排，防 AI 软锁）。AI 决策用 `&State`（不可变），锁外安全。
     fn run_ai_reply(force: bool) -> (Option<crate::state::Ev>, bool) {
-        with_game(|g| {
-            let st = &mut g.state; let u = &mut g.ui; let cnt = &mut g.cnt;
+        let prep = with_game(|g| {
+            let st = &g.state; let u = &g.ui;
             if !ai::ai_enabled(st, u.vs_ai) {
-                return (None, false);
+                return None;
             }
             // ★ 真人对局节奏：玩家落子时已排 500ms due（见 OnTouch）。未到期不动手，
             //   让玩家的翻棋/吃子动画先播完 → 停顿 → AI 应着，不再同帧翻两子。
@@ -1031,23 +1038,37 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
                 let due = G_AI_DUE_MS.load(std::sync::atomic::Ordering::Acquire);
                 if due == 0 {
                     ai_schedule_reply_after(super::AI_REPLY_DELAY_MS);
-                    return (None, false);
+                    return None;
                 }
                 if !super::ai_due_reached(fx_now_ms(), due) {
-                    return (None, false);
+                    return None;
                 }
             }
             G_AI_DUE_MS.store(0, std::sync::atomic::Ordering::Release);
             crate::log::info(&format!("AI_RHYTHM ai ms={} force={}", fx_now_ms(), force));
+            Some((st.clone(), u.level, u.sound_on))
+        });
+        let Some((snap, level, sound_on)) = prep else { return (None, false); };
+        let mv = ai::ai_pick(&snap, level);
+        with_game(|g| {
+            let st = &mut g.state; let u = &mut g.ui; let cnt = &mut g.cnt;
+            // 锁外计算期间状态若被改（仅测试钩子路径可能），丢弃本步并重排防软锁
+            if &*st != &snap {
+                ai_schedule_reply_after(super::AI_REPLY_DELAY_MS);
+                return (None, false);
+            }
+            if !ai::ai_enabled(st, u.vs_ai) {
+                return (None, false);
+            }
             let mut ev_out = None;
-            if let Some(mv) = ai::ai_pick(st, u.level) {
+            if let Some(mv) = mv {
                 // ★ ROUND_45c 举一反三（同类 C 可观测性缺口）：AI 决策理由日志。
                 //   jq.ai_diag 只报搜索统计（n/q/ms/depth），不报"为什么选这步"。
                 //   本通道记录选着 + 局面特征（level/from/to/翻棋/子数），用户骂 AI
                 //   "该吃不吃"时能从设备归因（选了哪步、什么局面），而非只能构造局面猜。
                 crate::log::setprop("jq.ai_pick", &format!(
                     "lv={} f={} t={} fl={} n={}",
-                    u.level, mv.from, mv.to, u8::from(mv.is_flip),
+                    level, mv.from, mv.to, u8::from(mv.is_flip),
                     st.cells.iter().filter(|c| !c.is_empty()).count()
                 ));
                 // ★ 动作内局部快照（ROUND_24 D2-N1）：不依赖跨调用 static，
@@ -1071,7 +1092,7 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
                     inv_check(&before, st, "ai", "move");
                 }
             }
-            (ev_out, u.sound_on)
+            (ev_out, sound_on)
         })
     }
 

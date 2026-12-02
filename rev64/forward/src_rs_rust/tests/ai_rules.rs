@@ -90,12 +90,17 @@ fn bomb_surrounded_picks_least_bad() {
 
 /// R4 先占营：无威胁 + 无净得吃 + 空行营 → **弱子（连长）**进行营（不盲目推进/送死）。
 ///   （旧版 advance/pst/hunting 把子拉向前进，"有营不先占"实锤；强子推进进攻，弱子占营。）
+///   ★ ROUND_51b 修正：旧板面为 1v1 空盘（红连长 vs 蓝军长远端）——**终局必和**，占营奖
+///   与推进同分，IDLE 平衡后（3）不足以区分，测试失去代表性。改为**中局状**：红连长(6,1)
+///   相邻空红营(7,1)，蓝师长(5,2) 斜 2 格（连长**无威胁**——对角线不相邻；但前进即入蓝
+///   火力圈）→ 占营是安全最优，实选 31->36 进行营。逐子门控（piece_has_net_capture /
+///   piece_threatened）保证：该子无吃无威胁才占营（R4），被威胁则逃命（R2），有吃则吃（R1）。
 #[test]
 fn camp_first_when_idle() {
     let mut s = State::new();
     lay(&mut s);
-    mk(SIDE_RED, 6, 30, &mut s); // 红连长 (6,0)
-    mk(SIDE_BLUE, 2, 57, &mut s); // 蓝军长 (11,2) 远处（无威胁）
+    mk(SIDE_RED, 6, 31, &mut s); // 红连长 (6,1) 相邻空红行营 (7,1)=36
+    mk(SIDE_BLUE, 3, 27, &mut s); // 蓝师长 (5,2) 斜 2 格（无直接威胁，但前进即入蓝火力圈）
     let mv = ai_pick(&s, 3).unwrap();
     let (to_r, to_c) = (mv.to / 5, mv.to % 5);
     assert!(is_camp(to_r as i32, to_c as i32),

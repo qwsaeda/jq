@@ -207,6 +207,13 @@ mod imp {
         // ★ 真机优化：surfaceFrame 尺寸只在前几帧读（每帧 JNI getSurfaceFrame 在真机上会拖死渲染循环），
         //   之后用缓存真值。surface 尺寸运行时不变，无需每帧读。
         let mut cached_size: Option<(u32, u32)> = None;
+        // ★ ROUND_51b 卡顿根治：帧率目标 60fps。wgpu present = AutoVsync（present 阻塞至垂直
+        //   同步），帧本身已按刷新率调速；旧【400ms 无脑 sleep】（"wgpu 出屏达成"遗留调试节流）
+        //   把帧率压到 2.5fps → 用户"画面居然卡顿，这种游戏安卓2.2时代的"。改为【目标间隔补时
+        //   sleep】：本帧耗时 < 目标才补足剩余，present 已 vsync 阻塞（耗时 ≥ 目标）则不再睡。
+        //   GPU 路径 ~60fps（vsync 封顶），CPU 兜底路径也不空转烧 CPU。
+        const FRAME_TARGET_MS: u64 = 16; // 60fps 目标（vsync 封顶，实际显示刷新率）
+        let mut last_frame = std::time::Instant::now();
         loop {
             if STOP.load(Ordering::SeqCst) { break; }
             // ★ JNI 异常安全：本线程 attach JVM 后长期运行，上一帧若某次 JNI 调用抛异常
@@ -297,7 +304,12 @@ mod imp {
             // ★ ROUND_02 D1-13 修复：第3帧不再无条件写 rendering——旧逻辑会覆盖当帧的
             //   nwdraw_err/canvas_err/surface_invalid 诊断，把失败伪装成成功（CODE_STYLE §9 静默降级）。
             //   每帧状态已由各分支实时写入，这里只在从未写过任何状态时补一个 startup 标记。
-            std::thread::sleep(std::time::Duration::from_millis(400));
+            // ★ ROUND_51b 帧率节流：目标 60fps 补时 sleep（见循环头注释；旧 400ms 无脑 sleep 是卡顿根因）。
+            let elapsed = last_frame.elapsed().as_millis() as u64;
+            if elapsed < FRAME_TARGET_MS {
+                std::thread::sleep(std::time::Duration::from_millis(FRAME_TARGET_MS - elapsed));
+            }
+            last_frame = std::time::Instant::now();
         }
     }
 }
