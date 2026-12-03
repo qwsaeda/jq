@@ -90,3 +90,10 @@
 **修复后验证链**：`cargo test --release` **262 全绿**（+1 新判据）+ `ai_strength` ignored、
 clippy 0 警、`cargo build --target aarch64-linux-android` 0 错、`spec_trace` EXIT=0、
 `reverse_purity` EXIT=0、`adversarial_audit_pipeline --verify` EXIT=0（55/28）。
+
+## H. 强度基线重跑（确认改动无扰）
+
+`ai_strength`（`#[ignore]`，ROUND_52d 改动后重跑）：**胜11 负0 和19** 局30、
+ai_ms=220146、营内率=72.5%、炸弹吃子=13（全强子）、真暴露=6、送死=0。
+与 ROUND_52c 基线**完全一致** → quiescence 终局 MATE 改动 + MOVE_ANIM 抽取未扰动 AI 强度；
+纪律三硬门禁（不输/零送死/炸弹零弱子吃）全过。
