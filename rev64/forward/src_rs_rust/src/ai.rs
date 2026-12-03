@@ -329,17 +329,15 @@ pub fn ai_pick(st: &State, level: u8) -> Option<Move> {
         return Some(best(f, t));
     }
 
-    // 无走子 → 翻棋候选（接受 0xFF 定色归 me + 己方暗子）
-    // ★ ROUND_20 P2：删旧"军旗不可翻"排除（暗棋下军旗是背面可翻，与 can_flip 一致，
-    //   防仅剩暗军旗时 AI 无着 softlock）
+    // 无走子 → 翻棋候选
+    // ★ ROUND_52d（审计 P0，seed0 实锤）：旧版在此处加 `c.side != me && c.side != SIDE_UNKNOWN`
+    //   过滤，只翻**己方/未知**暗子——但 `rules::can_flip`（ROUND_40「任意暗子可翻」）允许翻
+    //   **敌方**暗子，且 `random_flip_layout` 预分配 side=BLUE/RED（非 UNKNOWN）→ 当 AI 唯一合法
+    //   着法是翻**敌方**暗子（己方子全卡死 + 未翻格皆敌侧）时，此过滤排除全部候选 → `ai_pick`
+    //   返 `None` → 引擎软锁（规则层 `side_stalemated=false` 说可动，AI 说无着，谁也不认）。
+    //   实锤 seed0：红方 3 个可翻格 side 全 = Blue，`can_flip` 全真，`ai_pick(Red,1)`=None。
+    //   修：与 `can_flip` 同口径（删 side 过滤），与上段翻牌路径（`rules::can_flip` 遍历）一致。
     for i in 0..N_CELLS {
-        let c = &st.cells[i];
-        if c.rank == RANK_EMPTY || c.revealed {
-            continue;
-        }
-        if c.side != me && c.side != SIDE_UNKNOWN {
-            continue;
-        }
         if rules::can_flip(st, i) {
             return Some(Move { from: i, to: i, is_flip: true });
         }
@@ -2715,6 +2713,37 @@ mod tests {
         let mut poisoned = false;
         let v = super::quiescence(&st, -MATE - 1, MATE + 1, &mut budget, &mut poisoned, 5);
         assert_eq!(v, -MATE, "终局节点：负方视角应返 -MATE（父层取负得 +MATE），实得 {}", v);
+    }
+
+    /// ★ ROUND_52d（seed0 实锤，审计 P0）：AI 唯一合法着=翻**敌方**暗子时，旧 step6 侧过滤
+    ///   （只翻己方/未知）返 None → 引擎软锁。修后与 `can_flip` 同口径（允许敌方暗子）。
+    ///   突变实验（判据真假唯一客观口径）：恢复 step6 的 `c.side != me` 过滤 → 本测试 FAIL。
+    #[test]
+    fn ai_pick_flips_enemy_cell_when_no_moves() {
+        use crate::state::MODE_FLIP;
+        let mut st = State::new();
+        st.mode = MODE_FLIP;
+        st.cfg = [1, 1, 1, 1, 1];
+        st.turn = crate::state::SIDE_RED;
+        st.stage = crate::state::Stage::Play;
+        st.winner = crate::state::Winner::None;
+        // 红军长(2)在大本营 (0,1)=cell1，enter_base[1]=true + cfg1=1 → 不可动（rules.rs:316 门控）。
+        st.cells[1] = Cell { rank: Rank(2), side: crate::state::SIDE_RED, revealed: true };
+        st.enter_base[1] = true;
+        // 蓝方暗子三邻：me_unrev（红/未知）=0 <= me_rev=1 → 跳过 step2 翻牌门，落到 step6 兜底。
+        for &i in &[0usize, 2, 6] {
+            st.cells[i] = Cell { rank: Rank(7), side: crate::state::SIDE_BLUE, revealed: false };
+        }
+        // 前提：红方唯一明子全卡死（0 合法走子）。
+        let no_move = (0..N_CELLS).all(|i| {
+            let c = &st.cells[i];
+            if c.rank == RANK_EMPTY || c.side != crate::state::SIDE_RED || !c.revealed { return true; }
+            (0..N_CELLS).all(|t| t == i || !rules::can_move(&st, i, t))
+        });
+        assert!(no_move, "前提：红方唯一明子（大本营 enter_base=1）应全卡死");
+        assert!(rules::can_flip(&st, 6), "前提：can_flip 允许敌方暗子（ROUND_40）");
+        let mv = super::ai_pick(&st, 1).expect("不应 None：有可翻敌方暗子");
+        assert!(mv.is_flip, "唯一合法着=翻敌方暗子，应返翻棋，实得 {:?}", (mv.from, mv.to, mv.is_flip));
     }
 
     /// ★ ROUND_52d（用户裁决"翻棋探索偏置"）：敌旗未翻明时翻牌带探索压力（找旗），

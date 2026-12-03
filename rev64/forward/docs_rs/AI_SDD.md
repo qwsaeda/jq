@@ -153,8 +153,22 @@ rank9 工兵=12），样例含 `(9,1)` 工兵撞司令、`(4,1)` 连长撞司令
   无位置信号可循 → 只能以**持续翻牌**对冲，不能像 ARMY_BUILD 那样建成归零。
 - **量级**（40）：弱于真实吃子（70~300，吃子还 reset 和棋计数），强于无收益空走/推进（~20）→
   有吃子让位吃子、无吃子持续探索；敌旗翻明后该项归零（`flag_threat_of` 接手定向驱动）。
-- **效果**（暗棋 10 局，lvl3 vs lvl1）：**蓝胜 5 / 红胜 0 / 和 5，扛旗 5**（修复前 0 胜 0 扛旗）。
+- **效果**（暗棋 10 局，lvl3 vs lvl1，★ ROUND_52d step6 修复后重测）：**蓝胜 6 / 红胜 0 / 和 4**，
+  （修复前 0 胜 0 扛旗；探索偏置初版 5 胜 5 和）。
 - **判据**：`ai::tests::flip_info_bonus_explore_until_flag_found`（突变删探索项 → FAIL）。
+
+### 2.7 AI 软锁 P0 修复（★ ROUND_52d，seed0 实锤）
+
+- **问题**：暗棋下 AI 唯一合法着=翻**敌方**暗子时，`ai_pick` step6 兜底加
+  `c.side != me && c.side != SIDE_UNKNOWN` 过滤（只翻己方/未知）→ 排除全部候选 → 返 `None`
+  → 引擎软锁（规则层 `side_stalemated=false` 说"可动"，AI 说"无着"，谁也不认）。
+  实锤：seed0 红方 3 个可翻格 side 全 = Blue，`can_flip` 全真，`ai_pick(Red,1)=None`，
+  对局停在 `stage=Play` 无赢家。
+- **根因**：`random_flip_layout` 预分配 side=BLUE/RED（非 UNKNOWN）→ 未翻格多为敌侧；
+  `rules::can_flip`（ROUND_40「任意暗子可翻」）允许敌侧，但 step6 过滤与 `can_flip` 不同口径。
+- **修**：step6 删 side 过滤，与 `can_flip` 同口径（允许敌方暗子）。
+- **判据**：`ai::tests::ai_pick_flips_enemy_cell_when_no_moves`（突变恢复 side 过滤 → FAIL，
+  实测 `不应 None`）。
 
 ## 3. 验收判据（★ 已达成，2026-12-02）
 
@@ -166,14 +180,15 @@ rank9 工兵=12），样例含 `(9,1)` 工兵撞司令、`(4,1)` 连长撞司令
    - E 被军长压制师长+空行营 → **逃命**（斜线脱离/进行营，不硬碰）；
    - F 炸弹+排长+空位（无营）→ **移开不撞排长**；
    - G 炸弹+师长 → 炸师长（rank≤3 值得）。
-2. **全量回归**：**263 测试全绿**（★ ROUND_52d 实测分解，`cargo test` 可复算；+1 ignored =
+2. **全量回归**：**264 测试全绿**（★ ROUND_52d 实测分解，`cargo test` 可复算；+1 ignored =
    `ai_strength` 手动强度基线）：
    197 lib + 20 ai_behavior_probe + 3 ai_flip_probe + 7 ai_intelligence + 7 ai_pick_decision_check
-   + 9 ai_rules + 1 ai_score_orig_bridge + 2 board_conservation + 9 move_anim + 8 rule_probe_bridge。
+   + 9 ai_rules + 1 ai_score_orig_bridge + 2 board_conservation + 9 move_anim + 8 rule_probe_bridge
+   + **1 ai_pick_flips_enemy_cell（P0 软锁，§2.7）**。
    时点链：ROUND_51 = 233（lib 178）→ ROUND_1/2 = 253（lib 189）→
    ROUND_52 = 256（lib 190）→ ROUND_52b = 259（lib 193）→ ROUND_52c = 261 →
-   ROUND_52d = 263（lib 197：+classify_outcome 真值表、+resolve_anim_path 降级、
-   +quiescence 终局 MATE、+flip 探索偏置判据）。
+   ROUND_52d = 264（lib 198：+classify_outcome 真值表、+resolve_anim_path 降级、
+   +quiescence 终局 MATE、+flip 探索偏置判据、+step6 软锁判据）。
    clippy `--all-targets -D warnings` 0 警。
 3. **强度/纪律**（`tests/ai_strength.rs`，`#[ignore]` 手动跑，~4 分钟 release）：
    - ★ **ROUND_52 基线重定位（2026-12-03）**：旧硬门禁 `wins >= 5` 是**胜率导向**，与"禁自杀"
@@ -199,6 +214,8 @@ rank9 工兵=12），样例含 `(9,1)` 工兵撞司令、`(4,1)` 连长撞司令
 - 铁路直线可达按**已翻子阻挡**判定（未翻暗子视作未知，不判阻塞）。
 - 搜索深度仍 depth4 硬限制（R5 胜法转换受"解卡→长途→扛旗"多步序列限制，见 ROUND_49 诚实边界）。
 - **★ ROUND_52d 暗棋探索诚实边界**：翻牌探索偏置让 AI 从"永不找旗"（W=0/5）→"找旗并赢"
-  （暗棋 10 局 5 胜 5 和），但胜率仍**信息性**（非强度指标）——暗棋布局随机、敌旗均匀无信号，
-  找旗本质是**信息增益启发式**（行为级，非机械对拍）；和棋（5/10）源于「70 步无吃子判和」+
-  探索与吃子权衡，非缺陷。`FLIP_EXPLORE_K` 为**设计参数**（无原版出处），不伪称原版依据。
+  （暗棋 10 局 6 胜 4 和），但胜率仍**信息性**（非强度指标）——暗棋布局随机、敌旗均匀无信号，
+  找旗本质是**信息增益启发式**（行为级，非机械对拍）；和棋（4/10）全部 `flag_revealed=true`
+  （旗已翻明）但 depth4 硬限制转不了（"解卡→长途→扛旗"多步序列超 horizon）→
+  「70 步无吃子判和」结构性多和，非残留找旗 bug。`FLIP_EXPLORE_K` 为**设计参数**（无原版出处），
+  不伪称原版依据。
