@@ -191,6 +191,15 @@ pub fn set_ui_fx(fx: UiFx) {
     FX_BTN_SOUND_ON.store(if fx.btn_sound_on { 1 } else { 0 }, Relaxed);
     FX_VOLUME.store(fx.volume.min(100), Relaxed);
 }
+
+/// ★ ROUND_52d 测试隔离锁：`set_ui_fx`/`publish_move_anim`/`clear_move_anim` 写**全局**
+///   FX_*/MOVE_ANIM 静态，渲染路径读它们。并行测试（cargo test 默认多线程）互相竞态——
+///   一个测试 set_ui_fx 会清掉另一个刚设的 sel/fx → 全量跑偶发 FAIL（单独跑 PASS）。
+///   所有触碰这些全局的测试须先拿此锁（串行化），彻底消除跨测试竞态。
+///   （历史先例：ui_fx_all_feedback 注释"拆多个测试并行会互相覆盖"——那是局部规避，
+///   本轮扩为**全部**全局触碰测试共享一把锁。）
+#[cfg(test)]
+pub(crate) static TEST_FX_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[inline]
 fn ui_sound_on() -> bool { FX_SOUND_ON.load(std::sync::atomic::Ordering::Relaxed) != 0 }
 #[inline]
@@ -413,8 +422,40 @@ pub struct MoveAnimView {
     pub feedback_p: f32,
 }
 
-#[inline]
+// ★ ROUND_52d flaky 根治：`last_move_hl_render_pixels_diff` 是纯像素渲染判据，但动画
+//   进度（移动子位置/高亮 alpha）依赖真实墙钟 `now_ms_u32()`——渲染耗时不可控 →
+//   dt 可能落在"移动子盖住 from 格"或"高亮已过期"两个失败区。注入确定性时钟
+//   （thread-local 覆盖，仅 test cfg 编译）→ 判据 100% 确定性，不再依赖渲染耗时。
+#[cfg(test)]
+thread_local! {
+    static TEST_NOW_OVERRIDE: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+
+/// 测试时钟守卫：持有期间 `now_ms_u32()` 返回固定值；Drop 时复位（防 panic 泄漏）。
+#[cfg(test)]
+pub(crate) struct TestNowGuard;
+#[cfg(test)]
+impl TestNowGuard {
+    pub(crate) fn set(t: u32) -> Self {
+        TEST_NOW_OVERRIDE.with(|c| c.set(Some(t)));
+        TestNowGuard
+    }
+    pub(crate) fn advance(&self, t: u32) {
+        TEST_NOW_OVERRIDE.with(|c| c.set(Some(t)));
+    }
+}
+#[cfg(test)]
+impl Drop for TestNowGuard {
+    fn drop(&mut self) {
+        TEST_NOW_OVERRIDE.with(|c| c.set(None));
+    }
+}
+
 fn now_ms_u32() -> u32 {
+    #[cfg(test)]
+    if let Some(t) = TEST_NOW_OVERRIDE.with(|c| c.get()) {
+        return t;
+    }
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u32)
@@ -1753,6 +1794,7 @@ mod ui_fx_tests {
     //   ★ 防 flaky：MOVE_ANIM_MS=200 > 450×800 渲染≈103ms，dt 在窗口内 → move_anim Some。
     #[test]
     fn move_anim_render_pixels_diff() {
+        let _l = super::TEST_FX_LOCK.lock().unwrap();
         let base = compose_with(UiFx::default());
         // ★ 防 flaky（全量并行/机器负载）：MOVE_ANIM_MS=200 是真实时钟窗口，CPU 渲染
         //   450×800 在负载下可能 >200ms → 时间戳过期 → move_anim None → diff=0 假 FAIL。
@@ -1789,6 +1831,7 @@ mod ui_fx_tests {
     //   导致全量跑时偶发 FAIL（单独跑 PASS）。顺序执行消除竞态。
     #[test]
     fn ui_fx_all_feedback() {
+        let _l = super::TEST_FX_LOCK.lock().unwrap();
         // ① 选中棋子要有选中效果
         let base = compose_with(UiFx::default());
         let cell = 0usize;
@@ -1995,6 +2038,7 @@ mod turn_highlight_tests {
 
     #[test]
     fn turn_highlight_pixel_diff() {
+        let _l = super::TEST_FX_LOCK.lock().unwrap();
         let blue_turn = render(crate::state::SIDE_BLUE);
         let red_turn = render(crate::state::SIDE_RED);
         let mut blue_brighter = 0usize;  // BLUE 行动时亮于 RED 行动时 = 蓝方棋子
@@ -2085,6 +2129,7 @@ mod last_move_hl_tests {
 
     #[test]
     fn last_move_hl_returns_from_to_with_alpha() {
+        let _l = super::TEST_FX_LOCK.lock().unwrap();
         let now = fresh_now();
         publish(now, 30, 31);
         let hl = last_move_highlight();
@@ -2096,6 +2141,7 @@ mod last_move_hl_tests {
 
     #[test]
     fn last_move_hl_none_after_window() {
+        let _l = super::TEST_FX_LOCK.lock().unwrap();
         let now = fresh_now();
         // 窗口外（>320ms 前）→ 无高亮
         publish(now.wrapping_sub(1000), 30, 31);
@@ -2121,6 +2167,7 @@ mod last_move_hl_tests {
 
     #[test]
     fn last_move_hl_render_pixels_diff() {
+        let _l = super::TEST_FX_LOCK.lock().unwrap();
         // 隔离高亮：from 格(0)在状态里置空（模拟走子后 from 已空）→ from 区域无棋子。
         //   高亮覆盖整格（0.85×0.85 ≈ 2738px）；黄色谓词（new_yellow）排除移动动画的
         //   移动子（蓝，非黄）与棋盘 bg（base 非黄）→ 纯高亮计数。
@@ -2131,16 +2178,20 @@ mod last_move_hl_tests {
         let path: Vec<usize> = vec![0, 1, 2, 3, 4, 9, 14, 19, 24];
         let far = 55usize;
         let mut ok = false;
+        // ★ ROUND_52d flaky 根治：注入确定性时钟。基线与 active 渲染均用固定 now，
+        //   active 的 dt 精确 = 120ms（dur=420 的 8 段路径上 p=0.286 → 移动子在 ~cell2.3，
+        //   已离开 from 格；120<320 → 高亮 active 且 alpha=1.0）。不再依赖渲染耗时。
+        let _g = TestNowGuard::set(100_000);
         for _ in 0..8 {
-            let now = fresh_now();
-            publish(now.wrapping_sub(1000), 0, 24); // 基线：过期走子（无高亮）
+            publish(99_000, 0, 24); // 基线：过期走子（dt=1000>320 → 无高亮/无移动子）
             let base = compose_board_rgba(450, 800, Some(&st), Screen::Game, None);
-            publish_move_anim(MoveAnim { // 测试：新鲜走子
+            publish_move_anim(MoveAnim { // 测试：新鲜走子（started=100_000）
                 path: path.clone(),
                 mover_rank: 6, mover_side: 0, victim_rank: 0, victim_side: 0,
                 victim_revealed: false, outcome: MoveOutcome::Move,
-                started_ms: now, dur_ms: 420,
+                started_ms: 100_000, dur_ms: 420,
             });
+            _g.advance(100_120); // dt=120ms：移动子已离开 from 格，高亮 active（alpha=1.0）
             let active = compose_board_rgba(450, 800, Some(&st), Screen::Game, None);
             let from_y = new_yellow(&base, &active, 450, 800, 0);   // from 空格 → 高亮黄
             let to_y = new_yellow(&base, &active, 450, 800, 24);    // to 格 → 高亮黄
@@ -2227,6 +2278,7 @@ mod legal_hint_tests {
 
     #[test]
     fn legal_move_hint_render_pixels_diff() {
+        let _l = super::TEST_FX_LOCK.lock().unwrap();
         let mut st = crate::gametest::make_default_layout();
         st.turn = crate::state::SIDE_BLUE;
         st.stage = crate::state::Stage::Play;
@@ -2295,6 +2347,7 @@ mod move_anim_stale_tests {
 ///   突变 `clear_move_anim` 置空逻辑删除 → 两者仍 Some → FAIL。
 #[test]
 fn clear_move_anim_removes_stale() {
+    let _l = super::TEST_FX_LOCK.lock().unwrap();
     let now = fresh_now();
     publish(now, 0, 24);
     assert!(move_anim().is_some(), "发布后应有动画");
@@ -2308,6 +2361,7 @@ fn clear_move_anim_removes_stale() {
 ///   突变 `reset_for_new_game` 内 clear_move_anim 调用删除 → move_anim 仍 Some → FAIL。
 #[test]
 fn restart_clears_stale_move_anim() {
+    let _l = super::TEST_FX_LOCK.lock().unwrap();
     let mut st = crate::gametest::make_default_layout();
     st.stage = crate::state::Stage::Play;
     let mut ui = crate::ui::Ui::new();
@@ -2323,6 +2377,7 @@ fn restart_clears_stale_move_anim() {
 ///   突变 `undo_with_rp` 内 clear_move_anim 调用删除 → move_anim 仍 Some → FAIL。
 #[test]
 fn undo_clears_stale_move_anim() {
+    let _l = super::TEST_FX_LOCK.lock().unwrap();
     let mut st = crate::gametest::make_default_layout();
     st.stage = crate::state::Stage::Play;
     st.winner = crate::state::Winner::None;
@@ -2342,6 +2397,7 @@ fn undo_clears_stale_move_anim() {
 /// （可能不合法/错误走子）。突变删 undo_with_rp 内 selected/pending 清空 → FAIL。
 #[test]
 fn undo_clears_stale_pending_and_selection() {
+    let _l = super::TEST_FX_LOCK.lock().unwrap();
     let mut st = crate::gametest::make_default_layout();
     st.stage = crate::state::Stage::Play;
     st.winner = crate::state::Winner::None;

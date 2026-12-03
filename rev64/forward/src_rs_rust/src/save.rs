@@ -229,6 +229,13 @@ pub fn validate_state(st: &mut State) -> bool {
     const TOTAL_MAX: i32 = 10_000;
     st.moves_since_eat = st.moves_since_eat.clamp(0, MSE_MAX);
     st.total_moves = st.total_moves.clamp(0, TOTAL_MAX);
+    // ★ ROUND_52d：stage/winner 一致性净化——winner 已决 ⟹ 终局必然已发生。
+    //   脏档（手工构造/损坏/旧版）stage=Play + winner≠None：读档后 move_legal 已拒走子
+    //   （ROUND_86 D5-01/02），但渲染仍按 stage=Play 画对局界面、AI 可能继续走——
+    //   一致性修复：stage→Over（保留胜负），防"winner 已决却像在继续下"的错乱。
+    if st.stage == Stage::Play && st.winner != Winner::None {
+        st.stage = Stage::Over;
+    }
     true
 }
 
@@ -670,8 +677,7 @@ mod save_roundtrip_tests {
         // turn 越域 → 拒读（不改调用方，函数返回 None）
         let mut parts: Vec<&str> = text.split('|').collect();
         parts[1] = "2"; // turn=2 非法
-        assert!(deserialize_state(&parts.join("|")).is_none());
-        // ★ P2 回归：越域整数 256 不得被 as u8 截断成 0 静默接受（turn/mode/cfg 同理）
+        assert!(deserialize_state(&parts.join("|")).is_none());        // ★ P2 回归：越域整数 256 不得被 as u8 截断成 0 静默接受（turn/mode/cfg 同理）
         let mut parts: Vec<&str> = text.split('|').collect();
         parts[10] = "257"; // mode=257（截断成 1 会被旧逻辑接受）
         assert!(deserialize_state(&parts.join("|")).is_none(), "mode 越域整数应拒读");
@@ -740,6 +746,26 @@ mod save_roundtrip_tests {
         let got = deserialize_state(&text).expect("合法存档应可读");
         assert!(!got.enter_base[3], "读档后 enter_base 归零（W-08：读档视为本局未移动进入）");
         assert!(crate::rules::can_move(&got, 3, 4), "读档后大本营子可正常移动（不误冻结）");
+    }
+
+    // ★ ROUND_52d：stage=Play + winner 已决 脏档一致性净化——winner 已决 ⟹ 终局必然已发生，
+    //   validate_state 修复 stage→Over（保留胜负），防"winner 已决却像在继续下"的错乱。
+    //   突变删 validate_state 内一致性净化 → stage 仍 Play → FAIL。
+    #[test]
+    fn validate_fixes_play_with_winner_decided() {
+        let mut st = make_flip_layout();
+        st.stage = Stage::Play;
+        st.winner = Winner::Blue; // 脏组合：winner 已决但 stage 仍 Play
+        let ok = validate_state(&mut st);
+        assert!(ok, "合法枚举域应通过校验");
+        assert_eq!(st.stage, Stage::Over, "winner 已决 ⟹ stage 应修复为 Over（保留胜负）");
+        assert_eq!(st.winner, Winner::Blue, "胜负应保留（不抹除）");
+        // 对照：正常 Play + winner=None 不受影响
+        let mut st2 = make_flip_layout();
+        st2.stage = Stage::Play;
+        st2.winner = Winner::None;
+        validate_state(&mut st2);
+        assert_eq!(st2.stage, Stage::Play, "正常 Play 不误改");
     }
 }
 

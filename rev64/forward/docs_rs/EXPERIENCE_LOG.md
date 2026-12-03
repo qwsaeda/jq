@@ -9919,3 +9919,59 @@ set_pending(None)（可复现定位）；② 清语义正确性由 `undo_clears_
   丢弃重排（ROUND_51b `&*st != &snap`）；AI 翻棋排期（AI_FLIP_REPLY_DELAY）同被清。
 - 重开/新局 3 入口（restart/difficulty_select/newgame_confirm）已走 reset_for_new_game
   清 selected/pending（ROUND_24），本缺口仅读档独立路径。
+
+## ★ ROUND_52d（2026-12-04）事件/状态机残留审计（stage/winner 一致性 + 测试 flaky 双根治）
+
+### 审计入口
+SUPERAGENT_SDD §5 对抗审计迭代打磨，转**事件/状态机域**：悔棋 turn/stage/winner 回滚
+（undo_restore）+ 读档 stage/winner 脏值（存档恢复边界，SPEC §8/§10）。
+
+### 发现 1：read 路径 stage/winner 不一致脏档漏检（真缺口）
+`deserialize_state` → `validate_state` 只查**枚举域**（turn/stage/mode 越域拒读、winner 非法
+判别值由 Rust enum 类型安全表达），**不查 stage/winner 交叉一致性**：`stage=Play + winner已决`
+脏档（手工构造/损坏/旧版）通过校验 → 读档后 `move_legal` 已拒走子（ROUND_86 D5-01/02），
+但渲染仍按 `stage=Play` 画对局界面、AI 可能继续走 → "winner 已决却像在继续下"错乱。
+
+**修复**：`validate_state` 追加一致性净化——`stage==Play && winner!=None ⟹ stage→Over`
+（保留胜负，不抹除）。`undo_restore` 无此缺口（`*self = snap.clone()` 全字段恢复，快照
+取自动作前合法态，不可能产生 dirty 组合；已有 `undo_restores_every_field_even_when_move_left_it_unchanged`
+判据锁定全字段覆盖）。
+
+**判据（突变可杀伤）**：`validate_fixes_play_with_winner_decided`——构造 `stage=Play+winner=Blue`
+脏组合，validate 后断言 `stage==Over`（保留 winner）；对照 `stage=Play+winner=None` 不误改。
+突变删一致性净化 → stage 仍 Play → FAIL（实锤）。
+
+### 发现 2：两个渲染判据 flaky（测试隔离，非产品 bug）
+全量跑 3 次里 1 次 FAIL，抓到两个互不相关的 flaky 根因：
+
+**2a. `last_move_hl_render_pixels_diff`（§5.4-3）——墙钟依赖 flaky**
+动画进度（移动子位置/高亮 alpha）依赖真实墙钟 `now_ms_u32()`。原实现 `now` 在**基线渲染前**
+捕获，fresh publish 用同一 `now`；若基线渲染耗时 >320ms（负载），fresh 的 `started_ms` 已
+过期 → 高亮不渲染 → from_y≤300 → 偶发 FAIL。且 dt≈0 时移动子**盖住 from 格**高亮（也致
+from_y≤300）——两个失败区夹一个 sweet spot，靠渲染耗时碰运气。
+**修复**：注入**确定性时钟**（`TestNowGuard`/thread-local `TEST_NOW_OVERRIDE`，仅 test cfg
+编译，生产零影响）→ dt 精确 =120ms（8 段路径 p=0.286，移动子已离开 from、高亮 alpha=1.0）
+→ 判据 100% 确定性，不依赖渲染耗时。突变删高亮绘制 → FAIL（实锤）。
+
+**2b. `legal_move_hint_render_pixels_diff`（§5.4-4）——全局静态竞态 flaky**
+`set_ui_fx`/`publish_move_anim`/`clear_move_anim` 写**全局** FX_*/MOVE_ANIM 静态，渲染路径读
+它们。cargo test 多线程并行 → 一个测试 set_ui_fx 清掉另一个刚设的 sel/fx → 全量跑偶发 FAIL
+（单独跑 PASS）。历史先例：`ui_fx_all_feedback` 注释"拆多个测试并行会互相覆盖"——那是局部
+规避（3 测试合并成 1 个）。
+**修复**：新增**共享测试锁** `TEST_FX_LOCK`（仅 test cfg），11 个触碰全局 FX_*/MOVE_ANIM 的
+测试统一串行化 → 跨测试竞态彻底消除。此锁是测试基础设施（非产品逻辑），无突变判据（不适用）。
+
+### 验证链（全 PASS）
+- **280 测试全绿**（279+1 新增 `validate_fixes_play_with_winner_decided`；lib 15 次+全量 3 次
+  0 失败，flaky 根除）。
+- clippy 0 警 / android 0 错 0 警 / arm64 so 14 符号。
+- `fx_clear_gate_check` PASS / ui_offline_check 6/6 / spec_trace / reverse_purity /
+  build_phases --verify-only 全 PASS。
+
+### 诚实边界
+- `validate_state` 一致性净化只处理"winner 已决 + stage=Play"→Over；反向（stage=Over +
+  winner=None，终局未定胜负）保持原样（不猜测胜负，留给引擎终局判定）。
+- flaky 修复为**测试隔离/确定性**，非产品逻辑改动——产品渲染路径（android 单线程）本就
+  无竞态、无墙钟 sweet spot 问题（生产打点在动作时、每帧渲染）。
+- `move_anim_render_pixels_diff` 保留 retry 循环（窗口 = dur+FX = 480ms，retry 8 次足够，
+  非本轮 flaky 源）；`turn_highlight_pixel_diff` 纯静态无时钟依赖（已加锁防御）。
