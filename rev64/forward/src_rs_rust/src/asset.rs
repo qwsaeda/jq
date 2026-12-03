@@ -480,6 +480,33 @@ pub(crate) fn move_anim_active(now_ms: u32) -> bool {
     }
 }
 
+/// ★ ROUND_52d 上一步高亮（UI §5.4-3）：from/to 两格淡黄叠层窗口（ms），320ms 渐隐
+///   （BGA lastMove 色系）。必须 ≤ `MOVE_ANIM_FX_MS`（320）——保证脏帧判据
+///   `move_anim_active`（窗口 ≥ dur_ms+320 ≥ 320）**恒覆盖**本高亮窗口，否则
+///   高亮中途会被脏帧跳过（ROUND_51e 审计"扩展点风险"：时间驱动源须被判据覆盖）。
+///   单测 `last_move_hl_window_within_move_anim` 钉死此不变式。
+pub const LAST_MOVE_HL_MS: u32 = 320;
+
+/// 上一步高亮（§5.4-3）：最近一次走子的 (from_cell, to_cell, alpha)。
+///   **单一真值 = `MOVE_ANIM` 描述符**（path[0]/path.last + started_ms），与走子滑行动画
+///   同源（INV-1），不另立通道——杜绝"上一步高亮"与"走子动画"各记一份的第二真值。
+///   None = 无上一步高亮（无走子 或 320ms 窗口已过）。
+///   渐隐曲线：前 50% 满 alpha，后 50% 线性降到 0（视觉"先看到再淡出"）。
+pub fn last_move_highlight() -> Option<(usize, usize, f32)> {
+    let g = MOVE_ANIM.lock().ok()?;
+    let a = g.as_ref()?;
+    let now = now_ms_u32();
+    let dt = now.wrapping_sub(a.started_ms as u32);
+    if dt >= LAST_MOVE_HL_MS {
+        return None;
+    }
+    let from = *a.path.first()?;
+    let to = *a.path.last()?;
+    let t = dt as f32 / LAST_MOVE_HL_MS as f32;
+    let alpha = if t < 0.5 { 1.0 } else { (1.0 - (t - 0.5) * 2.0).clamp(0.0, 1.0) };
+    Some((from, to, alpha))
+}
+
 /// ★ ROUND_51c：当前是否有**进行中**的动画（渲染结果随墙钟变化 → 必须重绘）。
 ///
 /// 时间窗口与渲染层**完全一致**（不另立标准）：
@@ -975,6 +1002,26 @@ mod imp {
                 //   治旧版"空移瞬移、看不出动"的最大视觉缺口。
                 // ★ ROUND_51e（SDD M0）：动画视图 = 路径插值位置 + 移动方身份 + 结果类型。
                 let mv = super::move_anim();
+                // ★ ROUND_52d 上一步高亮（§5.4-3）：from/to 两格淡黄叠层（BGA lastMove 色系），
+                //   320ms 渐隐。画在棋子【之下】（格背景）——棋子占格 0.59×0.82，
+                //   高亮在格缝隙+空格（from 格已空）可见，与吃子圈/行动方微亮共存不冲突。
+                //   单一真值 = MOVE_ANIM 描述符（`last_move_highlight`，与走子动画同源 INV-1）。
+                if let Some((hl_from, hl_to, hl_a)) = super::last_move_highlight() {
+                    let hl_color = [255u8, 211, 0, (90.0 * hl_a) as u8];
+                    let hpw = (BG_COL_W * vt.s * 0.85) as usize;
+                    let hph = (BG_ROW_H * vt.s * 0.85) as usize;
+                    for &hl_cell in &[hl_from, hl_to] {
+                        let dr = hl_cell / 5;
+                        let dc = hl_cell % 5;
+                        let (cx, cy) = vt.to_view(
+                            BG_COL0_CX + dc as f32 * BG_COL_W,
+                            bg_row_cy(11 - dr),
+                        );
+                        let hx0 = (cx - hpw as f32 * 0.5) as usize;
+                        let hy0 = (cy - hph as f32 * 0.5) as usize;
+                        t.fill(hx0, hy0, hpw, hph, hl_color);
+                    }
+                }
                 let (aw, ah) = match texture_rgba(Tex::PieceFront) {
                     Some((_, w, h)) => (*w, *h), None => (0, 0),
                 };
@@ -1897,5 +1944,141 @@ mod turn_highlight_tests {
             "红方提亮量级应≈TURN_HIGHLIGHT，got {:.2}", red_avg);
         // 判据 3（突变可杀伤）：TURN_HIGHLIGHT=0 → 双渲染完全相等 → blue_brighter=0 → FAIL。
         //   由本测试在常量改 0 时自动体现（blue_brighter=0 < 500）。
+    }
+}
+
+/// ★ ROUND_52d 上一步高亮（UI §5.4-3）判据：from/to 两格淡黄叠层 320ms 渐隐。
+///   单一真值 = MOVE_ANIM 描述符（与走子动画同源）。判据唯一客观口径=突变实验
+///   （`last_move_highlight` 改恒 None / 窗口 0 → 渲染无黄色 → FAIL）。
+#[cfg(test)]
+mod last_move_hl_tests {
+    use super::*;
+    use crate::ui::Screen;
+
+    // 发布一个走子动画（fresh now → 高亮激活）。
+    fn publish(now: u64, from: usize, to: usize) {
+        publish_move_anim(MoveAnim {
+            path: vec![from, to],
+            mover_rank: 6,
+            mover_side: 0,
+            victim_rank: 0,
+            victim_side: 0,
+            victim_revealed: false,
+            outcome: MoveOutcome::Move,
+            started_ms: now,
+            dur_ms: 160,
+        });
+    }
+
+    fn fresh_now() -> u64 {
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64).unwrap_or(0)
+    }
+
+    // 格矩形（450×800）内"active 变黄色且 base 非黄"的像素数——**黄色谓词隔离高亮**：
+    //   高亮 [255,211,0,90] 叠加深色棋盘 → r≈121 g≈106 b≈32（r>g>b 且 r-b>40）；
+    //   棋子（蓝/红）与棋盘 bg 非此色 → 移动动画的移动子（蓝）**不污染计数**。
+    //   若用 base/active 逐像素 diff（首版），移动动画的移动子（与高亮共用 MOVE_ANIM
+    //   描述符无法分离）也进计数 → 突变不杀伤（实锤恒通过）。黄色谓词根治。
+    fn new_yellow(base: &[u8], active: &[u8], w: usize, h: usize, cell: usize) -> usize {
+        use crate::render::coord::{BG_COL0_CX, BG_COL_W, BG_ROW0_CY, BG_ROW_H, BG_ROW6_CY};
+        let vt = crate::render::coord::ViewTransform::new(w as i32, h as i32);
+        let dr = cell / 5;
+        let dc = cell % 5;
+        let image_row = 11 - dr;
+        let row_cy = if image_row <= 5 { BG_ROW0_CY + image_row as f32 * BG_ROW_H }
+                     else { BG_ROW6_CY + (image_row - 6) as f32 * BG_ROW_H };
+        let (cx, cy) = vt.to_view(BG_COL0_CX + dc as f32 * BG_COL_W, row_cy);
+        let pw = (BG_COL_W * vt.s * 0.85) as usize;
+        let ph = (BG_ROW_H * vt.s * 0.85) as usize;
+        let x0 = (cx - pw as f32 * 0.5) as usize;
+        let y0 = (cy - ph as f32 * 0.5) as usize;
+        let is_yellow = |img: &[u8], i: usize| -> bool {
+            let (r, g, b) = (img[i] as i32, img[i+1] as i32, img[i+2] as i32);
+            r > g && g > b && r - b > 40
+        };
+        let mut n = 0usize;
+        for y in y0..(y0 + ph).min(h) {
+            for x in x0..(x0 + pw).min(w) {
+                let i = (y * w + x) * 4;
+                if is_yellow(active, i) && !is_yellow(base, i) {
+                    n += 1;
+                }
+            }
+        }
+        n
+    }
+
+    #[test]
+    fn last_move_hl_returns_from_to_with_alpha() {
+        let now = fresh_now();
+        publish(now, 30, 31);
+        let hl = last_move_highlight();
+        assert!(hl.is_some(), "发布走子后应有上一步高亮");
+        let (f, t, a) = hl.unwrap();
+        assert_eq!((f, t), (30, 31), "高亮 from/to = 走子路径首/末格");
+        assert!(a > 0.9, "刚发布时 alpha 应≈1，got {}", a);
+    }
+
+    #[test]
+    fn last_move_hl_none_after_window() {
+        let now = fresh_now();
+        // 窗口外（>320ms 前）→ 无高亮
+        publish(now.wrapping_sub(1000), 30, 31);
+        assert!(last_move_highlight().is_none(), "窗口外应无高亮");
+        // 空路径 → 无 first/last → None
+        publish_move_anim(MoveAnim {
+            path: vec![], mover_rank: 0, mover_side: 0, victim_rank: 0, victim_side: 0,
+            victim_revealed: false, outcome: MoveOutcome::Move,
+            started_ms: now, dur_ms: 160,
+        });
+        assert!(last_move_highlight().is_none(), "空路径应无高亮");
+    }
+
+    #[test]
+    fn last_move_hl_window_within_move_anim() {
+        // 脏帧判据覆盖不变式：高亮窗口 ≤ 走子动画反馈窗口（move_anim_active 恒覆盖）。
+        //   ★ clippy 防"常量断言"lint：用 black_box（同 anim_slide_and_feedback_do_not_overlap 模式）。
+        let hl = std::hint::black_box(LAST_MOVE_HL_MS);
+        let fx = std::hint::black_box(MOVE_ANIM_FX_MS);
+        assert!(hl <= fx,
+            "LAST_MOVE_HL_MS({}) 须 ≤ MOVE_ANIM_FX_MS({})，否则脏帧跳过会砍高亮", hl, fx);
+    }
+
+    #[test]
+    fn last_move_hl_render_pixels_diff() {
+        // 隔离高亮：from 格(0)在状态里置空（模拟走子后 from 已空）→ from 区域无棋子。
+        //   高亮覆盖整格（0.85×0.85 ≈ 2738px）；黄色谓词（new_yellow）排除移动动画的
+        //   移动子（蓝，非黄）与棋盘 bg（base 非黄）→ 纯高亮计数。
+        let mut st = crate::gametest::make_flip_layout();
+        use crate::state::{Cell, Rank, SIDE_BLUE};
+        st.cells[0] = Cell { rank: Rank(0), side: SIDE_BLUE, revealed: false }; // from 空
+        st.cells[24] = Cell { rank: Rank(6), side: SIDE_BLUE, revealed: true }; // to 有子
+        let path: Vec<usize> = vec![0, 1, 2, 3, 4, 9, 14, 19, 24];
+        let far = 55usize;
+        let mut ok = false;
+        for _ in 0..8 {
+            let now = fresh_now();
+            publish(now.wrapping_sub(1000), 0, 24); // 基线：过期走子（无高亮）
+            let base = compose_board_rgba(450, 800, Some(&st), Screen::Game, None);
+            publish_move_anim(MoveAnim { // 测试：新鲜走子
+                path: path.clone(),
+                mover_rank: 6, mover_side: 0, victim_rank: 0, victim_side: 0,
+                victim_revealed: false, outcome: MoveOutcome::Move,
+                started_ms: now, dur_ms: 420,
+            });
+            let active = compose_board_rgba(450, 800, Some(&st), Screen::Game, None);
+            let from_y = new_yellow(&base, &active, 450, 800, 0);   // from 空格 → 高亮黄
+            let to_y = new_yellow(&base, &active, 450, 800, 24);    // to 格 → 高亮黄
+            let far_y = new_yellow(&base, &active, 450, 800, far);  // 远处格 → 0
+            // from 空格：高亮覆盖整格（0.85×0.85），但白格线/浅元素叠高亮仍偏白非黄，
+            //   黄色像素实测约 25-35% 格面积 → 阈值 300（远低于满格 2738，仍远超移动子/噪声）。
+            if from_y > 300 && to_y > 100 && far_y == 0 {
+                ok = true;
+                break;
+            }
+            assert_eq!(far_y, 0, "远处格({})不应有高亮黄（got {}）", far, far_y);
+        }
+        assert!(ok, "from/to 格应出现黄色高亮（8 次重试均未达 from>300 且 to>100）");
     }
 }

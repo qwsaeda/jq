@@ -90,8 +90,18 @@
    走子动画中的移动子**不**提亮（动画渲染时 turn 已切到对方，移动子是前行动方）。
    判据：`turn_highlight_pixel_diff`（同一布局仅 turn 不同逐像素 diff：行动方棋子 ±TURN_HIGHLIGHT；
    突变 `TURN_HIGHLIGHT=0` → FAIL，已实锤）。
-3. **上一步高亮 + 合法落点提示**（可选，P2）：`asset.rs` 叠加层，复用现有几何。判据：截图 + 触摸回归。
-4. **铁路沿线插值**（可选，P2）：走子动效按 `is_road_step`/铁路线分段插值，非直线 lerp。
+3. **上一步高亮**——**✅ 已实现（ROUND_52d）**：`asset.rs` 叠加层，from/to 两格淡黄叠层
+   （`[255,211,0,90]`，BGA lastMove 色系），320ms 渐隐（前 50% 满 alpha，后 50% 线性到 0），
+   与吃子圈/行动方微亮共存不冲突。**单一真值 = `MOVE_ANIM` 描述符**（`last_move_highlight()`
+   读 path[0]/path.last + started_ms，与走子滑行动画同源 INV-1，不另立通道）。画在棋子
+   **之下**（格背景）——棋子占格 0.59×0.82，高亮在格缝隙+空格（from 格已空）可见。
+   判据：`last_move_hl_returns_from_to_with_alpha` / `last_move_hl_none_after_window` /
+   `last_move_hl_window_within_move_anim`（脏帧覆盖不变式）/ `last_move_hl_render_pixels_diff`
+   （黄色谓词隔离高亮：高亮叠深棋盘 r≈121 g≈106 b≈32，排除移动动画移动子（蓝）与棋盘 bg，
+   突变 `last_move_highlight` 恒 None → FAIL，已实锤）。
+4. **合法落点提示**（可选，P2）：选中子后，其 `rules::can_move` 可达空格画半透明小圆点
+   （占格宽 1/3），占敌格画圆环（chess `.valid-move` 双态）。判据：截图 + 触摸回归。
+5. **铁路沿线插值**（可选，P2）：走子动效按 `is_road_step`/铁路线分段插值，非直线 lerp。
    判据：铁路多格滑行连续帧位置沿列/行单调。
 
 ### 5.5 回合机制与动效的共同不变量

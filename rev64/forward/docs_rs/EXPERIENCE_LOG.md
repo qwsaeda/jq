@@ -9663,3 +9663,44 @@ ROUND_51c 遗留项"未做：脏帧跳过"本轮完成——**每帧全量重绘
   不完全等值，但方向一致。真机 GPU 路径无像素判据（设备 PENDING）。
 - `TURN_HIGHLIGHT=24` 为**自主设计参数**（原版无此视觉——原版无回合指示），不伪称原版依据。
 - §5.4-3 上一步高亮 / §5.4-4 合法落点提示 仍为后续候选（P2，可选）。
+
+---
+
+## ★ ROUND_52d（2026-12-04）上一步高亮落地（UI §5.4-3，用户"继续"）
+
+§5.4-3（UI_AUTONOMOUS_DESIGN 上一步高亮 P2）落地：from/to 两格淡黄叠层 320ms 渐隐，
+玩家看清"从哪到哪"（BGA lastMove 色系）。
+
+### 实现
+- `asset.rs` 新增 `LAST_MOVE_HL_MS=320` + `last_move_highlight() -> Option<(from, to, alpha)>`：
+  **单一真值 = `MOVE_ANIM` 描述符**（path[0]/path.last + started_ms，与走子滑行动画同源 INV-1），
+  不另立通道——杜绝"上一步高亮"与"走子动画"各记一份的第二真值（SDD 审计教训）。
+  渐隐曲线：前 50% 满 alpha，后 50% 线性到 0。
+- `build_scene` 在棋子**之下**画 from/to 格 `[255,211,0,90×alpha]` 叠层（格背景；棋子占格
+  0.59×0.82，高亮在格缝隙+空格可见）。与吃子圈/行动方微亮共存不冲突。
+- **脏帧覆盖不变式**：`LAST_MOVE_HL_MS(320) ≤ MOVE_ANIM_FX_MS(320)`，保证脏帧判据
+  `move_anim_active`（窗口 ≥ dur_ms+320 ≥ 320）恒覆盖高亮窗口——否则高亮中途被脏帧跳过
+  （ROUND_51e 审计"扩展点风险"）。判据 `last_move_hl_window_within_move_anim` 钉死。
+
+### 判据（突变可杀伤，唯一客观口径）
+- `last_move_hl_returns_from_to_with_alpha`：发布走子 → from/to = 路径首/末格 + alpha≈1。
+- `last_move_hl_none_after_window`：窗口外 / 空路径 → None。
+- `last_move_hl_render_pixels_diff`：**黄色谓词隔离高亮**——高亮 [255,211,0,90] 叠深棋盘
+  → r≈121 g≈106 b≈32（r>g>b 且 r-b>40）；移动动画移动子（蓝）与棋盘 bg 非此色 → 不污染计数。
+  from 空格（状态置空模拟走子后）出现黄色 >300、far 格 ==0。**突变 `last_move_highlight` 恒 None
+  → FAIL（黄色=0），已实锤**。
+- **首版判据写错复盘**（实锤）：① 绝对黄色谓词（r>200）错——高亮 alpha=90 混合深棋盘不是纯黄；
+  ② base/active 逐像素 diff 把"移动动画移动子"也计入（与高亮共用 MOVE_ANIM 无法分离）
+  → 突变不杀伤（恒通过）；③ 长路径隔离失败——移动子 ~25% 处仍在 from 格右缘（diff bbox
+  x[58,85] 实锤）。终案=黄色谓词 + from 格置空。
+
+### 验证链（全 PASS）
+- **272 测试全绿**（+4 last_move_hl；268 → 272）。
+- clippy 0 警 / android 0 错 0 警 / arm64 so 14 符号。
+- `ui_offline_check` 6/6 PASS / spec_trace / reverse_purity / build_phases --verify-only PASS。
+
+### 诚实边界
+- 高亮为**自主视觉**（原版无上一步高亮——原版回合只由"能点谁"隐式体现），不伪称原版依据。
+- from 格高亮全可见（走子后空格），to 格高亮只在棋子缝隙（棋子 0.59×0.82 盖住中心）。
+- 高亮窗口 320ms 与走子动画反馈窗（MOVE_ANIM_FX_MS）等长，覆盖不变式已钉死。
+- §5.4-4 合法落点提示 / §5.4-5 铁路沿线插值 仍为候选（P2，可选）。
