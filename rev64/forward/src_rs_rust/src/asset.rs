@@ -289,6 +289,15 @@ pub fn piece_side(idx: usize, c: &crate::state::Cell) -> crate::state::Side {
     }
 }
 
+/// ★ ROUND_52d 合法落点提示（UI §5.4-4）：选中子后可达目标格（空格→点，敌格→环）。
+///   纯函数（桌面可测）：遍历 60 格，`rules::can_move`（按当前 turn 校验）为真者收集。
+///   与规则层合法性判定**同源**（can_move 单一真值，无第二份可走性逻辑）。
+pub fn legal_move_targets(st: &crate::state::State, sel: usize) -> Vec<usize> {
+    (0..crate::board::N_CELLS)
+        .filter(|&to| crate::rules::can_move(st, sel, to))
+        .collect()
+}
+
 pub fn classify_outcome(ev: crate::state::Ev, after_dest_empty: bool) -> MoveOutcome {
     if matches!(ev, crate::state::Ev::Mine) {
         MoveOutcome::Mine
@@ -790,6 +799,33 @@ mod imp {
 
     use crate::render::coord::ViewTransform;
 
+    /// ★ ROUND_52d 合法落点提示（UI §5.4-4）：小圆点（可达空格）——菱形近似圆
+    ///   （DrawTarget 只支持矩形 fill，GPU quad 显示列表无圆原语；菱形比方块更近"圆点"）。
+    ///   2r+1 条水平条，宽度向上下线性收窄（菱形）。r = 点半径（px）。
+    fn draw_dot<T: DrawTarget>(t: &mut T, cx: usize, cy: usize, r: usize, color: [u8; 4]) {
+        if r == 0 { return; }
+        for i in 0..(2 * r + 1) {
+            let dy = i as i32 - r as i32; // -r..=r
+            let w = (r as i32 - dy.abs()) as usize * 2 + 1; // 该行宽度（1..=2r+1）
+            let x = cx.saturating_sub(w / 2);
+            let y = cy.saturating_sub(r).saturating_add(i);
+            t.fill(x, y, w, 1, color);
+        }
+    }
+
+    /// ★ ROUND_52d 合法落点提示（UI §5.4-4）：敌格圆环——4 条薄边（同选中框样式），
+    ///   围绕以 (cx,cy) 为中心、半径 r 的正方形边框。
+    fn draw_ring<T: DrawTarget>(t: &mut T, cx: usize, cy: usize, r: usize, e: usize, color: [u8; 4]) {
+        if r == 0 || e == 0 { return; }
+        let x0 = cx.saturating_sub(r);
+        let y0 = cy.saturating_sub(r);
+        let side = r * 2;
+        t.fill(x0, y0, side, e, color);
+        t.fill(x0, y0 + side - e, side, e, color);
+        t.fill(x0, y0, e, side, color);
+        t.fill(x0 + side - e, y0, e, side, color);
+    }
+
     /// ★ 原版 9-patch 九宫格拉伸（2026-11-23 接入原版按钮/面板皮肤，替代自绘纯色）。
     ///   把源图按 (l,t,r,b) 边距切 9 块：4 角原尺寸、4 边单轴拉伸、中心双轴拉伸。
     ///   原版按钮皮肤 datah_207/208/209 (24×64) 边距 = 左8/上16/右8/下16（中间 8×32）。
@@ -1214,6 +1250,32 @@ mod imp {
                     }
 
                 }
+                // ★ ROUND_52d 合法落点提示（UI §5.4-4）：选中子后可达目标格。
+                //   空格 → 半透明小圆点（占格宽 1/3）；敌格 → 圆环（chess `.valid-move` 双态）。
+                //   与规则层**同源**（legal_move_targets = rules::can_move 单一真值），
+                //   玩家不必先点目标格再被拒（"玩家不该疑惑点哪"，BGA）。
+                //   选中态 + 棋盘都在场景签名（fx.sel + board）→ 脏帧判据天然覆盖（无时间源）。
+                if let Some(sel) = super::ui_sel() {
+                    let targets = super::legal_move_targets(st, sel);
+                    for to in targets {
+                        let dr = to / 5;
+                        let dc = to % 5;
+                        let (cx, cy) = vt.to_view(
+                            BG_COL0_CX + dc as f32 * BG_COL_W,
+                            bg_row_cy(11 - dr),
+                        );
+                        if st.cells[to].is_empty() {
+                            // 空格 → 小圆点（直径 ≈ 1/3 格宽）
+                            let r = (BG_COL_W * vt.s / 6.0).max(2.0) as usize;
+                            draw_dot(t, cx as usize, cy as usize, r, [255u8, 255, 255, 130]);
+                        } else {
+                            // 敌格 → 圆环（围绕该格棋子）
+                            let r = (BG_COL_W * vt.s * 0.32) as usize;
+                            draw_ring(t, cx as usize, cy as usize, r, 3, [255u8, 90, 90, 200]);
+                        }
+                    }
+                }
+
             }
         }
         // 游戏设置 datah_012
@@ -2080,5 +2142,112 @@ mod last_move_hl_tests {
             assert_eq!(far_y, 0, "远处格({})不应有高亮黄（got {}）", far, far_y);
         }
         assert!(ok, "from/to 格应出现黄色高亮（8 次重试均未达 from>300 且 to>100）");
+    }
+}
+
+/// ★ ROUND_52d 合法落点提示（UI §5.4-4）判据：选中子后可达目标格画点/环。
+///   与规则层同源（legal_move_targets = rules::can_move 单一真值）。
+///   判据唯一客观口径=突变实验：删点/环绘制 → 目标格无像素差 → FAIL。
+#[cfg(test)]
+mod legal_hint_tests {
+    use super::*;
+    use crate::ui::Screen;
+
+    fn find_blue_sel(st: &crate::state::State) -> Option<usize> {
+        // 找一个蓝方、已翻明、有合法落点的格
+        for i in 0..crate::board::N_CELLS {
+            let c = &st.cells[i];
+            if !c.is_empty() && c.side == crate::state::SIDE_BLUE && c.revealed
+                && !legal_move_targets(st, i).is_empty()
+            {
+                return Some(i);
+            }
+        }
+        None
+    }
+
+    // 格矩形（450×800）内 base→active 差异像素数（点/环出现 → diff>0）。
+    fn region_diff(base: &[u8], active: &[u8], w: usize, h: usize, cell: usize) -> usize {
+        use crate::render::coord::{BG_COL0_CX, BG_COL_W, BG_ROW0_CY, BG_ROW_H, BG_ROW6_CY};
+        let vt = crate::render::coord::ViewTransform::new(w as i32, h as i32);
+        let dr = cell / 5;
+        let dc = cell % 5;
+        let image_row = 11 - dr;
+        let row_cy = if image_row <= 5 { BG_ROW0_CY + image_row as f32 * BG_ROW_H }
+                     else { BG_ROW6_CY + (image_row - 6) as f32 * BG_ROW_H };
+        let (cx, cy) = vt.to_view(BG_COL0_CX + dc as f32 * BG_COL_W, row_cy);
+        let pw = (BG_COL_W * vt.s * 0.85) as usize;
+        let ph = (BG_ROW_H * vt.s * 0.85) as usize;
+        let x0 = (cx - pw as f32 * 0.5) as usize;
+        let y0 = (cy - ph as f32 * 0.5) as usize;
+        let mut n = 0usize;
+        for y in y0..(y0 + ph).min(h) {
+            for x in x0..(x0 + pw).min(w) {
+                let i = (y * w + x) * 4;
+                if base[i] != active[i] || base[i+1] != active[i+1] || base[i+2] != active[i+2] {
+                    n += 1;
+                }
+            }
+        }
+        n
+    }
+
+    #[test]
+    fn legal_move_targets_pure() {
+        let mut st = crate::gametest::make_default_layout();
+        st.turn = crate::state::SIDE_BLUE;
+        st.stage = crate::state::Stage::Play;
+        let sel = find_blue_sel(&st).expect("明棋布局应有可走蓝子");
+        let targets = legal_move_targets(&st, sel);
+        assert!(!targets.is_empty(), "选中蓝子应有合法落点");
+        for &to in &targets {
+            assert!(crate::rules::can_move(&st, sel, to),
+                "目标 {} 应为合法（与 can_move 同源）", to);
+        }
+        // 非目标格不应在列表（can_move=false 者不在）
+        for to in 0..crate::board::N_CELLS {
+            if !targets.contains(&to) {
+                assert!(!crate::rules::can_move(&st, sel, to),
+                    "非目标 {} 不应合法", to);
+            }
+        }
+    }
+
+    #[test]
+    fn legal_move_hint_render_pixels_diff() {
+        let mut st = crate::gametest::make_default_layout();
+        st.turn = crate::state::SIDE_BLUE;
+        st.stage = crate::state::Stage::Play;
+        let sel = find_blue_sel(&st).expect("明棋布局应有可走蓝子");
+        let targets = legal_move_targets(&st, sel);
+        assert!(!targets.is_empty());
+        // 基线：无选中（无点/环）
+        let base = {
+            set_ui_fx(UiFx::default());
+            compose_board_rgba(450, 800, Some(&st), Screen::Game, None)
+        };
+        // 测试：选中 sel（点/环出现）
+        let active = {
+            set_ui_fx(UiFx { sel: Some(sel), ..Default::default() });
+            compose_board_rgba(450, 800, Some(&st), Screen::Game, None)
+        };
+        // 至少一个目标格出现像素差（点或环）
+        let mut any_target_diff = false;
+        for &to in &targets {
+            let d = region_diff(&base, &active, 450, 800, to);
+            if d > 20 {
+                any_target_diff = true;
+                break;
+            }
+        }
+        assert!(any_target_diff, "选中后至少一个合法目标格应出现点/环（目标 {} 个）", targets.len());
+        // 远处非目标格（不在 targets 的相邻格）无点/环：找一格距 sel 远且非目标
+        let far = (0..crate::board::N_CELLS)
+            .find(|&c| !targets.contains(&c) && c != sel && (c / 5).abs_diff(sel / 5) >= 3)
+            .unwrap_or(0);
+        if far != 0 && !targets.contains(&far) {
+            let fd = region_diff(&base, &active, 450, 800, far);
+            assert_eq!(fd, 0, "远处非目标格不应有点/环（got {}）", fd);
+        }
     }
 }

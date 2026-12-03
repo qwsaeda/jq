@@ -9704,3 +9704,38 @@ ROUND_51c 遗留项"未做：脏帧跳过"本轮完成——**每帧全量重绘
 - from 格高亮全可见（走子后空格），to 格高亮只在棋子缝隙（棋子 0.59×0.82 盖住中心）。
 - 高亮窗口 320ms 与走子动画反馈窗（MOVE_ANIM_FX_MS）等长，覆盖不变式已钉死。
 - §5.4-4 合法落点提示 / §5.4-5 铁路沿线插值 仍为候选（P2，可选）。
+
+---
+
+## ★ ROUND_52d（2026-12-04）合法落点提示落地（UI §5.4-4，用户"继续"）
+
+§5.4-4（UI_AUTONOMOUS_DESIGN 合法落点提示 P2）落地：选中子后可达格显示——
+**空格**：半透明小圆点（直径 ≈1/3 格宽，菱形近似 `draw_dot`）；**敌格**：红色圆环（`draw_ring`）。
+玩家"先看见能去哪再点"，不必先点目标格再被拒（BGA）。
+
+### 实现
+- `asset.rs` 新增 `legal_move_targets(st, sel) -> Vec<usize>`：**与规则层同源** =
+  `rules::can_move` 单一真值（无第二份可走性逻辑，INV-1）。遍历 60 格收集合法目标。
+- `mod imp` 新增 `draw_dot`（菱形近似圆，DrawTarget 无圆原语）/ `draw_ring`（4 条薄边）。
+- `build_scene` 在走子动画层之后画提示：空格 → 点 `[255,255,255,130]`；敌格 → 环 `[255,90,90,200]`。
+  选中态（fx.sel）+ 棋盘均在场景签名（`UiFx` PartialEq）→ 脏帧判据天然覆盖（无时间源，
+  不新增 `fx_anim_active` 扩展点——ROUND_51e 扩展点风险不复发）。
+
+### 判据（突变可杀伤，唯一客观口径）
+- `legal_move_targets_pure`：明棋布局找蓝可走子 → 目标集非空；每个目标与 `can_move` 互证
+  （在列表 ⇔ can_move 真），非目标格 can_move 假。
+- `legal_move_hint_render_pixels_diff`：选中 vs 未选中逐像素——至少一个目标格 diff>20
+  （点/环出现）、远处非目标格 ==0。**突变 `ui_sel` 恒 None → FAIL（点/环消失），已实锤**。
+- 首版突变（删绘制块）改法错误：`if false {` 包裹引入未闭合分隔符（编译错）→ 改用
+  `if let Some(sel) = None::<usize>`（语法合法，块体不进入）→ 突变杀伤。
+
+### 验证链（全 PASS）
+- **274 测试全绿**（+2 legal_hint；272 → 274）。
+- clippy 0 警（1 处 collapsible if 已修）/ android 0 错 0 警 / arm64 so 14 符号。
+- `ui_offline_check` 6/6 PASS / spec_trace / reverse_purity / build_phases --verify-only PASS。
+
+### 诚实边界
+- 提示为**自主视觉**（原版无合法落点提示——原版玩家"点错即无反应"，BGA 明确建议提示），
+  不伪称原版依据。
+- 只提示**当前 turn 的合法目标**（`can_move` 按 `st.turn` 校验），选中敌方子/非当前方子不提示。
+- §5.4-5 铁路沿线插值 仍为候选（P2，可选）——视觉自然度优化（规则已一致，非功能缺口）。

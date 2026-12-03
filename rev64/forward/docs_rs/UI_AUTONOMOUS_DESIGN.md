@@ -99,8 +99,13 @@
    `last_move_hl_window_within_move_anim`（脏帧覆盖不变式）/ `last_move_hl_render_pixels_diff`
    （黄色谓词隔离高亮：高亮叠深棋盘 r≈121 g≈106 b≈32，排除移动动画移动子（蓝）与棋盘 bg，
    突变 `last_move_highlight` 恒 None → FAIL，已实锤）。
-4. **合法落点提示**（可选，P2）：选中子后，其 `rules::can_move` 可达空格画半透明小圆点
-   （占格宽 1/3），占敌格画圆环（chess `.valid-move` 双态）。判据：截图 + 触摸回归。
+4. **合法落点提示**——**✅ 已实现（ROUND_52d）**：选中子后，其 `rules::can_move` 可达格显示
+   ——**空格**：半透明小圆点（直径 ≈1/3 格宽，菱形近似，`draw_dot`）；**敌格**：红色圆环
+   （`draw_ring`，chess `.valid-move` 双态）。**与规则层同源**：`legal_move_targets()` =
+   `rules::can_move` 单一真值（无第二份可走性逻辑，INV-1）。选中态（fx.sel）已在场景签名
+   （`UiFx` PartialEq）→ 脏帧判据天然覆盖（无时间源，不新增 `fx_anim_active` 扩展点）。
+   判据：`legal_move_targets_pure`（与 can_move 逐格互证）/ `legal_move_hint_render_pixels_diff`
+   （选中 vs 未选中逐像素：目标格 diff>20、远处非目标格 ==0；突变 `ui_sel` 恒 None → FAIL，已实锤）。
 5. **铁路沿线插值**（可选，P2）：走子动效按 `is_road_step`/铁路线分段插值，非直线 lerp。
    判据：铁路多格滑行连续帧位置沿列/行单调。
 
