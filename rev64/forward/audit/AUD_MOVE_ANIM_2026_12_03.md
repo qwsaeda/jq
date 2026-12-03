@@ -208,3 +208,12 @@
 **修复后验证链**：`cargo test --release` **261 全绿**（+2 新增判据）+ `ai_strength` 1 ignored、
 `cargo clippy --release --all-targets` 0 警、`cargo build --release --target aarch64-linux-android` 0 错。
 **修复不改变行为**：`classify_outcome`/`resolve_anim_path` 判定顺序与旧 `jni.rs` 逐字一致（迁址不改行为）。
+
+## 10. 修复记录追加（ROUND_52d，P2 文档失真）
+
+| 发现 | 修复 | 验证 |
+|---|---|---|
+| P2-1 §6 测试数 7/7 → 实际 9 | `MOVE_ANIM_SDD.md` §6 改 9/9 + 枚举补 `anim_interpolated_point_stays_on_path_sampled`（采样 21 垂距）与 `anim_slide_and_feedback_phases_do_not_overlap`（阶段切换实测） | grep 可复现（tests/move_anim.rs 9 条 `#[test]`） |
+| P2-2 §2/§3 `Bomb` 独立变体不存在 | §2 M0 四要素改 `Move/Capture/Mutual/Flag/Mine`（炸弹同归并入 Mutual）；§3 结果表删 `Bomb` 行、`Mutual` 行注明"同级互杀/**炸弹同归**"；`Capture` 行改"大压小"（工兵挖雷独立 `Mine` 行） | 与 §6 落地清单一致（`asset.rs:253` 5 变体） |
+| P2-3「740ms」措辞 + M5 涟漪范围 | §6 改"反馈窗口 320ms（其中渐缩有效段 120ms）"；§3 `Move` 行改"滑行（无落点反馈）"；M5 段注明涟漪只在 `v.feedback && v.victim_revealed && v.victim_rank>0` 时画（空移/推进无落点反馈） | 与 `asset.rs` `MOVE_ANIM_FX_MS=320`/`MOVE_ANIM_FB_MS=120` 一致 |
+| （附带）§6 回归数 248 漂移 | 改 263（ROUND_52d 可复算） | `cargo test --release` 263 |

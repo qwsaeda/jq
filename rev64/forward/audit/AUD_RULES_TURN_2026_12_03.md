@@ -97,3 +97,12 @@ clippy 0 警、`cargo build --target aarch64-linux-android` 0 错、`spec_trace`
 ai_ms=220146、营内率=72.5%、炸弹吃子=13（全强子）、真暴露=6、送死=0。
 与 ROUND_52c 基线**完全一致** → quiescence 终局 MATE 改动 + MOVE_ANIM 抽取未扰动 AI 强度；
 纪律三硬门禁（不输/零送死/炸弹零弱子吃）全过。
+
+## I. 修复记录追加（ROUND_52d，发现 2/3）
+
+| 发现 | 修复 | 验证 |
+|---|---|---|
+| 2 防御脆弱性（`if st.stage == Over` 守卫） | `try_move` 扛旗分支 `on_flag_capture` 后加 `debug_assert!(st.stage == Stage::Over)`——若未来 `on_flag_capture` 改为"某种情况不置 Over"，debug 构建捕获（否则 return 且不改盘/不切 turn） | debug 构建 `flag_capture_win` PASS（断言不触发，不变量成立） |
+| 3 `enter_base` 跳过 | **不修**（终局后无移动，无观察效应；已登记为 no-effect） | — |
+
+**验证链**：`cargo test --release` 263 全绿（不变）+ `cargo test --lib flag_capture_win`（debug，断言不触发）+ clippy 0 警。

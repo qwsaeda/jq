@@ -607,6 +607,10 @@ pub fn try_move(st: &mut State, from: usize, to: usize) -> Result<Ev, MoveError>
         if st.cfg[3] == 1 {
             // cfg3 开：扛旗即胜
             on_flag_capture(st, me);
+            // ★ ROUND_52d 审计发现 2（防御）：`move_legal` 前置守卫（stage==Play && winner==None）
+            //   保证 `on_flag_capture` 必置 Over；若未来改为"某种情况不置 Over"，此断言在
+            //   debug 构建捕获——否则该分支会 `return Ok(Ev::Flag)` 且不改盘/不切 turn（部分状态）。
+            debug_assert!(st.stage == Stage::Over);
             if st.stage == Stage::Over {
                 st.cells[to] = src_cell;
                 st.cells[from] = Cell::empty();

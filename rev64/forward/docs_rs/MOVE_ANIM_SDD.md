@@ -60,7 +60,7 @@
 MoveAnim {
     path      : Vec<usize>,   // 实际路径（含 from/to），与合法性判定同源
     mover     : (rank, side), // 移动方身份（不依赖落点格）
-    outcome   : Outcome,      // Move / Capture / Mutual / Bomb / Flag / Mine
+    outcome   : Outcome,      // Move / Capture / Mutual / Flag / Mine（炸弹同归并入 Mutual）
     started_ms: u64,          // 起始时刻
     dur_ms    : u32,          // 自适应时长
 }
@@ -110,10 +110,9 @@ MoveAnim {
 
 | outcome | 触发 | 表现 |
 |---|---|---|
-| `Move` | 空移/推进 | 滑行 + 落点涟漪 |
-| `Capture` | 大压小/工兵挖雷 | 滑行 → 到位后被吃方渐缩消失 + 光圈 |
-| `Mutual` | 同级互杀/炸弹同归 | 滑行 → 到位后**双方同时消失** + 双格光圈 |
-| `Bomb` | 炸弹撞强子 | 同 Mutual |
+| `Move` | 空移/推进 | 滑行（无落点反馈——涟漪只在吃子/同归/扛旗/挖雷时画，见 P2-3） |
+| `Capture` | 大压小 | 滑行 → 到位后被吃方渐缩消失 + 光圈 |
+| `Mutual` | 同级互杀/**炸弹同归** | 滑行 → 到位后**双方同时消失** + 双格光圈 |
 | `Flag` | 扛旗 | 滑行 → 落点旗纹 |
 | `Mine` | 工兵挖雷 | 滑行 → 到位后雷纹 |
 
@@ -136,7 +135,7 @@ MoveAnim {
 
 ### M5 落点反馈
 
-到位后 120ms 的落点涟漪（缩放光圈），让"落位"有收束感。
+到位后 120ms 的落点涟漪（缩放光圈）——**只在吃子/同归/扛旗/挖雷（`v.feedback && v.victim_revealed && v.victim_rank > 0`）时画**；空移/推进（`Move`）无落点反馈（旧文"到位后 120ms 落点涟漪"对 `Move` 不成立），让"落位"有收束感。
 
 ## 4. 验收判据
 
@@ -195,12 +194,15 @@ MoveAnim {
     画面显示**沿铁路拐弯行走**（旧实现：斜穿整个棋盘）。
   - 同归：移动子**可见**（旧实现 6 帧全静止）→ 反馈段**双方一同消失**。
   - 明棋吃子：被吃方在移动子**之上**渐缩（"谁被吃掉"可见；旧实现完全被盖住）。
-- **验收单测 `tests/move_anim.rs` 7/7 PASS**：路径四项（公路 2 格 / 铁路逐格 / 工兵绕行且每步是
-  真实铁路边 / 不可走为 None）+ 插值在路径上 + 同归移动子可见（像素判据）+ 时序不重叠与时长自适应。
+- **验收单测 `tests/move_anim.rs` 9/9 PASS**：路径四项（公路 2 格 / 铁路逐格 / 工兵绕行且每步是
+  真实铁路边 / 不可走为 None）+ 插值在路径上 + 同归移动子可见（像素判据）+ 时序不重叠与时长自适应
+  + **ROUND_51f 审计补齐 2 条**：`anim_interpolated_point_stays_on_path_sampled`（采样 21 进度
+  垂距断言，旧只测段长不测插值点）+ `anim_slide_and_feedback_phases_do_not_overlap`（阶段切换实测
+  + 反馈起点单一真值）。
 - **设备实证**（10.0.182.152:5555）：新增 `jq.move_anim` 诊断属性（路径格数/时长/结果类型/移动方），
   真实走子读数 `move=Move  move_anim=len=2 dur=220 out=Move mover=8`（1 格一步 → len=2、
   dur=160+60=220 ✓）。
-- **回归**：248 测试全绿 + clippy `--all-targets` 0 警 + android 交叉编译 0 错 0 警 + arm64 so
+- **回归**：**263 测试全绿**（★ ROUND_52d 可复算）+ clippy `--all-targets` 0 警 + android 交叉编译 0 错 0 警 + arm64 so
   **14** 个 `Java_com_qwsaeda_App_*` 符号全中 + **G0–G7 全流程 PASS**。
   ★ ROUND_51f **SDD 自审计**（台账 `rev64/forward/audit/AUD_SDD_2026_12_03.md`）：本 SDD 的
   §4 判据被查出 **3 条"名义存在而实质缺失"**（插值点没采样 / 时序没断言打点被延迟 / 性能判据
@@ -241,5 +243,6 @@ MoveAnim {
   ★ **ROUND_51e 审计修正文档失真**：ROUND_51d 的文档（EXPERIENCE_LOG / AGENTS.md）把动画窗口
   描述为"move_anim 200ms 驱动 FX_MOVE"，在自适应时长落地后**已过期**（真实窗口由描述符给出，
   最长 740ms）→ 已同步更正。
-- 动画**时长自适应**后最长 420ms + 反馈 320ms = 740ms；AI 应着延迟 500ms 不变（AI 步与玩家步
+- 动画**时长自适应**后最长 420ms + 反馈窗口 320ms = 740ms（其中渐缩**有效段 120ms**，
+  320ms 是含余量的总窗口）；AI 应着延迟 500ms 不变（AI 步与玩家步
   分别计时，不叠加），已在真机 60 局回归中确认无超时。
