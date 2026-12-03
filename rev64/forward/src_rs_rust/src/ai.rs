@@ -950,7 +950,7 @@ fn inner_search(st: &State, level: u8) -> Option<Move> {
         3 => 4,
         _ => 4,       // level4 好友区：depth 同 3，预算更大
     };
-    let mut budget = if level >= 4 { NodeBudget::with_limit(MAX_NODES * 2) } else { NodeBudget::new() };
+    let mut budget = if level >= 4 { NodeBudget::with_limit(MAX_NODES * 4) } else { NodeBudget::new() };
     let mut tt = Tt::new();
     let mut poisoned = false;
     let mut best_move: Option<Move> = None;
@@ -2559,11 +2559,31 @@ mod tests {
 
     /// ★ ROUND_36（SDD：R-12 原版 4 档难度）：好友区(level4)须比高级区(level3)更强。
     ///   不变量判据：更强档的节点预算 > 次强档（不写死具体值）。
+    ///   ★ ROUND_52d 修正：level4 预算 2x → 4x（2x=65536 仍不够 depth4 完整 ~72852 节点，
+    ///   导致 level4==level3 都 depth3 截断，好友区无独立强度，实锤见行为判据）。
     #[test]
     fn level4_budget_exceeds_level3() {
         let b3 = NodeBudget::with_limit(MAX_NODES);
-        let b4 = NodeBudget::with_limit(MAX_NODES * 2);
+        let b4 = NodeBudget::with_limit(MAX_NODES * 4);
         assert!(b4.limit > b3.limit, "好友区(level4)预算须大于高级区(level3)");
+    }
+
+    /// ★ ROUND_52d（R-12 行为判据）：好友区(level4)须选出与高级区(level3)**不同**的更强着法。
+    ///   实锤：`dense_probe_position`（双方各 12 子，branching 最高档）level3 用 32768 节点
+    ///   （预算耗尽，depth3 截断）选 (46,45)；level4 用 65536 节点**仍不够 depth4 完整**
+    ///   （需 ~72852），也 depth3 截断 → 选着相同 → 好友区无独立强度（假 4 档）。
+    ///   修：level4 预算 4x（131072 > 72852）→ depth4 完整，选 (39,38)≠(46,45)。
+    ///   突变实验（判据唯一客观口径）：level4 预算改回 2x → level4==level3（都 depth3 截断）
+    ///   → 本测试 FAIL（选着相同）。
+    #[test]
+    fn level4_plays_stronger_than_level3() {
+        let st = dense_probe_position();
+        let m3 = ai_pick(&st, 3);
+        let m4 = ai_pick(&st, 4);
+        assert!(m3.is_some(), "前提：level3 应有选着");
+        assert!(m4.is_some(), "前提：level4 应有选着");
+        assert_ne!(m3, m4,
+            "好友区(level4)须选出与高级区(level3)不同的更强着法（depth4 完整 vs depth3 截断）");
     }
 
     // ★ ROUND_32 挖雷进度判据（军棋赢棋唯一通道 = 挖满 3 雷后扛旗）

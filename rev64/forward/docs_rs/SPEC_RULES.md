@@ -227,7 +227,7 @@
 | R-09 | 翻棋是否计入"步" | 原文只说"步"，未定义翻棋 | 现实现翻棋不计步（SPEC §4.2 历史口径） | 保持登记（需产品裁决） |
 | R-10 | 70步判和 vs 困毙判负优先级 | ★ 原文**条款顺序**：「棋子被吃光、军旗被扛、无棋可走都会被判负。连续70步…判和」——胜负句在和棋句之前 | 旧实现先判和 → 同一手既困毙又到70步时误判和棋 | ★ 已裁决（ROUND_37）：困毙判负优先于和棋（双困毙特例除外）；判据 `rules::stalemate_beats_draw_when_both_hit` |
 | R-11 | 行营之间斜线连通 | 原文只说"行营是安全岛" | 运行时底图像素确认行营与对角邻格有 X 形细斜线 | ★ 已固化（ROUND_36 像素实测）：`is_road_step` 允许行营斜线；判据 `board::road_step` |
-| R-12 | 原版 **4 档难度** | datah_041 明确 4 档（新手/中级/高级/好友区） | ★ 已补：level4 = depth4 + 2× 节点预算（NodeBudget.limit），不选 depth5（真机 400ms 阀会退化） | ★ 已裁决并修（ROUND_36）；判据 `ai::level4_budget_exceeds_level3` |
+| R-12 | 原版 **4 档难度** | datah_041 明确 4 档（新手/中级/高级/好友区） | ★ 已补：level4 = depth4 + 2× 节点预算（NodeBudget.limit），不选 depth5（真机 400ms 阀会退化） | ★ 已裁决并修（ROUND_36）；判据 `ai::level4_budget_exceeds_level3`；★ ROUND_52d 修正：level4 预算 2x→4x（2x=65536 仍不够 depth4 完整 ~72852 节点 → level4==level3 都 depth3 截断 = 假 4 档），4x 后 depth4 完整选着 (39,38)≠(46,45)；**行为判据** `ai::level4_plays_stronger_than_level3`（突变改回 2x → FAIL） |
 
 ---
 

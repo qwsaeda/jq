@@ -203,17 +203,19 @@ rank9 工兵=12），样例含 `(9,1)` 工兵撞司令、`(4,1)` 连长撞司令
    - E 被军长压制师长+空行营 → **逃命**（斜线脱离/进行营，不硬碰）；
    - F 炸弹+排长+空位（无营）→ **移开不撞排长**；
    - G 炸弹+师长 → 炸师长（rank≤3 值得）。
-2. **全量回归**：**266 测试全绿**（★ ROUND_52d 实测分解，`cargo test` 可复算；+1 ignored =
+2. **全量回归**：**267 测试全绿**（★ ROUND_52d 实测分解，`cargo test` 可复算；+1 ignored =
    `ai_strength` 手动强度基线）：
-   198 lib + 20 ai_behavior_probe + 3 ai_flip_probe + 7 ai_intelligence + 7 ai_pick_decision_check
+   197 lib + 20 ai_behavior_probe + 3 ai_flip_probe + 7 ai_intelligence + 7 ai_pick_decision_check
    + 9 ai_rules + 1 ai_score_orig_bridge + 2 board_conservation + 9 move_anim + 8 rule_probe_bridge
    + **1 ai_pick_flips_enemy_cell（P0 软锁，§2.7）** + **1 ai_pick_none_iff_rules_layer_no_move
-   （软锁不变量，§2.7）** + **1 discipline_veto_reflects_both_rules（纪律否决，§2.8）**。
+   （软锁不变量，§2.7）** + **1 discipline_veto_reflects_both_rules（纪律否决，§2.8）**
+   + **1 level4_plays_stronger_than_level3（好友区独立强度，R-12）**。
    时点链：ROUND_51 = 233（lib 178）→ ROUND_1/2 = 253（lib 189）→
    ROUND_52 = 256（lib 190）→ ROUND_52b = 259（lib 193）→ ROUND_52c = 261 →
    ROUND_52d = 265（lib 199：+classify_outcome 真值表、+resolve_anim_path 降级、
     +quiescence 终局 MATE、+flip 探索偏置判据、+step6 软锁判据、+软锁不变量判据）→
-    ROUND_52d 纪律否决 = 266（lib 200：+discipline_veto 7 断言）。
+    ROUND_52d 纪律否决 = 266（lib 200：+discipline_veto 7 断言）→
+    ROUND_52d level4 = 267（lib 201：+level4_plays_stronger_than_level3）。
    clippy `--all-targets -D warnings` 0 警。
 3. **强度/纪律**（`tests/ai_strength.rs`，`#[ignore]` 手动跑，~4 分钟 release）：
    - ★ **ROUND_52 基线重定位（2026-12-03）**：旧硬门禁 `wins >= 5` 是**胜率导向**，与"禁自杀"
@@ -270,3 +272,12 @@ rank9 工兵=12），样例含 `(9,1)` 工兵撞司令、`(4,1)` 连长撞司令
   （保留 discipline_veto）胜14/和16（耗时 409s→241s）。**"一致"非"更好"**，撤回 BFS 保留
   曼哈顿。观察项：挖雷导向精度与胜率**非单调**，度量变更须以行为样本为准（P5-05 联动），
   不作"看起来更正确"的静态推断。
+
+- **★ ROUND_52d level4 好友区假 4 档修复**：`dense_probe_position`（双方各 12 子）实锤——
+  level3 用 32768 节点（预算耗尽，depth3 截断）选 (46,45)；level4 原 2x 预算（65536）
+  **仍不够 depth4 完整**（需 ~72852）也 depth3 截断 → 选着相同 = 好友区无独立强度（假 4 档）。
+  修：level4 预算 2x→4x（131072 > 72852）→ depth4 完整，选 (39,38)≠(46,45)。
+  **行为判据** `level4_plays_stronger_than_level3`（突变改回 2x → FAIL，已实锤）。
+  诚实边界：真机 400ms 硬阀——桌面 dense 局面 72852 节点 valve=false（未触发），真机 ARM
+  转译更慢若撞阀则 poisoned 回退 level3 结果（**不更差**，安全）；不加深 depth5（真机
+  400ms 退化风险，ROUND_36 已诚实登记）。
