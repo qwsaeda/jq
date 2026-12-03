@@ -9629,3 +9629,37 @@ ROUND_51c 遗留项"未做：脏帧跳过"本轮完成——**每帧全量重绘
 
 248 测试全绿 + clippy 0 警 + android 0 错 0 警 + arm64 so 14 符号 + **G0–G7 全流程 PASS**
 （含新增渲染循环频率门禁，随 G5 通过）。
+
+---
+
+## ★ ROUND_52d（2026-12-04）行动方微亮落地（UI §5.4-2，用户"继续"）
+
+§5.4-2（UI_AUTONOMOUS_DESIGN 回合指示 P1）落地：**当前行动方棋子每通道 +24 提亮**，
+解决"无回合指示——玩家看不出轮到谁"（原版回合只由"能点谁"隐式体现）。
+
+### 实现
+- `asset.rs` 新增 `TURN_HIGHLIGHT: u8 = 24`（约 9% 提亮，不过曝；自主设计参数 §5.3，非原版像素）。
+- `DrawTarget::piece` 加 `lighten: u8` 参数（CPU 精确 `saturating_add`；GPU 显示列表 quad.rs 用
+  乘法 tint `1+lighten/255` 近似——shader 只能乘法，GPU 仅方向性提示，判据在 CPU 路径）。
+- 统一归属方 `piece_side(idx, cell)`：明棋/随机暗棋 cells 有真 side → 用真 side；固定暗棋布局
+  cells 为 `SIDE_UNKNOWN` → 按半区位置（`State::hidden_side_of`，蓝下 6 行/红上 6 行）。
+- 走子动画中的**移动子不提亮**：动画渲染时 `turn` 已切到对方，移动子是前行动方（语义正确）。
+  被吃方（victim）也不提亮。
+
+### 判据（突变可杀伤，唯一客观口径）
+- `asset::turn_highlight_pixel_diff`：同一布局仅 turn 不同（BLUE/RED）逐像素 diff——行动方棋子
+  ±TURN_HIGHLIGHT（蓝方提亮像素 >500、红方 >500、平均 delta≈24±6）。**突变 `TURN_HIGHLIGHT=0`
+  → FAIL（diff 像素=0），已实锤**。半区平均亮度方案废弃（背景不对称污染，首版 FAIL 即此因）。
+
+### 验证链（全 PASS）
+- **268 测试全绿**（+1 turn_highlight_pixel_diff；`anim_mutual_draws_moving_piece` 因移动子提亮
+  改 0 后恢复——移动子=前行动方，语义修正）。
+- clippy 0 警 / android 0 错 0 警 / arm64 so 14 符号。
+- 离线 UI 门禁 `ui_offline_check` 6/6 PASS（菜单/☰/难度/设置未回归）。
+- spec_trace / reverse_purity / build_phases --verify-only PASS（后续）。
+
+### 诚实边界
+- 提亮是**方向性提示**（行动方整体变亮），非精确像素契约；GPU 乘法近似（+9%）vs CPU 加法（+24/通道）
+  不完全等值，但方向一致。真机 GPU 路径无像素判据（设备 PENDING）。
+- `TURN_HIGHLIGHT=24` 为**自主设计参数**（原版无此视觉——原版无回合指示），不伪称原版依据。
+- §5.4-3 上一步高亮 / §5.4-4 合法落点提示 仍为后续候选（P2，可选）。

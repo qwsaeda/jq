@@ -241,6 +241,11 @@ fn capture_piece_at(cell: usize) -> Option<(u8, u8)> {
 ///   ease-out-quad（起步快收尾缓）。必须 < AI_REPLY_DELAY_MS(500)，玩家看清落位再等 AI。
 pub(crate) const MOVE_ANIM_MS: u32 = 200;
 
+// ★ ROUND_52d 行动方微亮（UI §5.4-2）：当前行动方棋子提亮量（每通道 +N，设计参数
+//   §5.3 自主设计，非原版像素）。轻量提亮（24/255≈9%），不过曝不刺眼；0 = 非行动方。
+//   判据：行动方半区棋子亮度 > 非行动方（`turn_highlight_pixel_diff`）。
+pub(crate) const TURN_HIGHLIGHT: u8 = 24;
+
 // ══════════════════════════════════════════════════════════════════
 // ★ ROUND_51e 移动动画语义模型（`docs_rs/MOVE_ANIM_SDD.md` §2 M0）
 //   旧实现 = "两点直线插值"(from→to) + 身份从落点格反查 → 三处实锤缺陷：
@@ -273,6 +278,17 @@ pub enum MoveOutcome {
 /// 参数：`ev` = 走子事件；`after_dest_empty` = 动作后落点格是否为空
 /// （区分同级互杀/炸弹同归与普通吃子的唯一机制——Eat/Bomb 事件而落点皆空）。
 /// ★ 判定顺序与旧 `jni.rs` 逐字一致（迁址不改行为，保证行为不变式）。
+/// ★ ROUND_52d 行动方微亮（UI §5.4-2）：棋子归属方——明棋/随机暗棋 cells 有真 side，
+///   固定暗棋布局 cells 为 SIDE_UNKNOWN（side 由半区位置隐含，`State::hidden_side_of`）。
+///   统一：真 side 优先，否则按位置（蓝下 6 行 / 红上 6 行）。
+pub fn piece_side(idx: usize, c: &crate::state::Cell) -> crate::state::Side {
+    if c.side == crate::state::SIDE_UNKNOWN {
+        crate::state::State::hidden_side_of(idx)
+    } else {
+        c.side
+    }
+}
+
 pub fn classify_outcome(ev: crate::state::Ev, after_dest_empty: bool) -> MoveOutcome {
     if matches!(ev, crate::state::Ev::Mine) {
         MoveOutcome::Mine
@@ -524,6 +540,7 @@ pub(crate) trait DrawTarget {
         pw: usize,
         ph: usize,
         base: [u8; 3],
+        lighten: u8,
     );
 }
 
@@ -701,7 +718,8 @@ mod imp {
             }
         }
         fn piece(&mut self, hidden: bool, sc: usize, sr: usize, cell_w: usize, cell_h: usize,
-                 uv_h: usize, cx: f32, cy: f32, pw: usize, ph: usize, base: [u8; 3]) {
+                 uv_h: usize, cx: f32, cy: f32, pw: usize, ph: usize, base: [u8; 3],
+                 lighten: u8) {
             if pw == 0 || ph == 0 { return; }
             let Some((atlas, aw, ah)) = texture_rgba(Tex::PieceFront) else { return };
             let (aw, ah) = (*aw as usize, *ah as usize);
@@ -724,15 +742,20 @@ mod imp {
                     // ★ 用户 2026-11-24：矩形棋子按图集【原样】显示——图集每格矩形渐变块+白字，
                     //   所有像素不透明（2120/2120）。旧的 ar+ag+ab>120 把渐变暗部降级成 base 纯色，
                     //   失去原版立体渐变。现凡 alpha>10 直接用图集原色+tint。
+                    // ★ ROUND_52d 行动方微亮：`lighten>0`（行动方棋子）对图集色加轻量提亮。
                     if ai + 3 < atlas.len() && atlas[ai+3] > 10 {
                         let ar = atlas[ai]; let ag = atlas[ai+1]; let ab = atlas[ai+2];
                         let (nr, ng, nb) = crate::render::coord::piece_tint(ar, ag, ab);
-                        self.out[di] = nr; self.out[di+1] = ng;
-                        self.out[di+2] = nb; self.out[di+3] = 255;
+                        self.out[di] = nr.saturating_add(lighten);
+                        self.out[di+1] = ng.saturating_add(lighten);
+                        self.out[di+2] = nb.saturating_add(lighten);
+                        self.out[di+3] = 255;
                         continue;
                     }
-                    self.out[di] = base[0]; self.out[di+1] = base[1];
-                    self.out[di+2] = base[2]; self.out[di+3] = 255;
+                    self.out[di] = base[0].saturating_add(lighten);
+                    self.out[di+1] = base[1].saturating_add(lighten);
+                    self.out[di+2] = base[2].saturating_add(lighten);
+                    self.out[di+3] = 255;
                 }
             }
         }
@@ -994,7 +1017,7 @@ mod imp {
                                 let shrink = 0.45 + 0.55 * a; // 由大到小渐缩
                                 let vpw = ((pw as f32) * shrink).max(2.0) as usize;
                                 let vph = ((ph as f32) * shrink).max(2.0) as usize;
-                                t.piece(false, vsc, vsr, vcell_w, vcell_h, vcell_h, cx, cy, vpw, vph, vbase);
+                                t.piece(false, vsc, vsr, vcell_w, vcell_h, vcell_h, cx, cy, vpw, vph, vbase, 0);
                             }
                         }
                         // ★ 同归起点格（2026-11-25"连长凭空消失"根治）：
@@ -1069,7 +1092,15 @@ mod imp {
                         let sr = if hidden { 6 }
                             else if c.side == crate::state::SIDE_RED { subrow } else { 3 + subrow };
                         let uv_h = if hidden { cell_h.saturating_sub(3) } else { cell_h };
-                        t.piece(hidden, sc, sr, cell_w, cell_h, uv_h, cx, cy, pw, ph, base);
+                        // ★ ROUND_52d 行动方微亮（UI §5.4-2）：当前行动方棋子轻量提亮，
+                        //   玩家能看清"轮到谁走"（原版无回合指示，回合只由"能点谁"隐式体现）。
+                        //   暗棋 fixed 布局 pieces 为 SIDE_UNKNOWN（side 由半区位置隐含），
+                        //   明棋/随机暗棋 pieces 有真 side → 统一 `piece_side`：真 side 优先，
+                        //   否则按位置（蓝下 6 行/红上 6 行）。TURN_HIGHLIGHT 为设计参数（§5.3）。
+                        let lighten = if super::piece_side(cell_idx, c) == st.turn {
+                            super::TURN_HIGHLIGHT
+                        } else { 0 };
+                        t.piece(hidden, sc, sr, cell_w, cell_h, uv_h, cx, cy, pw, ph, base, lighten);
                     }
                 }
                 // ★ ROUND_51e 移动动画（SDD §3 M1/M2/M3/M5）：
@@ -1106,7 +1137,7 @@ mod imp {
                         let sr = if mside_red { subrow } else { 3 + subrow };
                         let mpw = ((pw as f32) * mover_shrink).max(2.0) as usize;
                         let mph = ((ph as f32) * mover_shrink).max(2.0) as usize;
-                        t.piece(false, sc, sr, cell_w, cell_h, cell_h, ix, iy, mpw, mph, base);
+                        t.piece(false, sc, sr, cell_w, cell_h, cell_h, ix, iy, mpw, mph, base, 0);
                     }
                     // ② 反馈段：被吃方渐缩（**画在移动子之上** → 明棋下能看清"谁被吃掉"；
                     //   旧实现被移动子完全盖住 = 吃子过程不可见）
@@ -1122,7 +1153,7 @@ mod imp {
                         let vsr = if v.victim_side == 1 { vr / 4 } else { 3 + vr / 4 };
                         let vpw = ((pw as f32) * shrink).max(2.0) as usize;
                         let vph = ((ph as f32) * shrink).max(2.0) as usize;
-                        t.piece(false, vsc, vsr, cell_w, cell_h, cell_h, vx, vy, vpw, vph, vbase);
+                        t.piece(false, vsc, vsr, cell_w, cell_h, cell_h, vx, vy, vpw, vph, vbase, 0);
                         // 落点涟漪（SDD M5）：到位后一圈渐隐的浅色环
                         let e = ((1.0 - fb_p) * 12.0).max(3.0) as usize;
                         let ripple = [255u8, 240, 200, (shrink * 220.0) as u8];
@@ -1814,5 +1845,57 @@ mod move_outcome_tests {
         assert_eq!(resolve_anim_path(None, 3, 7), vec![3, 7]);
         // 路径可得 → 用路径（不降级）。
         assert_eq!(resolve_anim_path(Some(vec![1, 2, 3]), 3, 7), vec![1, 2, 3]);
+    }
+}
+
+/// ★ ROUND_52d 行动方微亮（UI §5.4-2）像素判据：当前行动方（state.turn）棋子必须被提亮
+///   （每通道 +TURN_HIGHLIGHT），玩家能看清"轮到谁"。
+///   判据唯一客观口径=突变实验：`TURN_HIGHLIGHT` 改 0 → 双渲染完全相等 → FAIL。
+///   同一布局仅 turn 不同（BLUE/RED）逐像素 diff：行动方棋子 ±TURN_HIGHLIGHT，
+///   背景完全抵消（不依赖半区平均——背景不对称会污染比较）。
+#[cfg(test)]
+mod turn_highlight_tests {
+    use super::*;
+    use crate::state::Side;
+    use crate::ui::Screen;
+
+    // 450×800（渲染 ≈103ms，无动画窗口依赖）——纯静态对比，无时钟敏感。
+    fn render(turn: Side) -> Vec<u8> {
+        let mut st = crate::gametest::make_flip_layout();
+        st.turn = turn;
+        st.stage = crate::state::Stage::Play;
+        st.winner = crate::state::Winner::None;
+        compose_board_rgba(450, 800, Some(&st), Screen::Game, None)
+    }
+
+    // 半区平均亮度辅助已废弃——半区含大量背景（棋盘底/顶栏），棋子占比小，
+    //   背景不对称污染比较。改用【同一布局仅 turn 不同】的双渲染逐像素 diff：
+    //   只有行动方棋子变化（±TURN_HIGHLIGHT），背景完全抵消。
+
+    #[test]
+    fn turn_highlight_pixel_diff() {
+        let blue_turn = render(crate::state::SIDE_BLUE);
+        let red_turn = render(crate::state::SIDE_RED);
+        let mut blue_brighter = 0usize;  // BLUE 行动时亮于 RED 行动时 = 蓝方棋子
+        let mut red_brighter = 0usize;   // RED 行动时亮于 BLUE 行动时 = 红方棋子
+        let mut blue_delta_sum = 0i64;
+        let mut red_delta_sum = 0i64;
+        for (b, r) in blue_turn.iter().zip(red_turn.iter()) {
+            let d = *b as i32 - *r as i32;
+            if d > 0 { blue_brighter += 1; blue_delta_sum += d as i64; }
+            else if d < 0 { red_brighter += 1; red_delta_sum += (-d) as i64; }
+        }
+        // 判据 1（方向性）：蓝/红两方棋子都存在且被提亮（双方半区都有子）。
+        assert!(blue_brighter > 500, "蓝方棋子应被提亮（BLUE 行动时更亮），diff 像素={}", blue_brighter);
+        assert!(red_brighter > 500, "红方棋子应被提亮（RED 行动时更亮），diff 像素={}", red_brighter);
+        // 判据 2（量级）：平均 delta ≈ TURN_HIGHLIGHT（24），过小则提亮不可见（假绿）。
+        let blue_avg = blue_delta_sum as f64 / blue_brighter as f64;
+        let red_avg = red_delta_sum as f64 / red_brighter as f64;
+        assert!((blue_avg - TURN_HIGHLIGHT as f64).abs() < 6.0,
+            "蓝方提亮量级应≈TURN_HIGHLIGHT，got {:.2}", blue_avg);
+        assert!((red_avg - TURN_HIGHLIGHT as f64).abs() < 6.0,
+            "红方提亮量级应≈TURN_HIGHLIGHT，got {:.2}", red_avg);
+        // 判据 3（突变可杀伤）：TURN_HIGHLIGHT=0 → 双渲染完全相等 → blue_brighter=0 → FAIL。
+        //   由本测试在常量改 0 时自动体现（blue_brighter=0 < 500）。
     }
 }

@@ -69,8 +69,14 @@ impl asset::DrawTarget for QuadTarget {
         });
     }
     fn piece(&mut self, hidden: bool, sc: usize, sr: usize, cell_w: usize, cell_h: usize,
-             _uv_h: usize, cx: f32, cy: f32, pw: usize, ph: usize, _base: [u8; 3]) {
+             _uv_h: usize, cx: f32, cy: f32, pw: usize, ph: usize, _base: [u8; 3],
+             lighten: u8) {
         if pw == 0 || ph == 0 || cell_w == 0 || cell_h == 0 { return; }
+        // ★ ROUND_52d 行动方微亮：GPU 显示列表只能表达【乘法】tint（shader `t.rgb*i.tint.rgb`），
+        //   与 CPU 的精确加法 `saturating_add(lighten)` 不同。乘法近似 1+lighten/255 提亮方向一致
+        //   （24/255≈9%：c=150 → +13.5，CPU 加法 +24）。判据在 CPU 路径（compose_board_rgba），
+        //   GPU 仅为方向性微亮提示，非精确像素契约（设备 PENDING，无 GPU 像素判据）。
+        let k = 1.0 + lighten as f32 / 255.0;
         self.quads.push(Quad {
             tex: if hidden { Tex::PieceBack } else { Tex::PieceFront },
             sx0: sc as u32 * cell_w as u32,
@@ -79,7 +85,7 @@ impl asset::DrawTarget for QuadTarget {
             sh: cell_h as u32,
             dx0: cx - pw as f32 * 0.5, dy0: cy - ph as f32 * 0.5,
             dw: pw as f32, dh: ph as f32,
-            tint: [1.0, 1.0, 1.0, 1.0],
+            tint: [k, k, k, 1.0],
         });
     }
 }
