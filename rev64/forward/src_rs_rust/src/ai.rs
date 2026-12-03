@@ -189,7 +189,10 @@ pub fn ai_pick(st: &State, level: u8) -> Option<Move> {
         }
     }
     let mut bf = None; // 贪心最优走子 (from, to)
-    let mut bs: i32 = -1;
+    // ★ ROUND_52 P0-1：旧 `bs = -1` 导致所有送死着法（`eff ≈ -100_000 < -1`）
+    //   无法更新 `bf` → `bf = None` → `ai_pick` 返 `None` → 引擎软锁。
+    //   改 `i32::MIN`：任何着法（含送死）都能更新 `bf`，P0-1 兜底段才能兜住。
+    let mut bs: i32 = i32::MIN;
     // ★ ROUND_45b（用户"直线不吃棋子"实锤）：安全吃子候选（真实吃子且不被反吃）。
     //   exchange_adjust 未罚（sc==sc0）且非同级互杀（sc0>2）→ 安全净吃。
     //   level1 优先安全吃子（旧阈值 bs>=100 太高：师长吃排长=50<100 不达 → 选行营，
@@ -277,31 +280,38 @@ pub fn ai_pick(st: &State, level: u8) -> Option<Move> {
         }
     }
 
-    // 难度分流
-    // ★ ROUND_45（用户"有对手不吃"实锤）：level1 旧版 wf（空移）恒优先于 bf（吃子），
-    //   见子不吃=傻（诊断实测：连长吃排长净得130，level1 却选行营空移）。改规格：
-    //   新手区仍不冒险（不吃挂子/送死），但【明确安全净吃】（材料净得≥吃子阈值）
-    //   优先于空移——不违背"新手区被动"（被动=不冒险，非见子不吃）。
+    // ★ ROUND_52 P0-1（审计 P0）：贪心门槛 `bs >= 1` 在**所有着法都是送死**（`bs = -100_000`）时
+    //   拒绝返回任何着法 → `ai_pick` 返 `None` → 引擎 `run_ai_reply` 既不落子也不重排节拍
+    //   → **软锁**（规则层 `side_stalemated = false` 说"可动"，AI 层说"无着"，引擎谁也不认）。
+    //   构造：己方子所有规则合法目标全为更强明子（弱撞强 = `gen_moves` 过滤排除，
+    //   贪心 `ai_score = -100_000 < 1` 也排除）→ 整局卡死。
+    //   修：`bs >= 1` 正常返回；否则 **回退到"最差中的最好"**（仍选 `bf`，哪怕送死）
+    //   → 总比不动等死好（与规则层"困毙判负"语义一致）。
+    let best = |f: usize, t: usize| Move { from: f, to: t, is_flip: false };
     if level == 1 {
-        // ★ ROUND_45b：安全吃子（不被反吃、非同级互杀）优先——新手区被动=不冒险，
-        //   安全吃子不算冒险（诊断实测：旧 bs>=100 阈值致"直线吃排长=50 不达→选行营"）。
+        // ★ ROUND_45b：安全吃子（不被反吃、非同级互杀）优先——新手区被动=不冒险。
         if let Some((f, t)) = bf_safe {
             if bs_safe > 2 {
-                return Some(Move { from: f, to: t, is_flip: false });
+                return Some(best(f, t));
             }
         }
         if let Some((f, t)) = wf {
-            return Some(Move { from: f, to: t, is_flip: false });
+            return Some(best(f, t));
         }
         if let Some((f, t)) = bf {
             if bs >= 1 {
-                return Some(Move { from: f, to: t, is_flip: false });
+                return Some(best(f, t));
             }
         }
     } else if let Some((f, t)) = bf {
         if bs >= 1 {
-            return Some(Move { from: f, to: t, is_flip: false });
+            return Some(best(f, t));
         }
+    }
+    // ★ P0-1 兜底：所有着法都是送死（bs < 1）→ 选"最差中的最好"（`bf` 记录的最大分）。
+    //   规则层仍可动（side_stalemated=false）但 AI 无着 = 软锁。困毙判负总好过永久卡死。
+    if let Some((f, t)) = bf {
+        return Some(best(f, t));
     }
 
     // 无走子 → 翻棋候选（接受 0xFF 定色归 me + 己方暗子）
@@ -1285,14 +1295,18 @@ fn evaluate(st: &State) -> i32 {
     //   但 rulelay（布局玩法）「任何棋子都能扛军旗」→ 布局玩法下扛旗不看雷数，
     //   挖雷进度与胜法无关（纯噪声，且会把 AI 往雷区推）。
     //   故：仅 mode==FLIP 且 cfg4 开（暗棋门槛）时计此项。
+    // ★ ROUND_52（P0）：`flag_win_threat` 已提至块外（明棋也需扛旗压力）；
+    //   `worker_win_pressure` / `MINE_CLEAR_BONUS` 仍留在块内（暗棋专属）。
     if st.mode == crate::state::MODE_FLIP && st.cfg[4] == 1 {
         s += MINE_CLEAR_BONUS
             * (mine_progress(st, me) - mine_progress(st, opp));
-        // ★ ROUND_49：暗棋胜机（工兵保存 + 扛旗威胁）——见 worker_win_pressure / flag_win_threat。
-        //   MINE_CLEAR_BONUS 只奖"已挖"，不奖"还有工兵能挖/能扛"；旧版 AI 有子不执行胜法。
+        // ★ ROUND_49：暗棋胜机（工兵保存）——见 worker_win_pressure。
         s += worker_win_pressure(st, me);
-        s += flag_win_threat(st, me);
     }
+    // ★ ROUND_52（P0）：扛旗威胁**两模式通用**（明棋任何子可扛 / 暗棋工兵+挖雷后扛）——
+    //   `flag_threat_of` 内部按 `is_flip_rule` 分流。旧代码只在 FLIP+cfg4 块内调用
+    //   → 明棋下恒返 0 → AI 永不扛旗（实测明棋 level3 不选 50→55=旗）。
+    s += flag_win_threat(st, me);
     // ★ ROUND_34 新增：**可动子数差**（原文依据 = rulelay/ruleflip「杀光对方所有能移动的
     //   棋子则获得胜利」）。旧评估只算材料总额 → 同级互换（材料差 0）与"安全空走"同分，
     //   AI 无杀子动机（"杀光"这条胜法在评估里完全不可见）。
@@ -1832,23 +1846,30 @@ fn flag_win_threat(st: &State, me: crate::state::Side) -> i32 {
 }
 
 fn flag_threat_of(st: &State, side: crate::state::Side) -> i32 {
-    if st.mines_cleared[side as usize] < 3 {
-        return 0; // 未挖满 3 雷 → 无扛旗胜法（rules.rs cfg4 门控）
+    // ★ ROUND_52（用户"AI 不扛旗"P0 实锤）：**明棋 vs 暗棋分路**。
+    //   明棋（rulelay）：「任何棋子都能扛军旗」——不需挖雷，任何己方子到旗即胜。
+    //   暗棋（ruleflip + cfg4=1）：「工兵挖 3 雷后扛旗」——mines_cleared≥3 门控。
+    //   旧代码无条件检查 mines_cleared → 明棋下恒返 0 → evaluate 无扛旗压力
+    //   → negamax 路径 AI 永不扛旗（实测明棋 level3 选 50→30 不选 50→55=旗）。
+    let is_flip_rule = st.mode == crate::state::MODE_FLIP && st.cfg[4] == 1;
+    if is_flip_rule && st.mines_cleared[side as usize] < 3 {
+        return 0; // 暗棋：未挖满 3 雷 → 无扛旗胜法
     }
     let flag = match enemy_flag_pos(st, side) {
         Some(f) => f,
         None => return 0, // 敌旗未翻明 → 无已知目标
     };
-    // ★ ROUND_49：最近存活工兵到敌旗的**BFS 路径距离**（取代旧曼哈顿）。
-    //   曼哈顿距离在"工兵被己方子卡住"时是局部极小（seed201 实测：工兵@(1,2) 距旗 8 格，
-    //   被己方司令/师长卡住，所有方向都增加曼哈顿距离 → 工兵原地打转 38 步）。
-    //   BFS 从旗向外扩展（公路一步 + 行营斜线），己方非工兵阻挡、空格/敌子可过，
-    //   返回最近工兵的**真实路径格数**；被彻底堵死 → i32::MAX → 胜机 0（无法扛旗）。
-    let d = worker_bfs_dist(st, side, flag);
+    let d = if is_flip_rule {
+        // 暗棋：最近存活工兵到敌旗的 BFS 路径距离（见 worker_bfs_dist 注释）
+        worker_bfs_dist(st, side, flag)
+    } else {
+        // 明棋：最近**任意可动子**到敌旗的 BFS 路径距离
+        nearest_movable_bfs_dist(st, side, flag)
+    };
     if d == i32::MAX {
-        return 0; // 无工兵可达 → 无法执行胜法
+        return 0; // 无子可达 → 无法执行胜法
     }
-    // 陡峭格位：d 小（工兵近旗）→ 威胁大；d 大（绕行）→ 递减到轻引。
+    // 陡峭格位：d 小（近旗）→ 威胁大；d 大（绕行）→ 递减到轻引。
     // 单调递减，且 d≥4 恒 < FLAG_THREAT_DIST3（不反向压近距）。
     match d {
         1 => FLAG_THREAT_DIST1,
@@ -1860,8 +1881,77 @@ fn flag_threat_of(st: &State, side: crate::state::Side) -> i32 {
         7 => 110,
         8 => 90,
         9 => 70,
-        // 远（≥10 格）：轻引（不压防御/炸弹进营），只让工兵"大致朝旗方向走"。
+        // 远（≥10 格）：轻引（不压防御/炸弹进营），只让子"大致朝旗方向走"。
         _ => 50,
+    }
+}
+
+/// ★ ROUND_52：明棋下**最近任意可动己方子**到敌旗的 BFS 路径距离。
+///   与 `worker_bfs_dist` 的区别：明棋任何子都能扛旗（不限工兵），
+///   且己方子**不阻挡**（都能让路，非工兵也会移动）。
+///   从旗向外 BFS：4 邻 + 行营斜线，空格可过、敌子可过（吃代价忽略）、
+///   己方子可过（它们会让路）。首达己方可动子 = 终点。
+fn nearest_movable_bfs_dist(st: &State, side: crate::state::Side, flag: (i32, i32)) -> i32 {
+    const INF: i32 = i32::MAX / 2;
+    let fi = crate::board::cell_index(flag.0 as usize, flag.1 as usize);
+    if fi >= crate::board::N_CELLS {
+        return INF;
+    }
+    let mut dist = [INF; crate::board::N_CELLS];
+    dist[fi] = 0;
+    let mut q = std::collections::VecDeque::new();
+    q.push_back(fi);
+    while let Some(cur) = q.pop_front() {
+        let d = dist[cur];
+        let cr = crate::board::cell_row(cur) as i32;
+        let cc = crate::board::cell_col(cur) as i32;
+        for (dr, dc) in [
+            (-1i32, 0i32), (1, 0), (0, -1), (0, 1),
+            (-1, -1), (-1, 1), (1, -1), (1, 1),
+        ] {
+            let nr = cr + dr;
+            let nc = cc + dc;
+            if nr < 0 || nr >= crate::board::BOARD_ROWS as i32
+                || nc < 0 || nc >= crate::board::BOARD_COLS as i32 {
+                continue;
+            }
+            if !crate::board::is_road_step(cr, cc, nr, nc) {
+                continue;
+            }
+            let ni = crate::board::cell_index(nr as usize, nc as usize);
+            if dist[ni] != INF {
+                continue;
+            }
+            let c = &st.cells[ni];
+            if c.is_empty() {
+                dist[ni] = d + 1;
+                q.push_back(ni);
+            } else if c.side != side {
+                dist[ni] = d + 1; // 敌子可过（吃，代价忽略）
+                q.push_back(ni);
+            } else {
+                // 己方子：可过（明棋任何子都能扛旗，它们会让路）
+                dist[ni] = d + 1;
+                q.push_back(ni);
+            }
+        }
+    }
+    // 最近己方可动子（非旗/非雷/非空/已翻明）的路径距离
+    let mut best = INF;
+    for (i, c) in st.cells.iter().enumerate() {
+        if c.is_empty() || !c.revealed || c.side != side {
+            continue;
+        }
+        let r = i32::from(rank_of(c).0);
+        if r == RANK_FLAG.0 as i32 || r == RANK_MINE.0 as i32 {
+            continue; // 旗/雷不可动
+        }
+        best = best.min(dist[i]);
+    }
+    if best >= INF {
+        i32::MAX
+    } else {
+        best
     }
 }
 
@@ -2503,5 +2593,58 @@ mod tests {
         let mvs4 = gen_moves(&st, false);
         assert!(mvs4.iter().any(|m| m.from == 30 && m.to == 35),
             "反向对照：炸弹撞司令(rank10 vs rank1)不得被送死过滤误伤——这是炸弹唯一使命");
+    }
+
+    /// ★ ROUND_52 P0-1（审计 P0）：**全送死局面不得返 None**（引擎软锁）。
+    ///   旧 `bs = -1` + `eff < -1` → `bf = None` → `ai_pick` 返 `None`
+    ///   → `run_ai_reply` 既不落子也不重排节拍 → 永久卡死。
+    ///   判据防空转：先断言规则层**可动**（`can_move` 返回 true），再断言 AI 选着。
+    #[test]
+    fn ai_pick_fallback_when_all_moves_suicidal() {
+        use crate::board::is_road_step;
+        let mut st = State::new();
+        st.mode = MODE_LAY;
+        st.cfg = [1, 1, 1, 1, 0];
+        st.turn = crate::state::SIDE_RED;
+        st.stage = crate::state::Stage::Play;
+        st.winner = crate::state::Winner::None;
+        let red = crate::board::cell_index(5usize, 2usize);
+        st.cells[red] = Cell { rank: Rank(8), side: crate::state::SIDE_RED, revealed: true };
+        let (rr, rc) = (5i32, 2i32);
+        let mut rule_legal = 0;
+        for r in 0..12i32 {
+            for c in 0..5i32 {
+                if (r, c) == (rr, rc) || !is_road_step(rr, rc, r, c) { continue; }
+                let idx = crate::board::cell_index(r as usize, c as usize);
+                st.cells[idx] = Cell { rank: Rank(7), side: crate::state::SIDE_BLUE, revealed: true };
+                if rules::can_move(&st, red, idx) { rule_legal += 1; }
+            }
+        }
+        assert!(rule_legal > 0, "前提：规则层应有合法着法（否则不是 P0-1 场景）");
+        assert!(!crate::rules::side_stalemated(&st, crate::state::SIDE_RED),
+            "前提：规则层不应判困毙（P0-1 = 规则可动但 AI 无着）");
+        let mv1 = super::ai_pick(&st, 1).expect("P0-1：level1 全送死局面须有兜底着法");
+        let mv3 = super::ai_pick(&st, 3).expect("P0-1：level3 同上");
+        assert_eq!(mv1.from, red, "兜底应选己方子");
+        assert_eq!(mv3.from, red, "兜底应选己方子");
+    }
+
+    /// ★ ROUND_52（用户"AI 不扛旗"P0）：明棋 level3 须扛军旗。
+    ///   根因：`try_move` 扛旗分支漏切 turn → `terminal` 评分反转 → negamax 选别处。
+    ///   判据防空转：先断言 `can_move` 允许扛旗，再断言 AI 选了它。
+    #[test]
+    fn ai_pick_captures_flag_in_open_mode() {
+        use crate::state::Winner;
+        let mut st = State::new();
+        st.mode = MODE_LAY;
+        st.cfg = [1, 1, 1, 1, 0];
+        st.turn = crate::state::SIDE_BLUE;
+        st.stage = crate::state::Stage::Play;
+        st.winner = Winner::None;
+        st.cells[50] = Cell { rank: Rank(3), side: crate::state::SIDE_BLUE, revealed: true };
+        st.cells[55] = Cell { rank: Rank(12), side: crate::state::SIDE_RED, revealed: true };
+        assert!(rules::can_move(&st, 50, 55), "前提：明棋扛旗应合法");
+        let mv = super::ai_pick(&st, 3).expect("应有着法");
+        assert_eq!(mv.to, 55, "明棋 level3 应扛旗(55)，实选 {}->{}", mv.from, mv.to);
     }
 }

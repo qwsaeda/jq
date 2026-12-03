@@ -117,7 +117,10 @@ fn strength_and_bomb_discipline_30() {
                 let to_camp = is_camp(to_r, to_c);
                 if to_has_enemy {
                     bomb_eat += 1;
-                    if i32::from(rank_of(&st.cells[mv.to])) <= 3 {
+                    // ★ ROUND_52 P1-1 修（审计）：旧用 `st.cells[mv.to]`（着法**后**），
+                    //   炸弹同归后目标格 rank=0（空）恒 ≤ 3 → 断言恒真（判据空转）。
+                    //   改 `before.cells[mv.to]`（着法**前**快照，`:94` 已克隆）。
+                    if i32::from(rank_of(&before.cells[mv.to])) <= 3 {
                         bomb_eat_strong += 1;
                     }
                 } else if from_camp && !to_camp {

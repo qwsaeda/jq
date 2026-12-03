@@ -612,6 +612,10 @@ pub fn try_move(st: &mut State, from: usize, to: usize) -> Result<Ev, MoveError>
                 st.cells[from] = Cell::empty();
                 st.total_moves += 1;
                 st.moves_since_eat = 0;
+                // ★ ROUND_52（P0）：切 turn——旧版漏切 → `terminal` 把 winner 误判为
+                //   "轮到的方"（实际是"刚走的那方"赢了）→ negamax 扛旗评分反转
+                //   （本该 MATE 成了 -MATE，AI 永远不扛旗）。
+                st.turn = me.opposite();
             }
             return Ok(Ev::Flag);
         } else {

@@ -112,6 +112,8 @@ fn anim_mutual_draws_moving_piece() {
     };
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64).unwrap_or(0);
+    // ★ ROUND_52 修（审计 P0）：`dur_ms` 旧 160，存活窗 480ms，CPU 渲染首次解码
+    //   BG/ATLAS 缓存常超窗 → 动画过期 → 移动子不画 → 单跑 8/8 FAIL。改大值防 flaky。
     publish_move_anim(MoveAnim {
         path: vec![30, 31],
         mover_rank: 8,
@@ -121,7 +123,7 @@ fn anim_mutual_draws_moving_piece() {
         victim_revealed: true,
         outcome: MoveOutcome::Mutual,
         started_ms: now,
-        dur_ms: 160,
+        dur_ms: 1_000_000,
     });
     // 渲染一帧：同归状态下**移动子必须可见**（落点格为空）
     let px = junqi_rs::asset::compose_board_rgba(450, 800, Some(&after), junqi_rs::ui::Screen::Game, None);
