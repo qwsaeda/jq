@@ -21,9 +21,16 @@
 //! ① `losses == 0`（不输）② **`suicide == 0`（明棋弱撞强=确定性自杀，本轮核心修复）**
 //! ③ 炸弹零弱子吃。胜率/和棋数/营内率降为**信息性报告**（同"营内率"口径，不作硬门禁）。
 //!
+//! ★ ROUND_52d 门禁更正（2026-12-04，dig_pressure 隔离实测）：②送死门禁改**可避免送死**——
+//!   被迫全送死局面（无替代走子 + 无翻棋，P0-1 兜底返回最差中的最好）是**合法终局**，
+//!   非纪律失败（实锤 seed28/tm=110：非自杀替代=0 + 可翻格=0）。纪律语义=不浪费子，
+//!   被迫送死不计。本样本实测（曼哈顿 dig_pressure + discipline_veto）：**胜14 负0 和16**、
+//!   送死=0（可避免）、炸弹 0 弱子吃、营内率 76.9%。
+//!
 //! 断言要点：
 //!   - **不输**：loss == 0（硬门禁）；
-//!   - **零送死**（★ ROUND_52 新硬门禁）：明棋弱撞强次数 == 0（炸弹豁免）；
+//!   - **零可避免送死**（★ ROUND_52 硬门禁，★ ROUND_52d 更正口径）：明棋弱撞强且有
+//!     非自杀替代却仍送死次数 == 0（炸弹豁免；被迫全送死不计）；
 //!   - **炸弹纪律**（用户"炸弹撞小棋子"投诉核心）：炸弹吃子**全部**为强子（rank≤3），
 //!     弱子（rank>3）吃子次数 == 0；
 //!   - 胜率/和棋数/营内率 = 时均口径统计——**信息性报告**，不作硬门禁：
@@ -32,8 +39,46 @@
 use junqi_rs::ai::ai_pick;
 use junqi_rs::board::is_camp;
 use junqi_rs::rules;
-use junqi_rs::state::{rank_of, Stage, Winner, SIDE_BLUE, RANK_BOMB};
+use junqi_rs::state::{rank_of, Stage, Winner, SIDE_BLUE, RANK_BOMB, State};
 use std::time::Instant;
+
+/// ★ ROUND_52d：判断某方是否有**非自杀**的替代着法（合法非自杀走子或翻棋）。
+///   用于区分"可避免送死"（纪律失败）与"被迫全送死"（P0-1 兜底，合法终局）。
+///   口径 = gen_moves 纪律过滤的补集：存在任一合法着法（规则层允许）且
+///   （非弱撞强 或 翻棋）→ 有替代。
+fn has_non_suicidal_alternative(st: &State) -> bool {
+    let me = st.turn;
+    // 翻棋永远是非自杀替代
+    for i in 0..60 {
+        if rules::can_flip(st, i) {
+            return true;
+        }
+    }
+    // 走子：存在非弱撞强的规则合法着法
+    for i in 0..60 {
+        let c = &st.cells[i];
+        if c.is_empty() || c.side != me || !c.revealed {
+            continue;
+        }
+        let ar = i32::from(rank_of(c));
+        if ar == 12 || ar == 11 {
+            continue; // 旗/雷源不可走
+        }
+        for t in 0..60 {
+            if t == i || !rules::can_move(st, i, t) {
+                continue;
+            }
+            let d = &st.cells[t];
+            let suicidal = !d.is_empty() && d.side != me && d.revealed
+                && ar != RANK_BOMB.0 as i32
+                && i32::from(rank_of(d)) > 0 && ar > i32::from(rank_of(d));
+            if !suicidal {
+                return true;
+            }
+        }
+    }
+    false
+}
 
 #[test]
 #[ignore]
@@ -102,6 +147,10 @@ fn strength_and_bomb_discipline_30() {
             }
             // ★ ROUND_52：统计**送死**（明棋弱撞强）。`before` 是着法前快照，victim 原状可见。
             //   炸弹豁免（撞司令 rank10>rank1 但同归于尽，是使命非自杀）。
+            //   ★ ROUND_52d 修正：只计**可避免**送死（有非自杀替代却仍送死）——被迫全送死
+            //   局面（无替代 + 无翻棋，P0-1 兜底返回最差中的最好）是**合法终局**，非纪律失败。
+            //   实锤 seed28/tm=110：非自杀替代=0 + 可翻格=0 → 唯一合法着法全是自杀，AI 被迫
+            //   选最差中的最好（困毙判负总好过软锁）。此场景不计送死（纪律门禁语义=不浪费子）。
             if !mv.is_flip {
                 let victim = &before.cells[mv.to];
                 let atk = &before.cells[mv.from];
@@ -109,7 +158,10 @@ fn strength_and_bomb_discipline_30() {
                 let vr = i32::from(rank_of(victim));
                 if !victim.is_empty() && victim.side != atk.side && vr > 0 && vr < 10
                     && ar > vr && ar != RANK_BOMB.0 as i32 {
-                    suicide += 1;
+                    // 有非自杀替代（合法着法或翻棋）却仍送死 → 可避免，计违规
+                    if has_non_suicidal_alternative(&before) {
+                        suicide += 1;
+                    }
                 }
             }
             if is_blue_bomb {

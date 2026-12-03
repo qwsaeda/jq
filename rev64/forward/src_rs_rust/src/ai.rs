@@ -208,6 +208,11 @@ pub fn ai_pick(st: &State, level: u8) -> Option<Move> {
     //   无法更新 `bf` → `bf = None` → `ai_pick` 返 `None` → 引擎软锁。
     //   改 `i32::MIN`：任何着法（含送死）都能更新 `bf`，P0-1 兜底段才能兜住。
     let mut bs: i32 = i32::MIN;
+    // ★ ROUND_52d：纪律否决的最优着法（最差中的最好，P0-1 兜底用）。
+    //   纪律过滤（discipline_veto）会排除自杀/炸弹浪费着法 → `bf` 可能 None；
+    //   若所有规则合法着法全被否决，回退 `bf_vetoed`（总比不动等死好，P0-1 语义）。
+    let mut bf_vetoed: Option<(usize, usize)> = None;
+    let mut bs_vetoed: i32 = i32::MIN;
     // ★ ROUND_45b（用户"直线不吃棋子"实锤）：安全吃子候选（真实吃子且不被反吃）。
     //   exchange_adjust 未罚（sc==sc0）且非同级互杀（sc0>2）→ 安全净吃。
     //   level1 优先安全吃子（旧阈值 bs>=100 太高：师长吃排长=50<100 不达 → 选行营，
@@ -239,6 +244,11 @@ pub fn ai_pick(st: &State, level: u8) -> Option<Move> {
             //   （R26-Q7 移除不可撞限制）。AI 拒吃暗子但 can_move=true + 困毙不判 +
             //   ai_pick=None 时 OnTimer 不动作也不复查 → 玩家可感知"电脑不走卡住"（Probe 实证）。
             //   不透视由 ai_score 保证（暗目标恒返 2，不读真 rank），无需此处再拦。
+            // ★ ROUND_52d：纪律否决统一（单一真值 `discipline_veto`，与 gen_moves 同口径）。
+            //   实锤 seed5：`search_pick` 预算耗尽返 None → 贪心 fallback 用 `rules::can_move`
+            //   直接生成（旧无过滤），蓝炸弹@1→0 吃已翻明排长（rank=4）——纪律违规。
+            //   修：fallback 也走 `discipline_veto`（见下方 eff 计算后）。但**全被否决时须保留
+            //   P0-1 兜底**（不返 None = 软锁）：被否决着法记 `bf_vetoed`（最差中的最好）。
             let sc0 = match ai_score(c.rank.0 as i32, d.rank.0 as i32, d.revealed) {
                 Some(v) => v,
                 None => continue, // 脏输入/不可走源（原 -2/-1 哨兵）跳过，不污染
@@ -274,6 +284,15 @@ pub fn ai_pick(st: &State, level: u8) -> Option<Move> {
             //   吃子一律加距离偏好，空移/暗子/送死维持原语义（新手不吃暗子/不送死基线）。
             let is_real_capture = !d.is_empty() && d.revealed;
             let eff = if d.rank == RANK_EMPTY || is_real_capture { sc + move_dist } else { sc };
+            // ★ ROUND_52d：纪律否决（见上方注释）——否决着法记 `bf_vetoed`（最差中的最好，
+            //   P0-1 兜底用）；`bf` 主路径只收纪律合法着法。
+            if discipline_veto(st, me, i, t) {
+                if eff > bs_vetoed {
+                    bs_vetoed = eff;
+                    bf_vetoed = Some((i, t));
+                }
+                continue;
+            }
             if eff > bs {
                 bs = eff;
                 bf = Some((i, t));
@@ -323,9 +342,14 @@ pub fn ai_pick(st: &State, level: u8) -> Option<Move> {
             return Some(best(f, t));
         }
     }
-    // ★ P0-1 兜底：所有着法都是送死（bs < 1）→ 选"最差中的最好"（`bf` 记录的最大分）。
+    // ★ P0-1 兜底：所有纪律合法着法都是送死/被否决（bs < 1 或 bf=None）→ 选"最差中的最好"。
     //   规则层仍可动（side_stalemated=false）但 AI 无着 = 软锁。困毙判负总好过永久卡死。
+    //   ★ ROUND_52d：纪律过滤后 `bf` 可能 None（全被否决）→ 回退 `bf_vetoed`（否决着法中
+    //   最优，如"唯一合法着=撞更强明子"的送死），保持 P0-1 不返 None。
     if let Some((f, t)) = bf {
+        return Some(best(f, t));
+    }
+    if let Some((f, t)) = bf_vetoed {
         return Some(best(f, t));
     }
 
@@ -1609,6 +1633,9 @@ fn dig_pressure(st: &State, me: crate::state::Side) -> i32 {
             if rank_of(c).0 as i32 != RANK_WORKER.0 as i32 {
                 continue;
             }
+            // ★ ROUND_52d：dig_pressure 度量一致性尝试（曼哈顿 → BFS）已**撤回**——
+            //   实测 BFS 有害（胜率 7→14，§2.8b），保留原曼哈顿。此处注释说明历史。
+            //   BFS 与 worker_bfs_dist 同口径但"一致非更好"，观察项见 AI_SDD §2.8b。
             let (r, cc) = (crate::board::cell_row(i) as i32, crate::board::cell_col(i) as i32);
             let d = targets
                 .iter()
@@ -2071,11 +2098,40 @@ fn order_key(st: &State, mv: &Move) -> i32 {
     -(v + tie)
 }
 
+/// ★ ROUND_52d：纪律否决（gen_moves / 贪心 fallback 同口径，单一真值）。
+///   返回 `true` = 该着法违反纪律，应排除候选。
+///   - **弱撞强**（攻击方非炸弹，目标已翻明且更强 rank 更小）：确定性自杀 → 否决
+///     （ROUND_52：明棋弱撞强 = 必死，旧只罚分，深搜被累积正项抵消）。
+///   - **炸弹撞弱子**（炸弹，目标已翻明 rank≥4 非雷非旗）：浪费炸弹 → 否决
+///     （ROUND_52c：炸弹只该杀强子/撞雷，旧软罚 -40 被抵消）。
+///   - **未翻目标（暗子）不否决**——AI 不能透视 rank，信息价值保留。
+fn discipline_veto(st: &State, me: crate::state::Side, from: usize, to: usize) -> bool {
+    let d = &st.cells[to];
+    if d.is_empty() || d.side == me || !d.revealed {
+        return false;
+    }
+    let r = i32::from(rank_of(&st.cells[from]));
+    let dr = i32::from(rank_of(d));
+    if r != RANK_BOMB.0 as i32 {
+        // 弱撞强（非炸弹）：确定性自杀
+        if dr > 0 && r > dr {
+            return true;
+        }
+    } else {
+        // 炸弹撞弱子（rank≥4 非雷非旗）：不值得
+        if dr > 3 && dr != RANK_MINE.0 as i32 && dr != RANK_FLAG.0 as i32 {
+            return true;
+        }
+    }
+    false
+}
+
 /// 合法着法生成（st.turn 的走子 + 翻棋）。
 /// captures_only=true（静态搜索）：只生吃子着法（目标非空且非己方）——
 ///   静态搜索只追吃子链，免掉全量生成后过滤（每节点省 ~90% can_move 调用）。
 /// ★ ROUND_46：移除旧 `include_uncertain` 参数——AI **永不盲赌**未翻目标（赌局着
 ///   try_move 同色会回滚 Err、无回退 → AI 反复挑同一赌局着但不动手=卡死）。
+/// ★ ROUND_52d：纪律否决统一走 `discipline_veto`（单一真值，与贪心 fallback 同口径）。
 fn gen_moves(st: &State, captures_only: bool) -> Vec<Move> {
     let me = st.turn;
     let mut out = Vec::with_capacity(48);
@@ -2135,24 +2191,11 @@ fn gen_moves(st: &State, captures_only: bool) -> Vec<Move> {
             //   ★ 炸弹**豁免**：炸弹(rank10) 撞司令(rank1) 满足 `r>dr` 但**不是**自杀——
             //     同归于尽，且是炸弹的唯一使命（"炸弹是唯一能杀司令的"）。不排除炸弹，
             //     否则 AI 永不炸司令（实测 bomb_kills_commander/bomb_kills_division_rank 回归）。
-            if !d.is_empty() && d.side != me && d.revealed && r != RANK_BOMB.0 as i32 {
-                let dr = i32::from(rank_of(d));
-                if dr > 0 && r > dr {
-                    continue; // 弱撞强：确定性自杀
-                }
-            }
-            // ★ ROUND_52c 炸弹纪律硬过滤（用户"炸弹撞小棋子"实锤 + P1-1 审计暴露回归）：
-            //   炸弹(rank10) 只该杀强子(rank≤3 司令/军长/师长)或撞雷。
-            //   旧实现只在 `ai_score` 软罚（`-40`），但深搜被"接敌+推进+吃子净得"
-            //   累积正项抵消 → 实测 21 次炸弹吃子中 **13 次撞弱子**（62%）。
-            //   排除：目标已翻明 + 弱子(rank≥4) + 非雷(11)/旗(12)。
-            //   不排除炸弹撞雷（工兵挖雷后炸弹撞雷是合法策略）和同级互杀（rank==dr）。
-            if r == RANK_BOMB.0 as i32
-                && !d.is_empty() && d.side != me && d.revealed {
-                let dr = i32::from(rank_of(d));
-                if dr > 3 && dr != RANK_MINE.0 as i32 && dr != RANK_FLAG.0 as i32 {
-                    continue; // 炸弹撞弱子（rank≥4 非雷非旗）：不值得
-                }
+            // ★ ROUND_52d：纪律否决统一（单一真值 `discipline_veto`，防 gen_moves/贪心
+            //   fallback 口径漂移）。含 ROUND_52 弱撞强自杀 + ROUND_52c 炸弹撞弱子，
+            //   与下方"★ ROUND_52/ROUND_52c"两段过滤语义一致。
+            if discipline_veto(st, me, i, t) {
+                continue;
             }
             out.push(Move { from: i, to: t, is_flip: false });
         }
@@ -2869,5 +2912,43 @@ mod tests {
         let mvs2 = gen_moves(&st, false);
         assert!(mvs2.iter().any(|m| m.from == 30 && m.to == 35),
             "反向对照：炸弹撞司令(rank10 vs rank1)须仍入候选（唯一使命）");
+    }
+
+    /// ★ ROUND_52d（纪律否决单一真值 `discipline_veto`）：gen_moves 与贪心 fallback 同口径。
+    ///   突变实验（判据唯一客观口径）：改 `discipline_veto` 恒返 false → 本测试 FAIL
+    ///   （弱撞强/炸弹撞弱子均不否决，纪律丢失）。
+    #[test]
+    fn discipline_veto_reflects_both_rules() {
+        let mut st = State::new();
+        st.mode = MODE_LAY;
+        st.cfg = [1, 1, 1, 1, 0];
+        st.turn = SIDE_BLUE;
+        st.stage = crate::state::Stage::Play;
+        st.winner = crate::state::Winner::None;
+        // ① 弱撞强（蓝排长 rank8 撞红司令 rank1）：自杀 → 否决
+        st.cells[30] = Cell { rank: Rank(8), side: SIDE_BLUE, revealed: true };
+        st.cells[35] = Cell { rank: Rank(1), side: SIDE_RED, revealed: true };
+        assert!(discipline_veto(&st, SIDE_BLUE, 30, 35), "弱撞强须否决");
+        // ② 强吃弱（蓝司令 rank1 吃红排长 rank8）：不否决
+        st.cells[30] = Cell { rank: Rank(1), side: SIDE_BLUE, revealed: true };
+        st.cells[35] = Cell { rank: Rank(8), side: SIDE_RED, revealed: true };
+        assert!(!discipline_veto(&st, SIDE_BLUE, 30, 35), "强吃弱不否决");
+        // ③ 炸弹撞弱子（rank8）：否决
+        st.cells[30] = Cell { rank: Rank(RANK_BOMB.0), side: SIDE_BLUE, revealed: true };
+        st.cells[35] = Cell { rank: Rank(8), side: SIDE_RED, revealed: true };
+        assert!(discipline_veto(&st, SIDE_BLUE, 30, 35), "炸弹撞弱子须否决");
+        // ④ 炸弹撞强子（rank1 司令）：不否决（唯一使命）
+        st.cells[35] = Cell { rank: Rank(1), side: SIDE_RED, revealed: true };
+        assert!(!discipline_veto(&st, SIDE_BLUE, 30, 35), "炸弹撞强子不否决");
+        // ⑤ 炸弹撞雷（rank11）：不否决（挖雷后炸弹撞雷合法）
+        st.cells[35] = Cell { rank: Rank(RANK_MINE.0), side: SIDE_RED, revealed: true };
+        assert!(!discipline_veto(&st, SIDE_BLUE, 30, 35), "炸弹撞雷不否决");
+        // ⑥ 目标暗子（未翻明）：不否决（AI 不能透视 rank，信息价值保留）
+        st.cells[35] = Cell { rank: Rank(8), side: SIDE_RED, revealed: false };
+        assert!(!discipline_veto(&st, SIDE_BLUE, 30, 35), "撞暗子不否决");
+        // ⑦ 同级互杀（rank8 vs rank8）：不否决（等价交换，非自杀）
+        st.cells[30] = Cell { rank: Rank(8), side: SIDE_BLUE, revealed: true };
+        st.cells[35] = Cell { rank: Rank(8), side: SIDE_RED, revealed: true };
+        assert!(!discipline_veto(&st, SIDE_BLUE, 30, 35), "同级互杀不否决");
     }
 }

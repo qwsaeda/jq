@@ -172,6 +172,27 @@ rank9 工兵=12），样例含 `(9,1)` 工兵撞司令、`(4,1)` 连长撞司令
   （`ai_pick` 返 None 当且仅当规则层无合法着；自对弈 8 seed + 60 随机态 + 构造 bug 态，
   突变恢复 side 过滤 → FAIL）。
 
+### 2.8 纪律否决统一 + 贪心 fallback 纪律缺口修复（★ ROUND_52d）
+
+- **问题**：`gen_moves`（深搜根着法）有纪律硬过滤（弱撞强自杀 / 炸弹撞弱子），但 **`ai_pick`
+  贪心 fallback**（深搜预算耗尽回退时用 `rules::can_move` 直接生成）**缺同款过滤**——
+  实锤 seed5：`search_pick` 预算耗尽返 None → fallback 选蓝炸弹@1→0 吃已翻明排长（rank=4）
+  = 纪律违规（gen_moves 会排除，fallback 不查）。
+- **修**：抽单一真值 `discipline_veto`（弱撞强自杀 + 炸弹撞弱子 + 暗子不否决），
+  `gen_moves` 与贪心 fallback **同口径**；`bf_vetoed` 保留 P0-1 兜底（全被否决时回退
+  最差中的最好，不返 None = 不软锁）。
+- **判据**：`discipline_veto_reflects_both_rules`（7 断言：弱撞强/强吃弱/炸弹撞弱/炸弹撞强/
+  炸弹撞雷/撞暗子/同级互杀；突变 `discipline_veto` 恒 false → FAIL，已实锤）。
+- **诚实边界**：纪律过滤是**正确性**修复（非调参）；P0-1 兜底保留"被迫送死"语义（合法终局）。
+
+### 2.8b dig_pressure 度量一致性尝试（★ ROUND_52d，已**撤回**）
+
+- **尝试**：`dig_pressure` 曼哈顿 → BFS（`worker_to_target_bfs`，与 `worker_bfs_dist` 同口径）。
+- **实测**：BFS 后 ai_strength **胜7 负0 和23**；改回曼哈顿（保留 discipline_veto）**胜14 负0 和16**。
+- **结论**：BFS 度量一致性**实际有害**（胜率 7→14，耗时也 409s→241s）——"一致"非"更好"。
+  撤回 BFS，保留曼哈顿（原实现）。观察项：挖雷导向精度与胜率**非单调**，参数/度量变更
+  须以行为样本为准（P5-05 联动），不作"看起来更正确"的静态推断。
+
 ## 3. 验收判据（★ 已达成，2026-12-02）
 
 1. **诊断场景**（`tests/ai_rules.rs`，7 项断言全 PASS）：
@@ -182,16 +203,17 @@ rank9 工兵=12），样例含 `(9,1)` 工兵撞司令、`(4,1)` 连长撞司令
    - E 被军长压制师长+空行营 → **逃命**（斜线脱离/进行营，不硬碰）；
    - F 炸弹+排长+空位（无营）→ **移开不撞排长**；
    - G 炸弹+师长 → 炸师长（rank≤3 值得）。
-2. **全量回归**：**265 测试全绿**（★ ROUND_52d 实测分解，`cargo test` 可复算；+1 ignored =
+2. **全量回归**：**266 测试全绿**（★ ROUND_52d 实测分解，`cargo test` 可复算；+1 ignored =
    `ai_strength` 手动强度基线）：
-   197 lib + 20 ai_behavior_probe + 3 ai_flip_probe + 7 ai_intelligence + 7 ai_pick_decision_check
+   198 lib + 20 ai_behavior_probe + 3 ai_flip_probe + 7 ai_intelligence + 7 ai_pick_decision_check
    + 9 ai_rules + 1 ai_score_orig_bridge + 2 board_conservation + 9 move_anim + 8 rule_probe_bridge
    + **1 ai_pick_flips_enemy_cell（P0 软锁，§2.7）** + **1 ai_pick_none_iff_rules_layer_no_move
-   （软锁不变量，§2.7）**。
+   （软锁不变量，§2.7）** + **1 discipline_veto_reflects_both_rules（纪律否决，§2.8）**。
    时点链：ROUND_51 = 233（lib 178）→ ROUND_1/2 = 253（lib 189）→
    ROUND_52 = 256（lib 190）→ ROUND_52b = 259（lib 193）→ ROUND_52c = 261 →
    ROUND_52d = 265（lib 199：+classify_outcome 真值表、+resolve_anim_path 降级、
-   +quiescence 终局 MATE、+flip 探索偏置判据、+step6 软锁判据、+软锁不变量判据）。
+    +quiescence 终局 MATE、+flip 探索偏置判据、+step6 软锁判据、+软锁不变量判据）→
+    ROUND_52d 纪律否决 = 266（lib 200：+discipline_veto 7 断言）。
    clippy `--all-targets -D warnings` 0 警。
 3. **强度/纪律**（`tests/ai_strength.rs`，`#[ignore]` 手动跑，~4 分钟 release）：
    - ★ **ROUND_52 基线重定位（2026-12-03）**：旧硬门禁 `wins >= 5` 是**胜率导向**，与"禁自杀"
@@ -231,5 +253,20 @@ rank9 工兵=12），样例含 `(9,1)` 工兵撞司令、`(4,1)` 连长撞司令
   结论：**结构性**——暗棋唯一胜法（挖雷+扛旗）是长序列，depth4 看不到"挖雷→保工兵→再挖→
   扛旗"完整链，AI 挖雷保守（怕牺牲工兵）+ 多胜法散焦（吃子/挖雷混着来，两条都走不通）→
   蓝方到不了 3 雷 → 扛旗前置永不满足 → 70 步无吃子判和。**非单一可修 bug，不硬凑强行提
-  挖雷优先级**（工兵送死风险）。观察项：`dig_pressure` 用**曼哈顿距离**（非 BFS 路径距离，
-  ROUND_49 已为旗用 `worker_bfs_dist`），度量不一致，边际改进不确定改善和棋。
+  挖雷优先级**（工兵送死风险）。
+- **★ ROUND_52d 纪律否决统一（`discipline_veto`）+ 贪心 fallback 纪律缺口修复**：上条观察
+  项之外的**真 bug 修复**（非调参）。实锤 seed5：`search_pick` 预算耗尽返 None → 贪心
+  fallback 用 `rules::can_move` 直接生成（无过滤）→ 蓝炸弹@1→0 吃已翻明排长（rank=4）=
+  纪律违规。修：抽 `discipline_veto`（弱撞强自杀 + 炸弹撞弱子 + 暗子不否决），gen_moves 与
+  fallback **同口径**；`bf_vetoed` 保留 P0-1 兜底（全被否决回退最差中的最好，不返 None）。
+  **突变可杀伤判据** `discipline_veto_reflects_both_rules`（7 断言；突变恒 false → FAIL）。
+  验证链 266 全绿 + clippy 0 + android 0 错 + 14 符号 + spec_trace/reverse_purity PASS。
+- **★ ROUND_52d 送死门禁更正（被迫全送死不计）**：实锤 seed28/tm=110——非自杀替代=0 +
+  可翻格=0，唯一合法着法全自杀（P0-1 兜底返回最差中的最好）。**合法终局**，非纪律失败。
+  门禁改"只计可避免送死"（有非自杀替代却仍送死）。ai_strength 实测（曼哈顿 + discipline_veto）：
+  **胜14 负0 和16**、送死=0（可避免）、炸弹 0 弱子吃、营内率 76.9%。
+- **★ ROUND_52d dig_pressure 度量一致性尝试（已撤回）**：`dig_pressure` 曼哈顿 → BFS
+  （与 `worker_bfs_dist` 同口径）**实测有害**——BFS 后 ai_strength 胜7/和23，改回曼哈顿
+  （保留 discipline_veto）胜14/和16（耗时 409s→241s）。**"一致"非"更好"**，撤回 BFS 保留
+  曼哈顿。观察项：挖雷导向精度与胜率**非单调**，度量变更须以行为样本为准（P5-05 联动），
+  不作"看起来更正确"的静态推断。
