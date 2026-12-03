@@ -285,7 +285,8 @@ mod android_impl {
         // ★ ROUND_51e（`docs_rs/MOVE_ANIM_SDD.md` §2 M0）：发布**动画语义描述符**
         //   （路径 / 移动方身份 / 被吃方身份 / 结果类型 / 时长），渲染层据此播放。
         //   描述符用**动作前**状态（before）构造 → 同归时落点格为空也能取到移动方身份。
-        let path = crate::rules::move_path(before, from, to).unwrap_or_else(|| vec![from, to]);
+        //   INV-5 降级（路径不可得 → [from,to] 直线）抽到 asset::resolve_anim_path（桌面可测）。
+        let path = crate::asset::resolve_anim_path(crate::rules::move_path(before, from, to), from, to);
         let mover = &before.cells[from];
         let mover_rank = crate::state::rank_of(mover).0;
         let mover_side = mover.side.to_raw();
@@ -294,18 +295,9 @@ mod android_impl {
         let victim_rank = if has_victim { crate::state::rank_of(victim).0 } else { 0 };
         let victim_side = victim.side.to_raw();
         let victim_revealed = has_victim && victim.revealed;
-        // 结果类型（INV-3：由事件 + 落点是否为空显式判定，不靠推断）
-        let outcome = if matches!(ev, crate::state::Ev::Mine) {
-            crate::asset::MoveOutcome::Mine
-        } else if !ev.is_capture() {
-            crate::asset::MoveOutcome::Move
-        } else if st.cells[to].is_empty() {
-            crate::asset::MoveOutcome::Mutual // 同归：落点格也空了
-        } else if matches!(ev, crate::state::Ev::Flag) {
-            crate::asset::MoveOutcome::Flag
-        } else {
-            crate::asset::MoveOutcome::Capture
-        };
+        // 结果类型（INV-3：由事件 + 落点是否为空显式判定，不靠渲染推断）。
+        //   判定抽到 asset::classify_outcome（单一真值，桌面可测，审计 P1-1 修复）。
+        let outcome = crate::asset::classify_outcome(ev, st.cells[to].is_empty());
         // ★ ROUND_51e SDD 审计补齐：时序编排改为**单一真值** `asset::schedule_timing`
         //   （时长 + 反馈起点同源产出）→ SDD §4"滑行段与反馈段不重叠"这条判据才可被断言
         //   （此前时长公式在 jni.rs、延迟时刻另行拼装 → 二者可漂移，判据名存实亡）。

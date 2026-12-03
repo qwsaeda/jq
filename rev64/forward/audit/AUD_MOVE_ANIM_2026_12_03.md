@@ -197,3 +197,14 @@
 - 撤回计入：2 项疑似（M2 未实现 / 揭示时机）复核后撤回，写在本台账 §7。
 - 并行会话注意：审计期间 `src/ai.rs` 有**另一会话**的在改内容（`gen_moves` 自杀过滤、
   `i32::MAX` 比较触发 clippy deny），本审计未提交/未还原该文件，与本 SDD 无关，仅登记。
+## 9. 修复记录（ROUND_52b/c）
+
+| 发现 | 修复 | 验证 |
+|---|---|---|
+| P0-1 flaky（墙钟依赖） | `anim_mutual_draws_moving_piece` 的 `dur_ms` 改 `1_000_000`（测试侧，不动实现） | 单跑不再 FAIL |
+| P1-1 INV-3 零判据 | 抽 `asset::classify_outcome(ev, after_dest_empty) -> MoveOutcome`（模块级不 gate）+ 5 类真值表（Mine/非capture/落点空Mutual/Flag/其余Capture），`jni.rs` 改调用它 | `move_outcome_tests::classify_outcome_truth_table` PASS；突变改坏任一返回类型 → FAIL |
+| P1-2 INV-5 零判据 | 抽 `asset::resolve_anim_path(path, from, to)`（不 gate，降级 `[from,to]`）+ 2 断言（None 降级 / Some 用路径），`jni.rs` 改调用它 | `move_outcome_tests::resolve_anim_path_fallback` PASS；改坏降级 → FAIL |
+
+**修复后验证链**：`cargo test --release` **261 全绿**（+2 新增判据）+ `ai_strength` 1 ignored、
+`cargo clippy --release --all-targets` 0 警、`cargo build --release --target aarch64-linux-android` 0 错。
+**修复不改变行为**：`classify_outcome`/`resolve_anim_path` 判定顺序与旧 `jni.rs` 逐字一致（迁址不改行为）。

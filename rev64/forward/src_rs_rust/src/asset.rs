@@ -248,7 +248,11 @@ pub(crate) const MOVE_ANIM_MS: u32 = 200;
 //   ③ 吃子动画与滑行并行。新模型 = (路径, 移动方身份, 结果类型, 时序) 四要素。
 // ══════════════════════════════════════════════════════════════════
 
-/// 走子结果类型（SDD §3 M3）：决定反馈段表现，**不由"落点格空不空"推断**（INV-3）。
+/// 走子结果类型（SDD §3 M3）：决定反馈段表现。判定集中在 `classify_outcome`
+/// （单一真值，事件 + 落点空否**显式**判定，INV-3）；判定发生在游戏逻辑时刻
+/// （`record_move_fx`），渲染层只消费描述符、不做二次推断。
+/// ★ 落点空否只用于区分**同级互杀/炸弹同归**（Eat/Bomb 皆报而落点空）与普通吃子——
+///   这是区分二者的唯一机制，非"渲染推断"（INV-3 语义边界，见 AUD_MOVE_ANIM P1-1）。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MoveOutcome {
     /// 空移 / 推进
@@ -261,6 +265,33 @@ pub enum MoveOutcome {
     Flag,
     /// 工兵挖雷
     Mine,
+}
+
+/// INV-3 结果类型**显式判定**（SDD §2 M0 / §3 M3）。
+/// 纯函数、模块级不 gate → 桌面 `cargo test` 可测（审计 P1-1 修复：原判定在
+/// `jni.rs` 的 `android_impl`（`#[cfg(target_os="android")]`）内，桌面不编译 → 零判据覆盖）。
+/// 参数：`ev` = 走子事件；`after_dest_empty` = 动作后落点格是否为空
+/// （区分同级互杀/炸弹同归与普通吃子的唯一机制——Eat/Bomb 事件而落点皆空）。
+/// ★ 判定顺序与旧 `jni.rs` 逐字一致（迁址不改行为，保证行为不变式）。
+pub fn classify_outcome(ev: crate::state::Ev, after_dest_empty: bool) -> MoveOutcome {
+    if matches!(ev, crate::state::Ev::Mine) {
+        MoveOutcome::Mine
+    } else if !ev.is_capture() {
+        MoveOutcome::Move
+    } else if after_dest_empty {
+        MoveOutcome::Mutual // 同归：落点格也空了
+    } else if matches!(ev, crate::state::Ev::Flag) {
+        MoveOutcome::Flag
+    } else {
+        MoveOutcome::Capture
+    }
+}
+
+/// INV-5 降级（SDD §2 M0）：路径不可得（`rules::move_path` 返回 `None`）时动画仍播
+/// `[from, to]` 直线，不崩。纯函数、模块级不 gate → 桌面可测（审计 P1-2 修复：
+/// 原降级在 `jni.rs` 的 `android_impl` 内，桌面不编译 → 零判据覆盖）。
+pub fn resolve_anim_path(path: Option<Vec<usize>>, from: usize, to: usize) -> Vec<usize> {
+    path.unwrap_or_else(|| vec![from, to])
 }
 
 /// 走子动画描述符（SDD §2 M0 四要素）。由**动作前**状态构造（游戏线程）。
@@ -1748,5 +1779,40 @@ mod dirty_frame_tests {
         assert!(fx_anim_active(&recent, now), "回绕前 51ms 的事件仍在窗口内 → 必须重绘");
         let old = UiFx { capture_ms: (now.wrapping_sub(10_000)) as u64, ..Default::default() };
         assert!(!fx_anim_active(&old, now), "回绕前 10 秒的事件 → 不活动");
+    }
+}
+
+#[cfg(test)]
+mod move_outcome_tests {
+    use super::*;
+    use crate::state::Ev;
+
+    /// AUD_MOVE_ANIM P1-1 真值表：`classify_outcome`（INV-3 结果类型显式判定）。
+    ///   突变实验（判据真假唯一客观口径）：把任一分支的返回类型改坏 → 对应断言 FAIL。
+    ///   覆盖 5 类：Mine / 非 capture / 落点空（Mutual）/ Flag / 其余 Capture。
+    #[test]
+    fn classify_outcome_truth_table() {
+        // 工兵挖雷：非 capture 事件，但结果类型显式 Mine（优先级最高）。
+        assert_eq!(classify_outcome(Ev::Mine, false), MoveOutcome::Mine);
+        // 非 capture（空移）→ Move。
+        assert_eq!(classify_outcome(Ev::Move, false), MoveOutcome::Move);
+        // 落点空 → Mutual（同级互杀 Eat / 炸弹同归 Bomb 皆落点空）。
+        assert_eq!(classify_outcome(Ev::Eat, true), MoveOutcome::Mutual);
+        assert_eq!(classify_outcome(Ev::Bomb, true), MoveOutcome::Mutual);
+        // 吃旗（落点非空，旗被吃后该格仍有走子子）→ Flag。
+        assert_eq!(classify_outcome(Ev::Flag, false), MoveOutcome::Flag);
+        // 其余 capture + 落点非空 → Capture（大压小吃子 / 撞雷送死）。
+        assert_eq!(classify_outcome(Ev::Eat, false), MoveOutcome::Capture);
+        assert_eq!(classify_outcome(Ev::Dead, false), MoveOutcome::Capture);
+    }
+
+    /// AUD_MOVE_ANIM P1-2：`resolve_anim_path`（INV-5 降级不崩）。
+    ///   突变实验：把降级分支改成 panic 或空路径 → 断言 FAIL。
+    #[test]
+    fn resolve_anim_path_fallback() {
+        // 路径不可得（move_path 返回 None）→ [from,to] 直线，不崩。
+        assert_eq!(resolve_anim_path(None, 3, 7), vec![3, 7]);
+        // 路径可得 → 用路径（不降级）。
+        assert_eq!(resolve_anim_path(Some(vec![1, 2, 3]), 3, 7), vec![1, 2, 3]);
     }
 }
