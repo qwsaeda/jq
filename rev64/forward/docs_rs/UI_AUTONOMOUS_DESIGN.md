@@ -106,8 +106,15 @@
    （`UiFx` PartialEq）→ 脏帧判据天然覆盖（无时间源，不新增 `fx_anim_active` 扩展点）。
    判据：`legal_move_targets_pure`（与 can_move 逐格互证）/ `legal_move_hint_render_pixels_diff`
    （选中 vs 未选中逐像素：目标格 diff>20、远处非目标格 ==0；突变 `ui_sel` 恒 None → FAIL，已实锤）。
-5. **铁路沿线插值**（可选，P2）：走子动效按 `is_road_step`/铁路线分段插值，非直线 lerp。
-   判据：铁路多格滑行连续帧位置沿列/行单调。
+5. **铁路沿线插值**——**✅ 已实现（MOVE_ANIM_SDD M1，ROUND_51e）+ 专门判据（ROUND_52d）**：
+   走子动效沿**规则路径**分段插值（`path_point` 弧长折线插值），非 from→to 直线 lerp。
+   工兵沿铁路 BFS 拐弯（L 形），普通子沿行/列直线——路径与合法性判定**同源**
+   （`rules::move_path` 单一真值，INV-1）。★ 原文判据"连续帧位置沿列/行单调"是**弱判据**
+   （直线也满足单调，不具区分性）→ 补专门判据 `rail_path_animation_deviates_from_straight`：
+   拐弯路径插值点**显著偏离** from→to 直线（最大垂距 >1.0，实测 2.83），直线路径恒在直线上
+   （对照 <1e-3）；突变 `path_point` 改回直线 lerp → 拐弯路径垂距→0 → FAIL，已实锤。
+   另 MOVE_ANIM_SDD §4 已覆 `anim_interpolated_point_stays_on_path_sampled`（21 进度采样，
+   插值点恒在路径折线上）。
 
 ### 5.5 回合机制与动效的共同不变量
 - **不阻断输入**：动效期间玩家点击仍登记（`pending_cell`）或走两步态机——动效是**视觉**层，不得让玩家

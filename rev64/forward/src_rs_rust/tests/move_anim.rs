@@ -232,3 +232,63 @@ fn anim_slide_and_feedback_phases_do_not_overlap() {
     let v2 = move_anim().expect("反馈段应有动画视图");
     assert!(v2.feedback, "滑行结束后 5ms 应进入反馈段");
 }
+
+// ══════════ ROUND_52d UI §5.4-5 铁路沿线插值（非直线 lerp）══════════
+//
+// UI_AUTONOMOUS_DESIGN §5.4-5："走子动效按铁路线分段插值，非直线 lerp"。
+// MOVE_ANIM_SDD M1（路径化 + path_point 弧长折线插值）已实现——但 §5.4-5 原文判据
+// "连续帧位置沿列/行单调"是**弱判据**（直线也满足单调），不具区分性。
+// 本判据直接锚定"非直线 lerp"：拐弯路径（工兵沿铁路 L 形）的插值点必须**显著偏离**
+// from→to 直线，而直线路径（普通子沿铁路）必须恒在直线上（对照）。
+
+/// 点到直线 (a→b) 的垂距（2D，行/列坐标）。
+fn dist_to_line(a: (f32, f32), b: (f32, f32), p: (f32, f32)) -> f32 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let len2 = dx * dx + dy * dy;
+    if len2 <= 0.0 { return (p.0 - a.0).hypot(p.1 - a.1); }
+    let t = (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / len2).clamp(0.0, 1.0);
+    (p.0 - (a.0 + dx * t)).hypot(p.1 - (a.1 + dy * t))
+}
+
+/// 工兵沿铁路**拐弯**（L 形）时，插值点必须偏离 from→to 直线——证明"非直线 lerp"。
+/// 突变 `path_point` 改回 from→to 直线插值 → 拐弯路径最大垂距 → 0 → 本判据 FAIL。
+#[test]
+fn rail_path_animation_deviates_from_straight() {
+    use junqi_rs::asset::path_point;
+    let mut st = blank();
+    for c in st.cells.iter_mut() { *c = Cell::empty(); }
+    put(&mut st, 25, 9, SIDE_BLUE); // 工兵 (5,0)（row5 横铁路 + col0 纵铁路端点）
+    // 目标 (1,4)=cell9 空（row1 横铁路 + col4 纵铁路）→ 拐弯路径 (5,0)→(5,4)? 或 (5,0)→(1,0)→(1,4)
+    let path = rules::move_path(&st, 25, 9).expect("工兵(5,0)→(1,4) 沿铁路应可走（拐弯）");
+    assert!(path.len() > 2, "拐弯路径应多段（got {:?}）", path);
+    // 路径确含横段+纵段（真拐弯）
+    let mut row_ch = false; let mut col_ch = false;
+    for w in path.windows(2) {
+        if w[0] / 5 != w[1] / 5 { row_ch = true; }
+        if w[0] % 5 != w[1] % 5 { col_ch = true; }
+    }
+    assert!(row_ch && col_ch, "路径应拐弯（含横+纵段，got {:?}）", path);
+    let from = ((path[0] / 5) as f32, (path[0] % 5) as f32);
+    let to = ((path[path.len() - 1] / 5) as f32, (path[path.len() - 1] % 5) as f32);
+    let mut max_dev = 0.0f32;
+    for i in 0..=40 {
+        let p = i as f32 / 40.0;
+        let pt = path_point(&path, p);
+        let d = dist_to_line(from, to, pt);
+        if d > max_dev { max_dev = d; }
+    }
+    assert!(max_dev > 1.0,
+        "拐弯路径插值应显著偏离 from→to 直线（非直线 lerp），实际最大垂距 {:.3}",
+        max_dev);
+    // 对照：普通子沿铁路**直线**路径必须恒在直线上（直线插值不偏离）
+    let straight = vec![25usize, 26, 27, 28, 29]; // (5,0)→(5,4) row5 直线
+    let mut max_dev2 = 0.0f32;
+    for i in 0..=40 {
+        let p = i as f32 / 40.0;
+        let pt = path_point(&straight, p);
+        let d = dist_to_line(from, (5.0, 4.0), pt);
+        if d > max_dev2 { max_dev2 = d; }
+    }
+    assert!(max_dev2 < 1e-3,
+        "直线路径插值应恒在 from→to 直线上（对照），实际最大垂距 {:.4}", max_dev2);
+}
