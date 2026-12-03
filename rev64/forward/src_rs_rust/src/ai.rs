@@ -1144,6 +1144,14 @@ fn quiescence(
     poisoned: &mut bool,
     qdepth: i32,
 ) -> i32 {
+    // ★ ROUND_52d 审计发现 1（预先存在，非本次引入）：静态搜索叶若已终局（扛旗/困毙在
+    //   扩展叶被走到），旧版按材料评估（evaluate）而非 MATE → 地平线边缘扛旗不判胜。
+    //   与 negamax（ai.rs:1046）同口径：终局恒 terminal，**先于** qdepth/poisoned 检查。
+    //   注：turn 已在 `try_move` 扛旗分支切到负方 → terminal 返回 -MATE（负方视角），
+    //   父层取负得 +MATE（扛旗方胜），与困毙路径一致。
+    if st.stage == crate::state::Stage::Over {
+        return terminal(st);
+    }
     if qdepth <= 0 {
         return evaluate(st);
     }
@@ -2670,6 +2678,28 @@ mod tests {
         assert!(rules::can_move(&st, 50, 55), "前提：明棋扛旗应合法");
         let mv = super::ai_pick(&st, 3).expect("应有着法");
         assert_eq!(mv.to, 55, "明棋 level3 应扛旗(55)，实选 {}->{}", mv.from, mv.to);
+    }
+
+    /// ★ ROUND_52d 审计发现 1：quiescence 对已终局节点须返回 terminal（MATE），
+    ///   而非按材料 evaluate——否则扛旗/困毙在静态搜索扩展叶被走到时不判胜。
+    ///   突变实验（判据真假唯一客观口径）：删 quiescence 顶部 `if st.stage == Over`
+    ///   分支 → 本测试 FAIL（返回材料值 ≠ -MATE）。
+    #[test]
+    fn quiescence_returns_terminal_on_over() {
+        use crate::state::Winner;
+        // 终局态：蓝方已扛旗（winner=Blue），turn 已切到负方（Red）。
+        let mut st = State::new();
+        st.mode = MODE_LAY;
+        st.cfg = [1, 1, 1, 1, 0];
+        st.turn = crate::state::SIDE_RED; // 负方视角（扛旗后 try_move 已切）
+        st.stage = crate::state::Stage::Over;
+        st.winner = Winner::Blue;
+        st.cells[50] = Cell { rank: Rank(12), side: crate::state::SIDE_BLUE, revealed: true }; // 移动子占旗位
+        st.cells[55] = Cell { rank: Rank(0), side: crate::state::SIDE_BLUE, revealed: false }; // 旗消失
+        let mut budget = NodeBudget::new();
+        let mut poisoned = false;
+        let v = super::quiescence(&st, -MATE - 1, MATE + 1, &mut budget, &mut poisoned, 5);
+        assert_eq!(v, -MATE, "终局节点：负方视角应返 -MATE（父层取负得 +MATE），实得 {}", v);
     }
 
     /// ★ ROUND_52c 炸弹纪律（P1-1 审计暴露回归：旧断言恒真隐藏了炸弹吃 13/21 弱子）。

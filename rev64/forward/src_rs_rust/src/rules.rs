@@ -1190,6 +1190,10 @@ fn base_gate_does_not_peek_hidden_rank() {
         assert_eq!(ev, Ev::Flag);
         assert_eq!(s.stage, crate::state::Stage::Over, "cfg3 开扛旗终局");
         assert_eq!(s.winner, Winner::Blue, "蓝方扛旗胜");
+        // ★ ROUND_52d 审计发现 4：turn 契约钉死（扛旗后 turn 已切到负方，与困毙一致）。
+        //   该契约是 terminal 判胜方向（winner_of(turn)）的前提；只有 stage/winner 断言
+        //   会让"turn 漏切"滑过（此前仅 ai_pick_captures_flag_in_open_mode 间接覆盖）。
+        assert_eq!(s.turn, SIDE_RED, "扛旗后 turn 切到负方（红）");
     }
 
     // §5 翻棋（★ ROUND_40：暗子 UNKNOWN → 翻出按暗藏色定色 + revealed）
