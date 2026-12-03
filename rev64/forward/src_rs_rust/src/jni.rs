@@ -211,10 +211,27 @@ mod android_impl {
     pub(crate) static G_FX_CAPTURE_PIECE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0xFFFF_FFFF);
     static G_FX_FLIP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(FX_NONE);
     static G_FX_AI_FLIP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(FX_NONE);
-    /// ★ ROUND_50 走子滑行动效：from→to 打包（同 asset::pack_move 布局）。
+    /// ★ ROUND_52d：走子滑行动效：from→to 打包（同 asset::pack_move 布局）。
     ///   由 record_move_fx 对**所有**走子（空移/推进/吃子）打点——旧版只在吃子打点，
     ///   空移无动效 → 棋子瞬移观感。
     static G_FX_MOVE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0xFFFF_FFFF_FFFF_FFFF);
+
+    /// ★ ROUND_52d：清除全部事件 FX 打点 + AI 应着排期（悔棋/重开/新局/读档/复盘恢复时调用）。
+    ///   G_FX_* 是"最近一次事件"的 FX 快照，只在事件打点时写、**从不显式清**——
+    ///   任何非走子棋盘变更（undo 回滚/restart/新局/读档/replay rewind）后，窗口期内
+    ///   board_snapshot 仍读到旧 G_FX_* → UiFx 含旧 cell → 渲染残留光圈/翻棋动画
+    ///   （与 MOVE_ANIM 残留同类，ROUND_52d 审计缺口；MOVE_ANIM 清在 asset::clear_move_anim，
+    ///   此处清 G_FX_* 通道）。G_AI_DUE_MS 同时清（悔棋/重开后旧 AI 应着排期失效）。
+    pub(crate) fn clear_fx_atoms() {
+        use std::sync::atomic::Ordering::Release;
+        G_FX_CAPTURE.store(FX_NONE, Release);
+        G_FX_MUTUAL_FROM.store(FX_NONE, Release);
+        G_FX_FLIP.store(FX_NONE, Release);
+        G_FX_AI_FLIP.store(FX_NONE, Release);
+        G_FX_CAPTURE_PIECE.store(0xFFFF_FFFF, Release);
+        G_FX_MOVE.store(0xFFFF_FFFF_FFFF_FFFF, Release);
+        G_AI_DUE_MS.store(0, Release);
+    }
     #[inline]
     fn fx_move(from: usize, to: usize) {
         G_FX_MOVE.store(
@@ -446,6 +463,7 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
         // ★ ROUND_52d：复盘回放/恢复改变了显示的棋盘 → 走子动画/上一步高亮描述符失效
         //   （复盘期间 move_anim()/last_move_highlight() 仍读旧走子 → 历史局残留动画）。
         crate::asset::clear_move_anim();
+        clear_fx_atoms(); // ★ ROUND_52d：复盘恢复清 G_FX_* 事件打点（光圈/翻棋残留同类）
         with_game(|g| {
             let ok = if let Some(live) = g.live_state.take() {
                 g.state = live; true
@@ -717,6 +735,7 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
                     g.live_state = None;
                     g.ui.clear_undo();
                     crate::asset::clear_move_anim(); // ★ ROUND_52d：读档换棋盘，旧走子动画失效
+                    clear_fx_atoms(); // ★ ROUND_52d：读档清 G_FX_* 事件打点（光圈/翻棋残留同类）
                     G_AI_DUE_MS.store(0, std::sync::atomic::Ordering::Release); // ★ 读档清 stale AI 应着排期
                 });
                 true
@@ -936,6 +955,7 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
             g.rp = crate::save::Replay::new(st); // ★ F-12：重建复盘记录器（新局基底）
             g.live_state = None;                 // ★ F-12：清旧局实时局面快照
         });
+        clear_fx_atoms(); // ★ ROUND_52d：新局清 G_FX_*（旧局光圈/翻棋/走子点 + AI 排期残留）
         with_lock(|_st, u, _c| u.set_selected(None)); // ★ F-12：Activity 重建清残留选中
         // ★ 出屏攻坚关键（对齐 C jni_bridge.c:2707-2811）：
         //   smali 拿非 null GLView → setOnTouchListener + setRenderer + GLThread 启动
@@ -1576,6 +1596,7 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
                 match hit {
                     Some(0) => { // 重新开始
                         with_lock(|st, u, _c| { u.restart(st); }); reset_replay(); // restart 内 set_screen(Game) 已清选中
+                        clear_fx_atoms(); // ★ ROUND_52d：重开清 G_FX_* 事件打点（旧局光圈/翻棋残留）
                         crate::log::setprop("jq.ingame_act", "restart");
                     }
                     Some(1) => { // 悔棋（真执行）
@@ -1592,6 +1613,7 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
                                 ok
                             })
                         };
+                        if ok { clear_fx_atoms(); } // ★ ROUND_52d：悔棋成功清 G_FX_*（被撤销走子光圈/翻棋残留）
                         with_lock(|_st, u, _c| u.set_selected(None));
                         crate::log::setprop("jq.ingame_act", if ok { "undo_ok" } else { "undo_empty" });
                     }
@@ -1767,6 +1789,7 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
                 let over = with_lock(|st, _u, _c| st.stage == crate::state::Stage::Over);
                 if over && x >= 315.0 && x <= 585.0 && y >= 992.0 && y <= 1152.0 {
                     with_lock(|st, u, _c| u.restart(st)); reset_replay(); // restart 内 set_screen 已清选中
+                    clear_fx_atoms(); // ★ ROUND_52d：终局重开清 G_FX_*（旧局光圈/翻棋残留）
                     crate::log::setprop("jq.ingame_act", "restart");
                     return 1;
                 }
@@ -1805,6 +1828,7 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
                         if ok { if let Some(cur) = rp_cur { g.rp.cur_set(cur); g.rp.truncate_to(cur); } }
                         ok
                     });
+                    if ok { clear_fx_atoms(); } // ★ ROUND_52d：↩ 悔棋成功清 G_FX_*（被撤销走子残留）
                     with_lock(|_st, u, _c| u.set_selected(None));
                     crate::log::setprop("jq.game_icon", if ok { "undo_ok" } else { "undo_empty" });
                     return 1;

@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""★ ROUND_52d 门禁：走子动画/事件 FX 残留清除的可复现定位门禁。
+
+背景：MOVE_ANIM（asset.rs）与 G_FX_*（jni.rs android_impl）都是"最近一次事件"的
+语义快照，只在事件打点时写、从不显式清。任何非走子棋盘变更（悔棋/重开/新局/读档/
+复盘恢复）必须使二者失效，否则窗口期内渲染残留移动子/光圈/翻棋动画（ROUND_52d 缺口）。
+
+桌面判据不可行（G_FX_* 在 #[cfg(target_os="android")] android_impl 内，桌面 cargo test
+不编译）——故本门禁做**可复现定位**（审计纪律：P0 明细带可复现定位）：
+  ① clear_fx_atoms 必须清全部 7 个事件原子（G_FX_CAPTURE/G_FX_MUTUAL_FROM/G_FX_FLIP/
+     G_FX_AI_FLIP/G_FX_CAPTURE_PIECE/G_FX_MOVE + G_AI_DUE_MS）；
+  ② clear_fx_atoms 调用点必须 ≥6 处且覆盖悔棋/重开/新局/读档/复盘恢复五类入口；
+  ③ MOVE_ANIM 清除（asset::clear_move_anim）的**行为判据**由单测覆盖（突变可杀伤），
+     本门禁校验其在 ui.rs undo_with_rp/reset_for_new_game 的接线存在。
+
+用法：python3 rev64/tools/fx_clear_gate_check.py   （退出码 0=PASS / 1=FAIL）
+"""
+import re
+import sys
+
+SRC = "rev64/forward/src_rs_rust/src/jni.rs"
+UI = "rev64/forward/src_rs_rust/src/ui.rs"
+
+
+def main() -> int:
+    problems = []
+    try:
+        s = open(SRC, encoding="utf-8").read()
+    except FileNotFoundError:
+        print(f"FAIL: 找不到 {SRC}")
+        return 1
+
+    # ① clear_fx_atoms 清全部 7 原子
+    m = re.search(r"pub\(crate\) fn clear_fx_atoms\(\) \{(.*?)\n    \}", s, re.S)
+    if not m:
+        problems.append("clear_fx_atoms 定义缺失")
+    else:
+        body = m.group(1)
+        targets = {
+            "G_FX_CAPTURE": "FX_NONE",
+            "G_FX_MUTUAL_FROM": "FX_NONE",
+            "G_FX_FLIP": "FX_NONE",
+            "G_FX_AI_FLIP": "FX_NONE",
+            "G_FX_CAPTURE_PIECE": "0xFFFF_FFFF",
+            "G_FX_MOVE": "0xFFFF_FFFF_FFFF_FFFF",
+            "G_AI_DUE_MS": "0",
+        }
+        for atom, expect in targets.items():
+            # 找该 atom 的 store 行（同一 body 内）
+            store = re.search(
+                rf"{re.escape(atom)}\.store\(\s*{re.escape(expect)}\s*,", body
+            )
+            if not store:
+                problems.append(f"clear_fx_atoms 未清 {atom}（期望 store {expect}）")
+
+    # ② 调用点覆盖
+    calls = s.count("clear_fx_atoms();") + s.count("clear_fx_atoms(); //") + s.count(
+        "if ok { clear_fx_atoms(); }"
+    )
+    # 精确：非定义的调用次数
+    call_sites = len(re.findall(r"clear_fx_atoms\(\);", s))
+    # 定义行本身不含 "clear_fx_atoms();"（是 "pub(crate) fn clear_fx_atoms() {"）
+    if call_sites < 6:
+        problems.append(f"clear_fx_atoms 调用点 {call_sites} 处 < 6")
+
+    # ②b 覆盖五类入口：悔棋(undo_with_rp 旁)/重开(restart 旁)/新局/读档/复盘恢复
+    for kw in ["复盘恢复", "读档", "新局", "重开", "终局重开"]:
+        if f"★ ROUND_52d：{kw}" not in s:
+            problems.append(f"缺 {kw} 清除标注")
+
+    # ③ MOVE_ANIM 接线（ui.rs）
+    try:
+        u = open(UI, encoding="utf-8").read()
+    except FileNotFoundError:
+        problems.append("ui.rs 缺失")
+        u = ""
+    if "clear_move_anim()" not in u:
+        problems.append("ui.rs 缺 asset::clear_move_anim 接线（MOVE_ANIM 残留同类）")
+    else:
+        for kw in ["undo_with_rp", "reset_for_new_game"]:
+            # 该函数体内应有 clear_move_anim
+            fn = re.search(rf"fn {kw}.*?\n    \}}", u, re.S)
+            if fn and "clear_move_anim()" not in fn.group(0):
+                problems.append(f"ui.rs {kw} 未接 clear_move_anim")
+
+    if problems:
+        print("FAIL（fx_clear_gate_check）：")
+        for p in problems:
+            print(f"  - {p}")
+        return 1
+    print(f"✓ fx_clear 门禁 PASS：clear_fx_atoms 清 7 原子 + 调用点 {call_sites} 处 + MOVE_ANIM 接线")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

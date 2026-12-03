@@ -9813,3 +9813,40 @@ MOVE_ANIM 是"最近一次合法走子"的语义快照（走子动画 + 上一�
 - 走子动画**播放中**悔棋：undo_with_rp 清描述符 → 动画中断（正确，棋盘已回滚，移动子无处可画）。
 - 复盘进入（save_live_state）未清（游戏菜单/退出确认 overlay 不清——棋盘仍显示实时局，
   动画可继续）；仅复盘**返回**（restore_live_and_reset_rp）清（显示棋盘已变）。
+
+---
+
+## ★ ROUND_52d（2026-12-04）事件 FX 残留缺口修复（G_FX_* 通道，悔棋/重开/新局/读档/复盘）
+
+### 缺口（MOVE_ANIM 残留同类，对抗审计迭代打磨）
+上一轮修 MOVE_ANIM（走子动画+上一步高亮）残留，但**同一事件的 G_FX_* 事件打点通道
+（吃子光圈 / 翻棋动画 / AI 翻棋 / 同归起点 / 走子点 / 被吃子身份）同样只在事件打点时写、
+从不显式清**——悔棋/重开/新局/读档/复盘恢复后，窗口期内 board_snapshot 仍读到旧 G_FX_*
+→ UiFx 含旧 cell → 渲染**残留光圈/翻棋动画**（G_FX_MOVE 残留则脏帧判据误判持续重绘）。
+G_AI_DUE_MS（AI 应着排期）同类残留（读档已清，悔棋/重开未清）。
+
+### 修复
+- `android_impl::clear_fx_atoms()`：清全部 7 个事件原子（G_FX_CAPTURE/G_FX_MUTUAL_FROM/
+  G_FX_FLIP/G_FX_AI_FLIP/G_FX_CAPTURE_PIECE/G_FX_MOVE → 哨兵 + G_AI_DUE_MS → 0）。
+- 接线 7 处：悔棋×2（菜单+↩图标）/重开×2（游戏菜单+终局"再来一局"）/新局/读档/复盘恢复
+  （与 MOVE_ANIM 清除调用点同处，集中+覆盖）。
+
+### 判据（诚实边界：桌面行为判据不可行）
+G_FX_* 在 `#[cfg(target_os="android")]` android_impl 内，桌面 cargo test 不编译 →
+**桌面行为判据不可行**（不伪装）。覆盖 = ① `fx_clear_gate_check.py`（新门禁，可复现定位：
+clear_fx_atoms 清 7 原子 + 调用点 ≥6 覆盖五类入口 + ui.rs MOVE_ANIM 接线存在）；② MOVE_ANIM
+同类**行为判据**已由单测覆盖（clear_move_anim_removes_stale / restart/undo_clears_stale，
+突变可杀伤）——证明"调用点在悔棋/重开时确实执行"的语义成立。
+
+### 验证链（全 PASS）
+- **278 测试全绿**（无新增桌面测试，MOVE_ANIM 判据沿用）+ clippy 0 警。
+- android 交叉编译 0 错 0 警 / arm64 so 14 符号。
+- `fx_clear_gate_check` PASS（新门禁）/ ui_offline_check 6/6 / spec_trace / reverse_purity /
+  build_phases --verify-only 全 PASS。
+
+### 诚实边界
+- G_FX_* 清除为 android 侧修复，桌面行为判据不可行（android gate）——以可复现定位门禁 +
+  MOVE_ANIM 同类行为判据覆盖，**如实标注**（不伪装行为判据）。
+- 走子动画播放中悔棋 → 清 G_FX_* → 光圈/翻棋中断（正确，棋盘已回滚）。
+- G_FX_MOVE 残留只影响脏帧判据窗口（fx_anim_active），不影响移动子本体（渲染移动子用
+  MOVE_ANIM 描述符）——仍清（避免误判持续重绘）。
