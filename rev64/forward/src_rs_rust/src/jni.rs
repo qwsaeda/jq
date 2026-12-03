@@ -443,6 +443,9 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
     /// ★ ROUND_07 D9-N3 修复：离开复盘 ANY 出口都恢复实时局面 + 复位 rp.cur。
     ///   复盘回退把 g.state 改成历史步；若不恢复 live_state 就切屏，历史局面带入后续走子/悔棋。
     fn restore_live_and_reset_rp() -> bool {
+        // ★ ROUND_52d：复盘回放/恢复改变了显示的棋盘 → 走子动画/上一步高亮描述符失效
+        //   （复盘期间 move_anim()/last_move_highlight() 仍读旧走子 → 历史局残留动画）。
+        crate::asset::clear_move_anim();
         with_game(|g| {
             let ok = if let Some(live) = g.live_state.take() {
                 g.state = live; true
@@ -713,6 +716,7 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
                     //   否则返回对局时旧快照覆盖新读档局面，↩ 也闪回读档前的整盘。
                     g.live_state = None;
                     g.ui.clear_undo();
+                    crate::asset::clear_move_anim(); // ★ ROUND_52d：读档换棋盘，旧走子动画失效
                     G_AI_DUE_MS.store(0, std::sync::atomic::Ordering::Release); // ★ 读档清 stale AI 应着排期
                 });
                 true

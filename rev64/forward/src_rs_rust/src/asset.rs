@@ -372,6 +372,18 @@ pub fn publish_move_anim(desc: MoveAnim) {
     }
 }
 
+/// ★ ROUND_52d：清除走子动画描述符（悔棋/重开/新局/读档/复盘回放时调用）。
+///   MOVE_ANIM 是"最近一次合法走子"的语义快照，任何**非走子**的棋盘变更
+///   （undo 回滚 / restart / 新局 / 读档 / replay rewind）都使其失效——
+///   否则窗口期内 move_anim()/last_move_highlight() 仍返回旧走子 → 渲染残留
+///   移动子/上一步高亮（错误视觉，ROUND_52d 审计缺口）。
+///   走子自身（record_move_fx → publish_move_anim）**不得**清——那是新语义。
+pub fn clear_move_anim() {
+    if let Ok(mut g) = MOVE_ANIM.lock() {
+        *g = None;
+    }
+}
+
 /// 渲染侧看到的动画视图（SDD §2 M0 → 渲染投影）。
 /// ★ ROUND_51e SDD 审计补齐：`pub` —— §4 验收判据"滑行段与反馈段不重叠"需要直接观测
 ///   阶段切换（feedback 标志 + 滑行进度），此前判据只断言常量关系 = 名存实亡。
@@ -2250,4 +2262,78 @@ mod legal_hint_tests {
             assert_eq!(fd, 0, "远处非目标格不应有点/环（got {}）", fd);
         }
     }
+}
+
+// ══════════ ROUND_52d 走子动画残留缺口（悔棋/重开/新局/读档不清 MOVE_ANIM）══════════
+//
+// MOVE_ANIM 是"最近一次合法走子"的语义快照。undo/restart/new_game/load 等**非走子**
+// 棋盘变更必须使描述符失效，否则窗口期内 move_anim()/last_move_highlight() 仍返回
+// 旧走子 → 渲染残留移动子/错误"上一步"高亮（ROUND_52d 审计缺口）。
+// 判据唯一客观口径 = 突变实验：删 clear_move_anim 调用 → FAIL。
+#[cfg(test)]
+mod move_anim_stale_tests {
+    use super::*;
+    fn fresh_now() -> u64 {
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64).unwrap_or(0)
+    }
+    fn publish(now: u64, from: usize, to: usize) {
+        publish_move_anim(MoveAnim {
+            path: vec![from, to],
+            mover_rank: 6,
+            mover_side: 0,
+            victim_rank: 0,
+            victim_side: 0,
+            victim_revealed: false,
+            outcome: MoveOutcome::Move,
+            started_ms: now,
+            dur_ms: 160,
+        });
+    }
+
+/// 纯函数级：clear_move_anim 使 move_anim() 与 last_move_highlight() 同时失效。
+///   突变 `clear_move_anim` 置空逻辑删除 → 两者仍 Some → FAIL。
+#[test]
+fn clear_move_anim_removes_stale() {
+    let now = fresh_now();
+    publish(now, 0, 24);
+    assert!(move_anim().is_some(), "发布后应有动画");
+    assert!(last_move_highlight().is_some(), "发布后应有上一步高亮");
+    clear_move_anim();
+    assert!(move_anim().is_none(), "clear 后动画应失效");
+    assert!(last_move_highlight().is_none(), "clear 后上一步高亮应失效");
+}
+
+/// 接线①：Ui::restart（重开）清 MOVE_ANIM——新棋盘不得残留旧局动画/高亮。
+///   突变 `reset_for_new_game` 内 clear_move_anim 调用删除 → move_anim 仍 Some → FAIL。
+#[test]
+fn restart_clears_stale_move_anim() {
+    let mut st = crate::gametest::make_default_layout();
+    st.stage = crate::state::Stage::Play;
+    let mut ui = crate::ui::Ui::new();
+    let now = fresh_now();
+    publish(now, 0, 24);
+    assert!(move_anim().is_some());
+    ui.restart(&mut st);
+    assert!(move_anim().is_none(), "重开后旧局动画不得残留");
+    assert!(last_move_highlight().is_none(), "重开后旧局上一步高亮不得残留");
+}
+
+/// 接线②：Ui::undo_with_rp（悔棋）清 MOVE_ANIM——回滚后不得显示被撤销走子的动画/高亮。
+///   突变 `undo_with_rp` 内 clear_move_anim 调用删除 → move_anim 仍 Some → FAIL。
+#[test]
+fn undo_clears_stale_move_anim() {
+    let mut st = crate::gametest::make_default_layout();
+    st.stage = crate::state::Stage::Play;
+    st.winner = crate::state::Winner::None;
+    let mut ui = crate::ui::Ui::new();
+    ui.push_undo(&st); // 走子前快照（悔棋栈非空）
+    let now = fresh_now();
+    publish(now, 0, 24);
+    assert!(move_anim().is_some());
+    let (ok, _) = ui.undo_with_rp(&mut st);
+    assert!(ok, "悔棋应成功");
+    assert!(move_anim().is_none(), "悔棋后被撤销走子的动画不得残留");
+    assert!(last_move_highlight().is_none(), "悔棋后被撤销走子的上一步高亮不得残留");
+}
 }

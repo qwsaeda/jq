@@ -9775,3 +9775,41 @@ ROUND_51c 遗留项"未做：脏帧跳过"本轮完成——**每帧全量重绘
 - §5.4-5 是 UI §5.4 回合机制/动效族**最后一项**——§5.4-1（回合指示）/§5.4-2（行动方微亮）/
   §5.4-3（上一步高亮）/§5.4-4（合法落点提示）/§5.4-5（铁路沿线插值）全部已实现。
 - 视觉自然度"最优"非目标（工兵 BFS 最短路，规则一致即可）；MOVE_ANIM_SDD 诚实边界沿用。
+
+---
+
+## ★ ROUND_52d（2026-12-04）走子动画残留缺口修复（悔棋/重开/新局/读档/复盘不清 MOVE_ANIM）
+
+### 缺口（真 bug 级视觉缺陷，对抗审计迭代打磨发现）
+MOVE_ANIM 是"最近一次合法走子"的语义快照（走子动画 + 上一步高亮共用单一真值）。
+**任何非走子的棋盘变更**（悔棋回滚 / 重新开始 / 新局 / 读档 / 复盘回放）都使其失效——
+但旧实现**从不显式清除**（仅窗口过期后 move_anim()/last_move_highlight() 返回 None）。
+→ 窗口期内（走子后 320–740ms）玩家快速悔棋/重开/读档 → 渲染**残留移动子/错误"上一步"高亮**
+（高亮显示已被撤销的走子 from/to，ROUND_51f 诚实边界"悔棋不播动画"只挡了走子动画播放，
+未挡描述符残留）。
+
+### 修复
+- `asset::clear_move_anim()`：MOVE_ANIM 置 None（走子自身 record_move_fx→publish_move_anim
+  **不得**清——那是新语义；本函数专用于非走子棋盘变更）。
+- 接线 5 处：`Ui::undo_with_rp` 成功分支（悔棋）/ `Ui::reset_for_new_game`（重开/新局入口，
+  覆盖 restart+difficulty_select+newgame_confirm）/ `jni.rs` 读档 / `jni.rs` 复盘恢复
+  （restore_live_and_reset_rp）。集中 + 覆盖，不散落。
+
+### 判据（突变可杀伤，唯一客观口径）
+- `clear_move_anim_removes_stale`：发布 → clear → move_anim None + last_move_highlight None。
+- `restart_clears_stale_move_anim`：发布 → Ui::restart → move_anim None。突变删
+  `reset_for_new_game` 内 clear → FAIL，已实锤。
+- `undo_clears_stale_move_anim`：发布 → push_undo → undo_with_rp → move_anim None。突变删
+  `undo_with_rp` 内 clear → FAIL，已实锤。
+
+### 验证链（全 PASS）
+- **278 测试全绿**（+3；275 → 278）。
+- clippy 0 警 / android 0 错 0 警 / arm64 so 14 符号。
+- `ui_offline_check` 6/6 PASS / spec_trace / reverse_purity / build_phases --verify-only PASS。
+
+### 诚实边界
+- 缺口窗口窄（走子后 320–740ms 内快速操作才触发），但**语义错误**（显示已被撤销的走子），
+  非纯装饰——按"未达成继续做"修复。
+- 走子动画**播放中**悔棋：undo_with_rp 清描述符 → 动画中断（正确，棋盘已回滚，移动子无处可画）。
+- 复盘进入（save_live_state）未清（游戏菜单/退出确认 overlay 不清——棋盘仍显示实时局，
+  动画可继续）；仅复盘**返回**（restore_live_and_reset_rp）清（显示棋盘已变）。

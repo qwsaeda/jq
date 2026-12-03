@@ -257,6 +257,9 @@ impl Ui {
         if let Some(snap) = self.undo_stack.pop() {
             st.undo_restore(&snap);
             let rp = self.undo_rp_cursors.pop().unwrap_or(usize::MAX);
+            // ★ ROUND_52d：悔棋回滚棋盘后，走子动画/上一步高亮描述符失效——
+            //   否则窗口期内仍显示刚被撤销的走子（残留移动子/错误"上一步"高亮）。
+            crate::asset::clear_move_anim();
             (true, if rp == usize::MAX { None } else { Some(rp) })
         } else { (false, None) }
     }
@@ -270,6 +273,9 @@ impl Ui {
         self.clear_undo();
         self.selected = None;
         self.pending_cell = None;
+        // ★ ROUND_52d：新局/重开/读档统一清走子动画描述符——旧局动画/上一步高亮
+        //   不得在新棋盘残留（窗口期内 move_anim()/last_move_highlight() 仍读旧走子）。
+        crate::asset::clear_move_anim();
     }
 
     /// ★ 所有清 undo_stack 的地方必须同步清游标栈，防两栈失配
