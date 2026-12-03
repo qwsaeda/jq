@@ -2242,7 +2242,7 @@ pub fn legal_moves(st: &State) -> Vec<Move> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::{Cell, Rank, MODE_LAY, SIDE_BLUE, SIDE_RED};
+    use crate::state::{Cell, Rank, MODE_FLIP, MODE_LAY, SIDE_BLUE, SIDE_RED};
 
     // ★ ROUND_32 合法集等价性回归：几何预筛 + captures_only 是【等价改写】，
     //   绝不能悄悄缩小合法着法集（那是规则层回归，不止 AI 问题）。
@@ -2713,6 +2713,75 @@ mod tests {
         let mut poisoned = false;
         let v = super::quiescence(&st, -MATE - 1, MATE + 1, &mut budget, &mut poisoned, 5);
         assert_eq!(v, -MATE, "终局节点：负方视角应返 -MATE（父层取负得 +MATE），实得 {}", v);
+    }
+
+    /// ★ ROUND_52d（P0 不变量，step6 bug 类防复发）：`ai_pick` 返 None 当且仅当**规则层无合法着**
+    ///   （无 can_move 合法走子 且 无 can_flip）。level1 贪心路径的 bf/step6 兜底必须与规则层
+    ///   真值一致——step6 侧过滤曾违反（seed0：3 个可翻敌暗子但返 None → 引擎软锁）。
+    ///   突变实验（判据真假唯一客观口径）：恢复 step6 的 `c.side != me` 过滤 → 本测试 FAIL。
+    ///   自对弈驱动：每步先断言不变量，再走 ai_pick(1)（贪心，快），覆盖暗棋稠密中局。
+    #[test]
+    fn ai_pick_none_iff_rules_layer_no_move() {
+        let rules_has_move = |st: &State| -> bool {
+            let me = st.turn;
+            let any_move = (0..N_CELLS).any(|i| {
+                let c = &st.cells[i];
+                if c.rank == RANK_EMPTY || c.side != me || !c.revealed {
+                    return false;
+                }
+                (0..N_CELLS).any(|t| t != i && rules::can_move(st, i, t))
+            });
+            let any_flip = (0..N_CELLS).any(|i| rules::can_flip(st, i));
+            any_move || any_flip
+        };
+        // ① 固定随机局面（60 个，明/暗混合，稀疏/随机）
+        for st in sample_positions() {
+            if st.stage != crate::state::Stage::Play || st.winner != crate::state::Winner::None {
+                continue;
+            }
+            assert_eq!(ai_pick(&st, 1).is_some(), rules_has_move(&st),
+                "sample_positions 软锁：ai_pick(1)={} 但规则层真值={}",
+                ai_pick(&st, 1).is_some(), rules_has_move(&st));
+        }
+        // ② 自对弈（暗棋 random_flip_layout，lvl1 双方贪心）——稠密中局真值
+        for seed in 0..8u64 {
+            let mut st = State::random_flip_layout(seed);
+            st.turn = SIDE_BLUE;
+            let mut guard = 0;
+            loop {
+                guard += 1;
+                assert!(guard < 500, "seed {} 未终局", seed);
+                if st.stage != crate::state::Stage::Play || st.winner != crate::state::Winner::None {
+                    break;
+                }
+                assert_eq!(ai_pick(&st, 1).is_some(), rules_has_move(&st),
+                    "seed{} 软锁：ai_pick(1)={} 但规则层真值={}（turn={:?}）",
+                    seed, ai_pick(&st, 1).is_some(), rules_has_move(&st), st.turn);
+                let Some(mv) = ai_pick(&st, 1) else { break; };
+                if mv.is_flip {
+                    if rules::flip(&mut st, mv.from).is_none() { break; }
+                } else if rules::try_move(&mut st, mv.from, mv.to).is_err() {
+                    break;
+                }
+            }
+        }
+        // ③ 构造 step6 bug 配置（seed0 实锤态）：明子全卡死 + 仅剩**敌方**暗子可翻
+        //   → 规则层真值=Some（can_flip 允许敌侧），ai_pick 必须 Some（step6 与 can_flip 同口径）。
+        //   突变恢复 step6 侧过滤 → 本段 FAIL（ai_pick=None ≠ 真值 true）。
+        let mut stuck = State::new();
+        stuck.mode = MODE_FLIP;
+        stuck.cfg = [1, 1, 1, 1, 1];
+        stuck.turn = SIDE_RED;
+        stuck.stage = crate::state::Stage::Play;
+        stuck.winner = crate::state::Winner::None;
+        stuck.cells[1] = Cell { rank: Rank(2), side: SIDE_RED, revealed: true }; // 大本营
+        stuck.enter_base[1] = true; // cfg1=1 → 不可动
+        for &i in &[0usize, 2, 6] {
+            stuck.cells[i] = Cell { rank: Rank(7), side: SIDE_BLUE, revealed: false }; // 敌暗子
+        }
+        assert_eq!(ai_pick(&stuck, 1).is_some(), rules_has_move(&stuck),
+            "构造态软锁：ai_pick(1)={} 但规则层真值={}（唯一合法着=翻敌暗子）",
+            ai_pick(&stuck, 1).is_some(), rules_has_move(&stuck));
     }
 
     /// ★ ROUND_52d（seed0 实锤，审计 P0）：AI 唯一合法着=翻**敌方**暗子时，旧 step6 侧过滤

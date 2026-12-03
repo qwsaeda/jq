@@ -168,7 +168,9 @@ rank9 工兵=12），样例含 `(9,1)` 工兵撞司令、`(4,1)` 连长撞司令
   `rules::can_flip`（ROUND_40「任意暗子可翻」）允许敌侧，但 step6 过滤与 `can_flip` 不同口径。
 - **修**：step6 删 side 过滤，与 `can_flip` 同口径（允许敌方暗子）。
 - **判据**：`ai::tests::ai_pick_flips_enemy_cell_when_no_moves`（突变恢复 side 过滤 → FAIL，
-  实测 `不应 None`）。
+  实测 `不应 None`）+ **不变量判据** `ai::tests::ai_pick_none_iff_rules_layer_no_move`
+  （`ai_pick` 返 None 当且仅当规则层无合法着；自对弈 8 seed + 60 随机态 + 构造 bug 态，
+  突变恢复 side 过滤 → FAIL）。
 
 ## 3. 验收判据（★ 已达成，2026-12-02）
 
@@ -180,15 +182,16 @@ rank9 工兵=12），样例含 `(9,1)` 工兵撞司令、`(4,1)` 连长撞司令
    - E 被军长压制师长+空行营 → **逃命**（斜线脱离/进行营，不硬碰）；
    - F 炸弹+排长+空位（无营）→ **移开不撞排长**；
    - G 炸弹+师长 → 炸师长（rank≤3 值得）。
-2. **全量回归**：**264 测试全绿**（★ ROUND_52d 实测分解，`cargo test` 可复算；+1 ignored =
+2. **全量回归**：**265 测试全绿**（★ ROUND_52d 实测分解，`cargo test` 可复算；+1 ignored =
    `ai_strength` 手动强度基线）：
    197 lib + 20 ai_behavior_probe + 3 ai_flip_probe + 7 ai_intelligence + 7 ai_pick_decision_check
    + 9 ai_rules + 1 ai_score_orig_bridge + 2 board_conservation + 9 move_anim + 8 rule_probe_bridge
-   + **1 ai_pick_flips_enemy_cell（P0 软锁，§2.7）**。
+   + **1 ai_pick_flips_enemy_cell（P0 软锁，§2.7）** + **1 ai_pick_none_iff_rules_layer_no_move
+   （软锁不变量，§2.7）**。
    时点链：ROUND_51 = 233（lib 178）→ ROUND_1/2 = 253（lib 189）→
    ROUND_52 = 256（lib 190）→ ROUND_52b = 259（lib 193）→ ROUND_52c = 261 →
-   ROUND_52d = 264（lib 198：+classify_outcome 真值表、+resolve_anim_path 降级、
-   +quiescence 终局 MATE、+flip 探索偏置判据、+step6 软锁判据）。
+   ROUND_52d = 265（lib 199：+classify_outcome 真值表、+resolve_anim_path 降级、
+   +quiescence 终局 MATE、+flip 探索偏置判据、+step6 软锁判据、+软锁不变量判据）。
    clippy `--all-targets -D warnings` 0 警。
 3. **强度/纪律**（`tests/ai_strength.rs`，`#[ignore]` 手动跑，~4 分钟 release）：
    - ★ **ROUND_52 基线重定位（2026-12-03）**：旧硬门禁 `wins >= 5` 是**胜率导向**，与"禁自杀"
