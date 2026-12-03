@@ -5,13 +5,13 @@
 > 本文档回答"有没有 SDD 设计"——**有**（本文档），并说明旧架构为何"智残"、
 > 规则驱动框架如何从**规则层**根治（非参数堆砌）。
 > **★ 已实现并验证（2026-12-02 落地 / 2026-12-03 ROUND_2 复算）**：§2 规则实现全部落地，
-> §3 验收判据全部达成（ai_rules 9/9 + **256 全量回归**（可复算：`cargo test` → 256 passed
+> §3 验收判据全部达成（ai_rules 9/9 + **259 全量回归**（可复算：`cargo test` → 259 passed
 > + 1 ignored；含 189 lib）+ clippy 0 警 + 强度 5胜0负 + 炸弹 0 弱子吃）。
 > ★ P5 审计更正（2026-12-03）：旧记"248 全量回归"与 §3.2 详表"233 测试全绿"矛盾，
 > 按详表口径更正为 233。
 > ★ ROUND_2 更正（2026-12-03）：随 ROUND_1/2 新增判据（evtest EV_FLIP 副作用、save undo
 > 全字段脏值覆盖、ai_rules T5 可区分夹具、ROUND_52 禁自杀判据），全量回归
-> 时点链 **233 → 253 → 256**（详见 §3.2）；本文档数字一律
+> 时点链 **233 → 253 → 256 → 258 → 259**（详见 §3.2）；本文档数字一律
 > 给可复算口径，不再手记时点值。
 > ★ ROUND_51f SDD 审计更正：本文件的验收数字原为"6胜0负24和 / 营内率 75.7%"（ROUND_51 时点），
 > 但 ROUND_51b 已把 `ROOT_CAMP_BONUS_IDLE` 由 60 改为 **3**（该参数直接改变占营/进攻权衡）
@@ -154,12 +154,13 @@ rank9 工兵=12），样例含 `(9,1)` 工兵撞司令、`(4,1)` 连长撞司令
    - E 被军长压制师长+空行营 → **逃命**（斜线脱离/进行营，不硬碰）；
    - F 炸弹+排长+空位（无营）→ **移开不撞排长**；
    - G 炸弹+师长 → 炸师长（rank≤3 值得）。
-2. **全量回归**：**256 测试全绿**（★ ROUND_52 实测分解，`cargo test` 可复算；+1 ignored =
+2. **全量回归**：**259 测试全绿**（★ ROUND_52 实测分解，`cargo test` 可复算；+1 ignored =
    `ai_strength` 手动强度基线）：
    190 lib + 20 ai_behavior_probe + 3 ai_flip_probe + 7 ai_intelligence + 7 ai_pick_decision_check
    + 9 ai_rules + 1 ai_score_orig_bridge + 2 board_conservation + 9 move_anim + 8 rule_probe_bridge。
    时点链：ROUND_51 = 233（lib 178）→ ROUND_1/2 = 253（lib 189）→
-   **ROUND_52 = 256**（lib 190：+`gen_moves_excludes_revealed_suicidal_charge` 禁自杀判据、
+   ROUND_52 = 256（lib 190）→ **ROUND_52b = 259**（lib 193：+P0-1 软锁兜底判据、
+   +明棋扛旗判据；ROOT_CAMP_BONUS_IDLE 60→3 后重测值）
    ai_rules +2 对外行为契约、撤销 3 个**判据空转**的送死夹具）。
    clippy `--all-targets -D warnings` 0 警。
 3. **强度/纪律**（`tests/ai_strength.rs`，`#[ignore]` 手动跑，~4 分钟 release）：

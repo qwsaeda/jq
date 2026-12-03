@@ -2120,6 +2120,19 @@ fn gen_moves(st: &State, captures_only: bool) -> Vec<Move> {
                     continue; // 弱撞强：确定性自杀
                 }
             }
+            // ★ ROUND_52c 炸弹纪律硬过滤（用户"炸弹撞小棋子"实锤 + P1-1 审计暴露回归）：
+            //   炸弹(rank10) 只该杀强子(rank≤3 司令/军长/师长)或撞雷。
+            //   旧实现只在 `ai_score` 软罚（`-40`），但深搜被"接敌+推进+吃子净得"
+            //   累积正项抵消 → 实测 21 次炸弹吃子中 **13 次撞弱子**（62%）。
+            //   排除：目标已翻明 + 弱子(rank≥4) + 非雷(11)/旗(12)。
+            //   不排除炸弹撞雷（工兵挖雷后炸弹撞雷是合法策略）和同级互杀（rank==dr）。
+            if r == RANK_BOMB.0 as i32
+                && !d.is_empty() && d.side != me && d.revealed {
+                let dr = i32::from(rank_of(d));
+                if dr > 3 && dr != RANK_MINE.0 as i32 && dr != RANK_FLAG.0 as i32 {
+                    continue; // 炸弹撞弱子（rank≥4 非雷非旗）：不值得
+                }
+            }
             out.push(Move { from: i, to: t, is_flip: false });
         }
     }
@@ -2245,6 +2258,17 @@ mod tests {
                         let dr = i32::from(rank_of(d));
                         let sr = i32::from(rank_of(&st.cells[i]));
                         if dr > 0 && sr > dr && sr != RANK_BOMB.0 as i32
+                            && d.side != st.turn && d.revealed {
+                            continue;
+                        }
+                    }
+                    // ★ ROUND_52c：暴力真值同口径排除**炸弹撞弱子**（同送死过滤模式）。
+                    {
+                        let d = &st.cells[t];
+                        let dr = i32::from(rank_of(d));
+                        let sr = i32::from(rank_of(&st.cells[i]));
+                        if sr == RANK_BOMB.0 as i32
+                            && dr > 3 && dr != RANK_MINE.0 as i32 && dr != RANK_FLAG.0 as i32
                             && d.side != st.turn && d.revealed {
                             continue;
                         }
@@ -2646,5 +2670,29 @@ mod tests {
         assert!(rules::can_move(&st, 50, 55), "前提：明棋扛旗应合法");
         let mv = super::ai_pick(&st, 3).expect("应有着法");
         assert_eq!(mv.to, 55, "明棋 level3 应扛旗(55)，实选 {}->{}", mv.from, mv.to);
+    }
+
+    /// ★ ROUND_52c 炸弹纪律（P1-1 审计暴露回归：旧断言恒真隐藏了炸弹吃 13/21 弱子）。
+    ///   判据防空转：先断言 `can_move` 允许（规则层合法），再断言 `gen_moves` 排除。
+    #[test]
+    fn gen_moves_excludes_bomb_vs_weak() {
+        let mut st = State::new();
+        st.mode = MODE_LAY;
+        st.cfg = [1, 1, 1, 1, 0];
+        st.turn = crate::state::SIDE_RED;
+        st.stage = crate::state::Stage::Play;
+        st.winner = crate::state::Winner::None;
+        // 红炸弹(10) (6,0)=30 vs 蓝排长(rank8) (7,0)=35
+        st.cells[30] = Cell { rank: Rank(RANK_BOMB.0), side: crate::state::SIDE_RED, revealed: true };
+        st.cells[35] = Cell { rank: Rank(8), side: crate::state::SIDE_BLUE, revealed: true };
+        assert!(rules::can_move(&st, 30, 35), "前提：炸弹撞弱子应合法（规则层允许）");
+        let mvs = gen_moves(&st, false);
+        assert!(!mvs.iter().any(|m| m.from == 30 && m.to == 35),
+            "炸弹撞弱子(rank10 vs rank8)不得入候选：不值得浪费（P1-1 审计暴露 62%% 弱子吃）");
+        // 反向对照：炸弹撞司令仍不排除
+        st.cells[35] = Cell { rank: Rank(1), side: crate::state::SIDE_BLUE, revealed: true };
+        let mvs2 = gen_moves(&st, false);
+        assert!(mvs2.iter().any(|m| m.from == 30 && m.to == 35),
+            "反向对照：炸弹撞司令(rank10 vs rank1)须仍入候选（唯一使命）");
     }
 }
