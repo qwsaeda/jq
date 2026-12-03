@@ -734,6 +734,11 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
                     //   否则返回对局时旧快照覆盖新读档局面，↩ 也闪回读档前的整盘。
                     g.live_state = None;
                     g.ui.clear_undo();
+                    // ★ ROUND_52d：读档=换棋盘，选中/缓冲输入一律作废——若读档从 Game 屏
+                    //   触发（set_screen(Game) 同屏 no-op），旧 selected/pending 残留 →
+                    //   下一 OnTimer 兑现读档前旧格（悔棋缓冲残留同类，ROUND_52d 缺口）。
+                    g.ui.set_selected(None);
+                    g.ui.set_pending(None);
                     crate::asset::clear_move_anim(); // ★ ROUND_52d：读档换棋盘，旧走子动画失效
                     clear_fx_atoms(); // ★ ROUND_52d：读档清 G_FX_* 事件打点（光圈/翻棋残留同类）
                     G_AI_DUE_MS.store(0, std::sync::atomic::Ordering::Release); // ★ 读档清 stale AI 应着排期

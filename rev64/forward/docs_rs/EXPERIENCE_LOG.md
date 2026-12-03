@@ -9884,3 +9884,38 @@ undo_with_rp → pending()==None + selected()==None。**突变删 undo_with_rp �
   但下一我方回合仍可能兑现旧格——修复统一清，不依赖 turn 分支。
 - AI 应着**已在执行中**悔棋的竞态由 ROUND_51b 软锁防护（悔棋改棋盘 → snap 不匹配 →
   AI 结果不应用），本缺口是**缓冲输入**残留，非 AI 竞态。
+
+---
+
+## ★ ROUND_52d（2026-12-04）读档缓冲输入残留缺口修复（load_game 不清 selected/pending）
+
+### 缺口（悔棋缓冲残留同类）
+`reset_for_new_game`（重开/新局 3 入口）清 selected/pending，但**读档（load_game 钩子）
+走独立路径**——只 set_screen(Game) + clear_undo + clear_move_anim + clear_fx_atoms，
+**不清 selected/pending**。读档从 Game 屏触发时 set_screen(Game) 同屏 no-op → 旧
+selected/pending 残留 → 下一 OnTimer（my_turn）兑现**读档前**旧格（悔棋缓冲残留同类）。
+读档 = 换棋盘，旧缓冲/选中一律作废。
+
+### 修复
+`load_game` 在 set_screen(Game) 后显式 `set_selected(None)` + `set_pending(None)`
+（不依赖 set_screen 同屏 no-op 副作用，与 undo_with_rp 统一清语义一致）。
+
+### 判据（诚实边界：桌面行为判据不可行）
+读档在 jni.rs android 钩子（run_test_hooks），桌面 cargo test 不编译 → 行为判据不可行
+（不伪装）。覆盖 = ① `fx_clear_gate_check.py` 扩展 ②c：读档段必须含 set_selected(None) +
+set_pending(None)（可复现定位）；② 清语义正确性由 `undo_clears_stale_pending_and_selection`
+判据锁定（set_pending 后 set_selected/set_pending(None) → 清，突变可杀伤）。
+
+### 验证链（全 PASS）
+- **279 测试全绿**（无新增，读档语义经门禁 + undo 判据覆盖）。
+- clippy 0 警 / android 0 错 0 警 / arm64 so 14 符号。
+- `fx_clear_gate_check` PASS（含新增 ②c 读档检查）/ ui_offline_check 6/6 / spec_trace /
+  reverse_purity / build_phases --verify-only 全 PASS。
+
+### 诚实边界
+- 读档仅测试钩子触发（jq.loadsave，无真实 UI 按钮）——但钩子是模拟器/测试真实路径，
+  按"未达成继续做"修复（读档=换棋盘语义须自洽）。
+- AI 应着排期/竞态方向已覆盖：G_AI_DUE_MS 悔棋后清（clear_fx_atoms）+ 锁外计算状态变更
+  丢弃重排（ROUND_51b `&*st != &snap`）；AI 翻棋排期（AI_FLIP_REPLY_DELAY）同被清。
+- 重开/新局 3 入口（restart/difficulty_select/newgame_confirm）已走 reset_for_new_game
+  清 selected/pending（ROUND_24），本缺口仅读档独立路径。

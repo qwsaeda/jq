@@ -68,6 +68,20 @@ def main() -> int:
         if f"★ ROUND_52d：{kw}" not in s:
             problems.append(f"缺 {kw} 清除标注")
 
+    # ②c 读档（load_game）必须清 selected/pending（换棋盘，旧缓冲失效）——
+    #    set_screen(Game) 同屏 no-op 时旧 selected/pending 残留 → OnTimer 兑现旧格。
+    load_seg = re.search(
+        r"读档后必须清 live_state.*?jq\.loadsave_res", s, re.S
+    )
+    if not load_seg:
+        problems.append("读档段未定位")
+    else:
+        seg = load_seg.group(0)
+        if "set_selected(None)" not in seg:
+            problems.append("读档段缺 set_selected(None)")
+        if "set_pending(None)" not in seg:
+            problems.append("读档段缺 set_pending(None)")
+
     # ③ MOVE_ANIM 接线（ui.rs）
     try:
         u = open(UI, encoding="utf-8").read()
