@@ -47,7 +47,7 @@ fn main() {
             // 暗棋：先翻未翻子
             if mode == MODE_FLIP {
                 for i in 0..st.cells.len() {
-                    if rules::can_flip(&st, i) && rules::flip(&mut st, i) {
+                    if rules::can_flip(&st, i) && rules::flip(&mut st, i).is_some() {
                         did = true; acted += 1; break;
                     }
                 }

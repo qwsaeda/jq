@@ -721,9 +721,15 @@ pub fn can_flip(st: &State, idx: usize) -> bool {
 }
 
 /// 翻棋执行（规格 §5：首翻定色 + revealed + 切 turn + 收口，不计步）
-pub fn flip(st: &mut State, idx: usize) -> bool {
+///
+/// ★ ROUND_2-A 修正（P1，P2-02 缺口真闭合）：旧返回 `bool` → **事件码在规则层无法产出**，
+///   `Ev::Flip` 只能在 jni 分发层 `cnt.record(Ev::Flip)` 产生（不可桌面断言）。
+///   改为 `Option<Ev>`：成功 = `Some(Ev::Flip)`（规则层即产出事件码，与 jni 记录同源）、
+///   不可翻 = `None`。副作用链「翻棋 → 事件码」由此可在规则层机械对拍（`evtest::dark_flip`）。
+///   jni 仍按 `is_some()` 判断成功（语义不变），另把返回的 `Ev` 交给 `cnt.record`（单一真值源）。
+pub fn flip(st: &mut State, idx: usize) -> Option<crate::state::Ev> {
     if !can_flip(st, idx) {
-        return false;
+        return None;
     }
     // ★ ROUND_40：暗藏色按半区固定（未翻子不可移动，位置即原始半区）
     // ★ ROUND_45e（用户裁决"暗棋随机"）：未翻子 side 已有**预分配色**（random_flip_layout）
@@ -746,7 +752,7 @@ pub fn flip(st: &mut State, idx: usize) -> bool {
         st.turn = st.turn.opposite();
     }
     stalemate_after(st); // 翻棋收口（和棋+困毙），不切计步（§4.2）
-    true
+    Some(crate::state::Ev::Flip) // ★ ROUND_2-A：规则层产出事件码（与 jni cnt.record 同源）
 }
 
 /// 某方困毙（规格 §4.1：无子可动/可翻 → 该方负）
@@ -969,7 +975,7 @@ mod tests {
         let first = (0..N_CELLS).find(|&i| can_flip(&st, i)).unwrap();
         let mut s = st.clone();
         assert!(can_select_for_touch(&s, first));
-        assert!(flip(&mut s, first), "首点选中后翻棋应成功");
+        assert!(flip(&mut s, first).is_some(), "首点选中后翻棋应成功");
         assert_eq!(s.turn, SIDE_RED, "翻后切红方（AI/对手应着）");
         // 明棋未翻子（非暗棋模式）不应被当暗子选中
         let mut ming = setup_ming();
@@ -1191,7 +1197,7 @@ fn base_gate_does_not_peek_hidden_rank() {
         s.cells[25] = Cell { rank: Rank(3), side: SIDE_UNKNOWN, revealed: false };
         s.turn = SIDE_BLUE;
         assert!(can_flip(&s, 25), "未翻暗子可翻（任意暗子可先翻）");
-        assert!(flip(&mut s, 25));
+        assert!(flip(&mut s, 25).is_some());
         assert_eq!(s.cells[25].side, SIDE_BLUE, "翻出按暗藏色定蓝（cell25 蓝半区）");
         assert!(s.cells[25].revealed);
         assert_eq!(s.ai_side, SIDE_RED, "首翻蓝 → AI 持反色红");
@@ -1203,9 +1209,9 @@ fn base_gate_does_not_peek_hidden_rank() {
     fn ai_reply_gate_follows_first_flip_dynamic_side() {
         let mut s = crate::gametest::make_flip_layout();
         assert!(!crate::ai::ai_enabled(&s, true), "首翻前 ai_side=UNKNOWN → AI 不介入");
-        assert!(flip(&mut s, 35), "首手翻红半区 → 先手红、AI 蓝");
+        assert!(flip(&mut s, 35).is_some(), "首手翻红半区 → 先手红、AI 蓝");
         assert!(crate::ai::ai_enabled(&s, true), "首翻后 turn=ai_side → AI 应介入");
-        assert!(flip(&mut s, 24), "AI 翻蓝半区");
+        assert!(flip(&mut s, 24).is_some(), "AI 翻蓝半区");
         assert!(!crate::ai::ai_enabled(&s, true), "回到玩家回合 → AI 不介入");
     }
 
@@ -1332,13 +1338,54 @@ fn base_gate_does_not_peek_hidden_rank() {
         assert!(can_move(&s, cell_index(5, 0), cell_index(5, 4)), "工兵滑行走空格");
     }
 
+    /// 工兵【行为：中途被阻断】（★ ROUND_2 语义覆盖缺口，B-03/W-12）
+    ///   滑行**不得穿过**中途棋子：落在己方阻断子上被拒（穿过被拒），
+    ///   阻断子**前**邻格仍可达（滑行到阻断子前停下）。
+    #[test]
+    fn engineer_slide_blocked_by_intermediate_own_piece() {
+        let mut s = State::new();
+        probe_clear(&mut s, MODE_FLIP, [1, 1, 1, 1, 1], SIDE_BLUE);
+        s.cells[cell_index(5, 0)] = Cell { rank: RANK_WORKER, side: SIDE_BLUE, revealed: true };
+        s.cells[cell_index(5, 2)] = Cell { rank: Rank(3), side: SIDE_BLUE, revealed: true }; // 己方阻断子
+        assert!(!can_move(&s, cell_index(5, 0), cell_index(5, 2)),
+            "工兵不可滑行落在己方阻断子上（穿过被拒）");
+        assert!(can_move(&s, cell_index(5, 0), cell_index(5, 1)),
+            "工兵可滑行到阻断子前邻格（中途停下）");
+    }
+
+    /// 暗棋【行为：非工兵不可扛旗】（★ ROUND_2 语义覆盖缺口，M-04）
+    ///   M-04 仅暗棋：`sr==WORKER` 才可扛旗；rank3 非工兵即使挖满 3 雷也拒。
+    #[test]
+    fn dark_non_engineer_cannot_capture_flag() {
+        let mut s = State::new();
+        probe_clear(&mut s, MODE_FLIP, [1, 1, 1, 1, 1], SIDE_BLUE);
+        s.mines_cleared[SIDE_BLUE as usize] = 3; // 挖满 3 雷，仍拒（非工兵）
+        s.cells[cell_index(5, 0)] = Cell { rank: Rank(3), side: SIDE_BLUE, revealed: true };
+        s.cells[cell_index(5, 1)] = Cell { rank: RANK_FLAG, side: SIDE_RED, revealed: true };
+        assert!(!can_move(&s, cell_index(5, 0), cell_index(5, 1)),
+            "暗棋非工兵（rank3）不可扛旗（仅工兵）");
+    }
+
+    /// 暗棋【行为：挖雷<3 拒扛旗】（★ ROUND_2 语义覆盖缺口，M-05/W-07）
+    ///   M-05/W-07 门 `mines_cleared>=3`：工兵挖雷 2/3 时仍拒扛旗（正例=3/3 可扛，已有）。
+    #[test]
+    fn dark_engineer_cannot_capture_flag_before_3_mines() {
+        let mut s = State::new();
+        probe_clear(&mut s, MODE_FLIP, [1, 1, 1, 1, 1], SIDE_BLUE);
+        s.mines_cleared[SIDE_BLUE as usize] = 2; // < 3
+        s.cells[cell_index(5, 0)] = Cell { rank: RANK_WORKER, side: SIDE_BLUE, revealed: true };
+        s.cells[cell_index(5, 1)] = Cell { rank: RANK_FLAG, side: SIDE_RED, revealed: true };
+        assert!(!can_move(&s, cell_index(5, 0), cell_index(5, 1)),
+            "工兵挖雷<3 时不可扛旗（门 mines_cleared>=3）");
+    }
+
     // ★ ROUND_41（用户裁决「未翻暗子只能翻成明子才有业务」）：未翻暗子零业务
     #[test]
     fn unflipped_piece_zero_business_only_flip() {
         let mut s = crate::gametest::make_flip_layout();
         // 找一个已翻/未翻相邻对：先翻 cell35（红半区司令），AI 蓝方再翻 cell24，造出已翻子
-        assert!(flip(&mut s, 35));
-        assert!(flip(&mut s, 24));
+        assert!(flip(&mut s, 35).is_some());
+        assert!(flip(&mut s, 24).is_some());
         // 找一个蓝半区未翻子（零业务）与一个蓝方**非大本营**已翻子相邻
         let mut unflipped = None;
         let mut revealed_blue = None;
@@ -1419,13 +1466,13 @@ fn base_gate_does_not_peek_hidden_rank() {
         assert!(!can_move(&s, 24, 25), "未翻子不可走（无业务）");
         // ② 首翻**红半区**司令 cell35 → 先手=红、AI=蓝（贴"翻出第一个棋子定色"）
         assert_eq!(rank_of(&s.cells[35]), Rank(1), "cell35 红区司令");
-        assert!(flip(&mut s, 35), "首手可翻任意暗子（含红半区）");
+        assert!(flip(&mut s, 35).is_some(), "首手可翻任意暗子（含红半区）");
         assert_eq!(s.cells[35].side, SIDE_RED, "翻出按暗藏色定红");
         assert_eq!(s.ai_side, SIDE_BLUE, "先手翻红 → AI 持反色蓝");
         assert_eq!(s.turn, SIDE_BLUE, "切 AI 方");
         // ③ AI 翻蓝半区司令 cell24 → 两司令分属双方（不回退"两个司令"bug）
         assert_eq!(rank_of(&s.cells[24]), Rank(1), "cell24 蓝区司令");
-        assert!(flip(&mut s, 24), "AI 可翻蓝半区司令");
+        assert!(flip(&mut s, 24).is_some(), "AI 可翻蓝半区司令");
         assert_eq!(s.cells[24].side, SIDE_BLUE);
         assert_ne!(s.cells[24].side, s.cells[35].side, "两司令必分属双方");
     }
@@ -1440,7 +1487,7 @@ fn base_gate_does_not_peek_hidden_rank() {
         s.cells[25] = Cell { rank: RANK_FLAG, side: SIDE_BLUE, revealed: false };
         s.turn = SIDE_BLUE;
         assert!(can_flip(&s, 25), "暗棋下军旗背面必须可翻（防 softlock）");
-        assert!(flip(&mut s, 25), "翻军旗应成功");
+        assert!(flip(&mut s, 25).is_some(), "翻军旗应成功");
         assert!(s.cells[25].revealed, "翻后 revealed");
     }
 
@@ -1557,7 +1604,7 @@ fn base_gate_does_not_peek_hidden_rank() {
         s.cells[25] = Cell { rank: Rank(3), side: SIDE_BLUE, revealed: false };
         s.cells[30] = Cell { rank: Rank(5), side: SIDE_RED, revealed: false };
         assert_eq!(s.cells[25].side, SIDE_BLUE, "暗棋蓝区子预设蓝");
-        assert!(flip(&mut s, 25));
+        assert!(flip(&mut s, 25).is_some());
         assert_eq!(s.cells[25].side, SIDE_BLUE, "蓝首翻定色蓝");
     }
 

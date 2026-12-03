@@ -218,7 +218,10 @@ pub struct State {
     pub mode: u8,          // MODE_LAY / MODE_FLIP
     /// ★ ROUND_40：AI 方（ruleflip「首翻定色」后确定）。SIDE_UNKNOWN=首翻未发生（无阵营业务），
     ///   首翻时定为「翻出暗藏色」的反色（人机 AI 持反色）。`ai_enabled` 据此动态判断，
-    ///   不再硬编码红方。undo_restore 全字段覆盖自动同步；不持久化（读档按 mode 重置）。
+    ///   不再硬编码红方。undo_restore 全字段覆盖自动同步。
+    ///   ★ P3 审计更正（2026-12-03）：旧注释"不持久化（读档按 mode 重置）"与实现矛盾——
+    ///   `serialize_state` 实际持久化 ai_side（save.rs:496），`deserialize_state` 读回（save.rs:526），
+    ///   `full_state_roundtrip` 断言往返相等。更正为"持久化"。
     pub ai_side: Side,
     /// 规则开关实时值（规格 §2：cfg[0]和棋 cfg[1]大本营 cfg[2]吃雷 cfg[3]吃旗 cfg[4]暗棋门槛）
     /// ★ ROUND_12 D3-N1 注释更正：旧注释"开局快照语义"与 SPEC §2 相反——cfg 是 UI 层改开关
@@ -461,7 +464,7 @@ mod tests {
         let pre = st.cells[idx].side; // 预分配色
         assert!(pre == SIDE_BLUE || pre == SIDE_RED, "预分配色非未知");
         assert!(crate::rules::can_flip(&st, idx), "未翻子可翻");
-        assert!(crate::rules::flip(&mut st, idx), "翻棋成功");
+        assert!(crate::rules::flip(&mut st, idx).is_some(), "翻棋成功");
         assert!(st.cells[idx].revealed, "翻出后 revealed");
         assert_eq!(st.cells[idx].side, pre, "翻出 side = 预分配色（非半区硬编码）");
         // 首翻定色：AI 方 = 翻出色对家

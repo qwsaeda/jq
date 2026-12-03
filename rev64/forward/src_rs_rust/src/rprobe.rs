@@ -167,7 +167,7 @@ mod tests {
         st.mode = crate::state::MODE_FLIP;
         st.turn = SIDE_BLUE;
         probe_put(&mut st, 5, 0, 1, SIDE_BLUE, false);
-        assert!(rules::flip(&mut st, cell_index(5, 0)));
+        assert!(rules::flip(&mut st, cell_index(5, 0)).is_some());
         assert_eq!(st.cells[cell_index(5, 0)].side, SIDE_BLUE, "定色归翻子方");
     }
 
@@ -329,7 +329,7 @@ mod tests {
         probe_put(&mut st, 5, 0, 11, SIDE_BLUE, false); // 暗地雷
         probe_put(&mut st, 5, 1, 12, SIDE_RED, true);      // 红军旗（红方无其他子）
         let flipped = rules::flip(&mut st, cell_index(5, 0));
-        assert!(flipped, "F2 暗地雷可翻（白名单只排军旗）");
+        assert!(flipped.is_some(), "F2 暗地雷可翻（白名单只排军旗）");
         let sm_red = rules::side_stalemated(&st, SIDE_RED);
         assert!(!sm_red, "F2 翻后红不困毙（C 64 位 R-008 基准 0）");
     }

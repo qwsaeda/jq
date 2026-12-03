@@ -4,6 +4,10 @@
 //! 你的算法没有从根本上，规则上的设计，垃圾"。本文件把 SDD §0 诊断表里的**智残场景**
 //! 固化为回归判据：任何把这些规则改回"线性参数堆砌"的改动都会 FAIL（防复发）。
 //!
+//! ★ 诚实边界（P5-03，2026-12-03）：本文件是**行为级判据**——构造确定性局面→`ai_pick`→
+//! 断言选着落点。AI 决策含随机性，**无**"喂样本→吐伪代码"式干净对拍靶子（弱靶子），
+//! 故判据为**行为级，非机械对拍**；若 AI 回退到"线性参数堆砌"会 FAIL（这正是本文件目的）。
+//!
 //! 规则分层（SDD §1，优先级从高到低）：
 //!   R0 必胜 → R1 安全吃子 → R2 逃命（安全岛免疫）→ R3 炸弹纪律 → R4 先占营 → R5 胜法 → R6 推进。
 use junqi_rs::ai::ai_pick;
@@ -73,19 +77,32 @@ fn bomb_moves_away_not_eats_weak_in_open() {
         "炸弹应移开不撞排长，实选 {}->{}", mv.from, mv.to);
 }
 
-/// R3 炸弹纪律（被围死）：炸弹被 3 排长围死、无空移 → 两害相权撞一个（无奈，非主动浪费）。
-///   断言：必撞围着的排长之一（别无选择），且**不撞工兵级**（排长是围子中最低可撞）。
+/// R3 炸弹纪律（被围死）：炸弹被围、合法着法仅 {30, 40} 两个吃子（无空移）→ **两害相权**
+///   撞**价值更高**的排长（rank 8），**不撞工兵级**（rank 9，浪费炸弹）。
+///
+/// ★ ROUND_2-A P1 修正：旧断言 `{30, 36, 40}` **包含全部合法着法 {30, 40}**（36 为行营内
+///   不可入，实测合法集仅 2 格）→ **恒真**（任何 AI 含回退线性参数堆砌都能通过）；且注释
+///   声称的"且不撞工兵级"**无对应断言**。现：① 把 40 改成**工兵**（合法集仍 {30, 40}），
+///   ② 断言必选 **30（排长）** 而非 40（工兵）——存在不满足断言的合法着法，判据可区分。
+///   ③ 断言合法着法集本身（夹具前提可审计，几何漂移会响亮失败而非静默通过）。
 #[test]
 fn bomb_surrounded_picks_least_bad() {
     let mut s = State::new();
     lay(&mut s);
     mk(SIDE_RED, 10, 35, &mut s); // 红炸弹 (7,0)
-    mk(SIDE_BLUE, 8, 30, &mut s); // 蓝排长 (6,0)
-    mk(SIDE_BLUE, 8, 36, &mut s); // 蓝排长 (7,1)
-    mk(SIDE_BLUE, 8, 40, &mut s); // 蓝排长 (8,0)
+    mk(SIDE_BLUE, 8, 30, &mut s); // 蓝排长 (6,0) — 价值更高的可撞目标
+    mk(SIDE_BLUE, 8, 36, &mut s); // 蓝排长 (7,1) — 行营内不可入（围子之一）
+    mk(SIDE_BLUE, 9, 40, &mut s); // 蓝**工兵** (8,0) — 价值更低的可撞目标
+    // 夹具前提：合法着法恰为 {30, 40}（36 行营内不可入）→ 断言集合本身，防几何漂移静默通过
+    let legal: Vec<usize> =
+        (0..60).filter(|&t| junqi_rs::rules::can_move(&s, 35, t)).collect();
+    assert_eq!(legal, vec![30, 40],
+        "夹具前提：炸弹合法着法恰 {{30, 40}}（实测；漂移须响亮失败）");
     let mv = ai_pick(&s, 3).unwrap();
-    assert!(mv.to == 30 || mv.to == 36 || mv.to == 40,
-        "被围死只能撞围着的排长（两害相权），实选 {}->{}", mv.from, mv.to);
+    assert_eq!(mv.to, 30,
+        "两害相权：撞**排长**(rank 8，价值高)，不撞工兵级(rank 9)；实选 {}->{}", mv.from, mv.to);
+    assert_eq!(s.cells[mv.to].rank.0, 8,
+        "被吃方须为排长（rank 8），非工兵级（rank 9）");
 }
 
 /// R4 先占营：无威胁 + 无净得吃 + 空行营 → **弱子（连长）**进行营（不盲目推进/送死）。
@@ -121,3 +138,38 @@ fn flee_camp_under_strong_threat() {
     assert!(mv.to == 31 || mv.to == 36,
         "逃命应进行营(36)或脱离正交威胁(31)，实选 {}->{}", mv.from, mv.to);
 }
+
+/// ★ ROUND_52 说明（用户"小棋子主动撞大棋子"实锤）：明棋弱撞强 = 确定性自杀。
+///   **机制判据不在本文件**——行为级夹具在简单局面无法区分惩罚力度（突变实验证明
+///   `-300` 与 `-100000` 都不撞，判据恒真=假绿）。机制判据在 `src/ai.rs` 内部测试
+///   `gen_moves_excludes_revealed_suicidal_charge`（可访问 private 候选层，含两条反向对照，
+///   突变"删候选层 continue"即 FAIL）。
+///   本文件只留**对外行为契约**（`ai_pick` 不选送死着法），与机制判据双保险：
+///   即便内部实现改法，只要对外行为不破，此契约仍守。
+fn assert_no_suicidal_pick(my_rank: u8, enemy_rank: u8, label: &str) {
+    let mut s = State::new();
+    lay(&mut s);
+    mk(SIDE_RED, my_rank, 30, &mut s);  // 红弱子 (6,0)
+    mk(SIDE_BLUE, enemy_rank, 35, &mut s); // 蓝更强明子 (7,0) 相邻
+    assert!(junqi_rs::rules::can_move(&s, 30, 35),
+        "[{label}] 前提：撞强子 (6,0)->(7,0) 应合法（排除属 AI 层，非规则层）");
+    let mv = ai_pick(&s, 3).expect("[{label}] AI 应有着法");
+    assert_ne!(mv.to, 35,
+        "[{}] 弱子(rank{}) 不得撞更强明子(rank{})——确定性自杀；实选 {}->{}",
+        label, my_rank, enemy_rank, mv.from, mv.to);
+}
+
+#[test]
+fn contract_no_suicidal_pick_lieutenant_vs_commander() {
+    assert_no_suicidal_pick(4, 1, "连长vs司令");
+}
+
+#[test]
+fn contract_no_suicidal_pick_engineer_vs_commander() {
+    assert_no_suicidal_pick(9, 1, "工兵vs司令");
+}
+
+// ★ 反向契约（送死过滤不得过度）由两条既有判据承担，不在此重复：
+//   `bomb_kills_commander` / `bomb_kills_division_rank`（行为层：炸弹仍会撞司令）
+//   + `ai::tests::gen_moves_excludes_revealed_suicidal_charge` 的反向对照③（候选层：
+//     炸弹着法仍生成）。本轮修正时正是这两条一起 FAIL 才暴露"过滤误伤炸弹"。

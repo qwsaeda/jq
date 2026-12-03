@@ -554,8 +554,18 @@ pub fn ai_score(src_rank: i32, dst_rank: i32, dst_revealed: bool) -> Option<i32>
         }
         return Some(-40);
     }
-    // 送死（攻击方更弱）：重罚（旧 1 不够狠，AI 敢拿排长撞司令）
-    Some(-300)
+    // 送死（攻击方更弱）：
+    // ★ ROUND_52 修正（用户"小棋子主动撞大棋子"实锤）：走到这里时 `dst_revealed` **必为 true**
+    //   （函数开头 `dst_rank!=0 && !dst_revealed → Some(2)` 已截走暗子目标），
+    //   即这是**纯明棋送死**——已知对方更强还撞过去 = 确定性自杀，属**结果**而非"偏好"。
+    //   旧 -300 不够狠：实测 20 局明/暗对弈 **48/435=11.0% 的吃子是弱撞强**
+    //   （rank7=11/rank8=14/rank9=12，样例含 (9,1) 工兵撞司令、(4,1) 连长撞司令）——
+    //   因接敌项 HUNT_K=6/格（最远 +90）+ 推进 2/格 + 占营 3 + 位置分等累积正项
+    //   足以把 -300 抬到"可选"区间。改 **-100000**：低于任何累积正分之和，
+    //   正常局面永不选；仅当**所有己方子都只能送死**（真死局）时才会落到此处，
+    //   与"困毙判负"语义一致（总比不动等死好）。
+    //   暗棋不受影响：暗子目标在函数开头已恒返 2（不透视），信息价值保留。
+    Some(-100_000)
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1351,6 +1361,8 @@ const ROOT_CAMP_BONUS: i32 = 7;
 ///   有效），但 < 最低净吃 ~70（R1 吃子仍优先，不因占营放弃吃）。
 ///   逐子门控（piece_has_net_capture / piece_threatened）保证：该子有吃 → 不吃营；被威胁 →
 ///   逃命；无吃无威胁 → 先占营（空闲弱子）。
+///   ★ P5 审计补强（2026-12-03）：**设计参数（原文未定义）**——无原版出处，值由 ROUND_51/51b
+///   实测回归确定（SDD_WORKFLOW §2.5 禁伪称原版依据）。
 const ROOT_CAMP_BONUS_IDLE: i32 = 3;
 
 /// 军棋吃子规则：`atk`（我方 rank）能否吃 `vic`（敌 rank）。
@@ -1524,6 +1536,8 @@ fn root_draw_bonus(st: &State, mv: &Move) -> i32 {
 ///   → AI 只能等 70 步无吃子判和（实测 90~100% 对局是和棋）。
 ///   本项：我方工兵到「最近敌方已翻雷」的曼哈顿距离均值（越近越好，敌我对称）；
 ///   已挖满 3 雷时目标改为敌方军旗（扛旗）。
+///   ★ P5 审计补强（2026-12-03）：**设计参数（原文未定义）**——无原版出处，
+///   值由 ROUND_51 实测回归确定（SDD_WORKFLOW §2.5 禁伪称原版依据）。
 const DIG_K: i32 = 6;
 
 /// 我方工兵到挖雷/扛旗目标的平均距离（无工兵 → 视为很远 = 无挖雷通路）
@@ -1626,6 +1640,8 @@ fn pst_position(side: crate::state::Side, i: usize, rank: i32) -> i32 {
 ///   大量"空移"着法）→ 双方永远接触不到 → 长期无吃子 → 撞「70 步无吃子判和」→
 ///   暗棋几乎全和棋（等级 3 对等级 1 实测 0 胜 11 和）。接敌项让 AI **主动去找敌子**。
 ///   幅度 6/格（> 推进项 2/格，< 一次吃子 100+）——只改"往哪走"，不改"吃不吃"。
+///   ★ P5 审计补强（2026-12-03）：**设计参数（原文未定义）**——依据为 ROUND_45e 起
+///   实测发现（暗棋随机布局→旧评估原地打转→全和棋），非原版出处，值由实测回归确定。
 const HUNT_K: i32 = 6;
 /// 距离上限（棋盘曼哈顿最大 11+4=15）
 const HUNT_MAX_DIST: i32 = 15;
@@ -1786,6 +1802,8 @@ const WORKER_K: i32 = 70;
 ///   挖满 3 雷后工兵被己方司令/师长卡在 (1,2)，38 步未动）。
 ///   改**陡峭格位**：距旗 1 格（几乎必杀）给近胜分、2 格明确胜机、3 格方向，4 格以上才用
 ///   线性轻引。这样 AI **只在工兵接近敌旗时全力投入**，不会因远端轻引牺牲防御/炸弹进营。
+///   ★ P5 审计补强（2026-12-03）：**设计参数（原文未定义）**——无原版出处，
+///   值由 ROUND_49 seed201 实测回归确定（SDD_WORKFLOW §2.5 禁伪称原版依据）。
 const FLAG_THREAT_DIST1: i32 = 1500; // 距旗 1 格：下一手扛旗（ai_score 旗=5000，此处是"接近"驱动）
 const FLAG_THREAT_DIST2: i32 = 600; // 距旗 2 格：明确胜机，驱动推进
 const FLAG_THREAT_DIST3: i32 = 250; // 距旗 3 格：胜机方向
@@ -1995,6 +2013,23 @@ fn gen_moves(st: &State, captures_only: bool) -> Vec<Move> {
             if !d.is_empty() && !d.revealed {
                 continue;
             }
+            // ★ ROUND_52（用户"小棋子主动撞大棋子"实锤）：明棋下撞向**已翻明的更强敌子**
+            //   = 确定性自杀（对方 rank 更小 = 更强，军棋规则我方必死）→ 不生成该候选。
+            //   旧实现只罚分不排候选：`ai_score` 送死 -300 在**简单局面**够狠，但深搜里
+            //   被"吃子净得 + 接敌 HUNT_K + 推进 + 占营"等累积正项抵消（horizon 内看不到
+            //   反吃），实测 20 局 **48/435=11.0% 的吃子是弱撞强**（rank7=11/rank8=14/
+            //   rank9=12，样例含工兵撞司令、连长撞司令）。
+            //   暗棋不受影响（未翻目标已在上方过滤，信息价值保留）。同级互杀（r==dr）不在此列，
+            //   属等价交换，由 R3 炸弹纪律层管。军旗(12)/雷(11) 目标我方 r 不可能 > 它们，无副作用。
+            //   ★ 炸弹**豁免**：炸弹(rank10) 撞司令(rank1) 满足 `r>dr` 但**不是**自杀——
+            //     同归于尽，且是炸弹的唯一使命（"炸弹是唯一能杀司令的"）。不排除炸弹，
+            //     否则 AI 永不炸司令（实测 bomb_kills_commander/bomb_kills_division_rank 回归）。
+            if !d.is_empty() && d.side != me && d.revealed && r != RANK_BOMB.0 as i32 {
+                let dr = i32::from(rank_of(d));
+                if dr > 0 && r > dr {
+                    continue; // 弱撞强：确定性自杀
+                }
+            }
             out.push(Move { from: i, to: t, is_flip: false });
         }
     }
@@ -2112,6 +2147,18 @@ mod tests {
                     if !st.cells[t].is_empty() && !st.cells[t].revealed {
                         continue;
                     }
+                    // ★ ROUND_52：暴力真值同口径排除**明棋弱撞强**（AI 策略层过滤，非预筛）。
+                    //   与 ROUND_46 同模式：预筛等价性只验【预筛不缩合法集】，策略过滤两边同口径。
+                    //   策略过滤自身的判据见 `gen_moves_excludes_revealed_suicidal_charge`。
+                    {
+                        let d = &st.cells[t];
+                        let dr = i32::from(rank_of(d));
+                        let sr = i32::from(rank_of(&st.cells[i]));
+                        if dr > 0 && sr > dr && sr != RANK_BOMB.0 as i32
+                            && d.side != st.turn && d.revealed {
+                            continue;
+                        }
+                    }
                     if crate::rules::can_move(&st, i, t) {
                         brute.push(Move { from: i, to: t, is_flip: false });
                     }
@@ -2208,12 +2255,12 @@ mod tests {
     fn score_table() {
         // 明棋（revealed=true）——★ 2026-11-26 材料价值感知评分（见 material/ai_score 注释）
         // 师长(220)吃排长(70) = 100+70-88 = 82；同级=1；炸弹打司令(300)=100+300-96=304；
-        // 工兵挖雷=250；军长(260)撞司令(300)送死=-300；普通子撞雷=-300；炸弹撞雷=30；空移=2。
+        // 工兵挖雷=250；军长(260)撞司令(300)送死=-100000（ROUND_52：明棋确定性自杀）；普通子撞雷=-300；炸弹撞雷=30；空移=2。
         assert_eq!(ai_score(3, 8, true), Some(82), "师长吃排长（材料净得，非扁平1000）");
         assert_eq!(ai_score(6, 6, true), Some(1), "同级互杀（亏子，低于空移2，避免无脑换）");
         assert_eq!(ai_score(RANK_BOMB.0 as i32, 1, true), Some(304), "炸弹打司令（值得用）");
         assert_eq!(ai_score(RANK_WORKER.0 as i32, RANK_MINE.0 as i32, true), Some(250), "工兵挖雷");
-        assert_eq!(ai_score(2, 1, true), Some(-300), "军长撞司令送死（重罚）");
+        assert_eq!(ai_score(2, 1, true), Some(-100_000), "军长撞司令送死（明棋确定性自杀，硬罚）");
         assert_eq!(ai_score(2, RANK_MINE.0 as i32, true), Some(-300), "普通子撞雷送死（重罚）");
         assert_eq!(ai_score(RANK_BOMB.0 as i32, RANK_MINE.0 as i32, true), Some(30), "炸弹撞雷（亏，炸弹纪律）");
         assert_eq!(ai_score(3, 0, true), Some(2), "空移");
@@ -2411,5 +2458,50 @@ mod tests {
                 Cell { rank: Rank(7), side: SIDE_BLUE, revealed: true };
         }
         assert_eq!(worker_bfs_dist(&st3, SIDE_BLUE, flag), i32::MAX, "完全围死 → 不可达");
+    }
+
+    /// ★ ROUND_52（用户"小棋子主动撞大棋子"实锤）：明棋下**弱撞强**=确定性自杀，
+    ///   `gen_moves` 不得生成该候选。旧实现只罚分（`ai_score` -300）不排候选 → 深搜被
+    ///   "吃子净得+接敌+推进+占营"累积正项抵消，实测 20 局 **48/435=11.0%** 吃子为弱撞强。
+    ///   判据防空转：先断言 `can_move` 允许（规则层合法），再断言候选层排除 —— 突变
+    ///   （删掉候选层 `continue`）会使本测试 FAIL。
+    #[test]
+    fn gen_moves_excludes_revealed_suicidal_charge() {
+        let mut st = State::new();
+        st.mode = MODE_LAY;
+        st.cfg = [1, 1, 1, 1, 0];
+        st.turn = SIDE_RED;
+        // 红排长(rank8，弱) (6,0)=30；蓝师长(rank3，强) (7,0)=35 相邻
+        st.cells[30] = Cell { rank: Rank(8), side: SIDE_RED, revealed: true };
+        st.cells[35] = Cell { rank: Rank(3), side: SIDE_BLUE, revealed: true };
+        // 前提自证：规则层**允许**这一撞（军棋规则合法），排除发生在 **AI 候选层**
+        assert!(rules::can_move(&st, 30, 35),
+            "前提：弱撞强 (30)->(35) 应 can_move=true（排除属 AI 层，非规则层）");
+        let mvs = gen_moves(&st, false);
+        let has = |from: usize, to: usize| mvs.iter().any(|m| m.from == from && m.to == to);
+        assert!(!has(30, 35), "明棋弱撞强(rank8 撞 rank3)不得入候选：确定性自杀");
+
+        // 反向对照①：强吃弱 **不排除**（司令吃排长是好棋）
+        st.cells[30] = Cell { rank: Rank(3), side: SIDE_RED, revealed: true };
+        st.cells[35] = Cell { rank: Rank(8), side: SIDE_BLUE, revealed: true };
+        let mvs2 = gen_moves(&st, false);
+        assert!(mvs2.iter().any(|m| m.from == 30 && m.to == 35),
+            "反向对照：强吃弱(rank3 吃 rank8)必须仍入候选（否则 AI 永不进攻）");
+
+        // 反向对照②：同级互杀 **不排除**（等价交换，归 R3 纪律层管，不属确定性自杀）
+        st.cells[30] = Cell { rank: Rank(3), side: SIDE_RED, revealed: true };
+        st.cells[35] = Cell { rank: Rank(3), side: SIDE_BLUE, revealed: true };
+        let mvs3 = gen_moves(&st, false);
+        assert!(mvs3.iter().any(|m| m.from == 30 && m.to == 35),
+            "反向对照：同级互杀须仍入候选（等价交换非自杀）");
+
+        // 反向对照③：炸弹撞司令**必须**不排除（同归于尽，且是唯一能杀司令的手段）。
+        //   若过滤条件误把炸弹算作"弱撞强"→ AI 永不炸司令（已实测回归过）。
+        st.cells[30] = Cell { rank: Rank(RANK_BOMB.0), side: SIDE_RED, revealed: true };
+        st.cells[35] = Cell { rank: Rank(1), side: SIDE_BLUE, revealed: true };
+        assert!(rules::can_move(&st, 30, 35), "前提：炸弹撞司令应合法");
+        let mvs4 = gen_moves(&st, false);
+        assert!(mvs4.iter().any(|m| m.from == 30 && m.to == 35),
+            "反向对照：炸弹撞司令(rank10 vs rank1)不得被送死过滤误伤——这是炸弹唯一使命");
     }
 }

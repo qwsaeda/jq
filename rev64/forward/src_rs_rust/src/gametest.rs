@@ -79,7 +79,7 @@ pub fn run_game_selftest_mode(games: usize, dark: bool) -> (u32, u32, u32, u32) 
             match ai_step(&mut st, me, 3) {
                 Some((f, t, is_flip)) => {
                     if is_flip {
-                        if !rules::flip(&mut st, f) {
+                        if rules::flip(&mut st, f).is_none() {
                             break;
                         }
                     } else if rules::try_move(&mut st, f, t).is_err() {

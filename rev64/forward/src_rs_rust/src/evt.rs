@@ -3,8 +3,12 @@
 //! 对齐 C evt55_dispatch.c jq_evt55_count_7code + junqi.h JQ_EVENT_NAMES[7]：
 //!   事件码 0-6 → 事件名级（音效按名匹配 14 WAV）
 //!   事件码     → 统计计数（码分流，EV_MINE 与 EV_MOVE 同名但码不同，计数按码）
-//!   ★ F-05：OnEvent（jni.rs）为名级事件表提供生产消费者——名→73 表查表→sfx_for_name→sfx::play，
-//!     不再是"仅自测消费"；OnTouch/OnTimer 仍走码级 sfx_for_code（两条链共享 7 码真值）。
+//!   ★ P2-06 更正（2026-12-03）：旧注释"OnEvent 为名级事件表提供生产消费者"夸大——jni.rs
+//!     OnEvent 导出 smali **声明但未主动调用**（invoke-static 计数=0），73 名表当前无生产消费者；
+//!     名级链（code_for_event_name / sfx_for_name）为**可消费接口**（自测 + 未来接线），
+//!     如实标注"接口就绪、消费端未接线"，不声称"已有生产消费者"。
+//!     码级链（sfx_for_code，走 OnTouch/OnTimer）为真实生产路径。
+//!     OnTouch/OnTimer 仍走码级 sfx_for_code（两条链共享 7 码真值）。
 //!
 //! 关键：EV_MINE(5) 名级 = "Junqi.Move"（与 EV_MOVE(0) 同名不同码）；
 //! EV_FLIP(6) 名级 = "Junqi.Flip"。分发成功 ≠ 业务实现（部分事件为分发桩）。
@@ -220,6 +224,18 @@ mod names_73_tests {
         assert_eq!(JQ_EVENT_NAMES_73.len(), 73, "原版 73 名表完整");
         assert_eq!(JQ_EVENT_NAMES_73[0], "Junqi.Move");
         assert_eq!(JQ_EVENT_NAMES_73[5], "Junqi.Flip");
+        // ★ P2-03（P2，2026-12-03）：主事件链逐名断言（旧只抽查 [0]/[5]，未逐一断
+        //   Eat/Bomb/Flag/Dead 的 name_to_73_index 命中——73 表 [0..5] 六主名须全命中）。
+        for (name, idx) in [
+            ("Junqi.Move", 0),
+            ("Junqi.Eat", 1),
+            ("Junqi.Bomb", 2),
+            ("Junqi.Flag", 3),
+            ("Junqi.Dead", 4),
+            ("Junqi.Flip", 5),
+        ] {
+            assert_eq!(name_to_73_index(name), Some(idx), "73 名表主事件 {} 应命中索引 {}", name, idx);
+        }
         assert_eq!(name_to_73_index("Junqi.BlueWin"), Some(9));
         assert_eq!(name_to_73_index("Junqi.NotExist"), None);
     }
@@ -268,7 +284,10 @@ pub fn sfx_for_name(name: &str) -> &'static str {
     }
 }
 
-/// ★ F-05：73 名表中的主事件名 → 7 码 Ev（OnEvent 真分发时计入 EventCounter，名级表获得生产消费者）。
+/// ★ F-05：73 名表中的主事件名 → 7 码 Ev（名级接口，供 OnEvent 接线时计入 EventCounter）。
+///   ★ P2-06 更正（2026-12-03）：**接口就绪、消费端未接线**——OnEvent 导出 smali 声明但
+///   未主动调用（jni.rs:1329 自述 + App.smali invoke-static 计数=0），本函数为名级可消费接口，
+///   不声称"已有生产消费者"。
 ///   EV_MINE 无独立名（名级=Junqi.Move），归 EV_MOVE 码；终局/登录/联机等非主事件名返回 None。
 pub fn code_for_event_name(name: &str) -> Option<Ev> {
     match name {

@@ -658,7 +658,7 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
                 let ok = if let Some(mv) = moves.first() {
                     let snap = probe.clone();
                     let applied = if mv.is_flip {
-                        crate::rules::flip(&mut probe, mv.from)
+                        crate::rules::flip(&mut probe, mv.from).is_some()
                     } else {
                         crate::rules::try_move(&mut probe, mv.from, mv.to).is_ok()
                     };
@@ -686,7 +686,7 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
                     if moves.is_empty() { break; }
                     let mv = moves[0];
                     if mv.is_flip {
-                        if crate::rules::flip(&mut gen, mv.from) { seq.push((mv.from, mv.to, true)); }
+                        if crate::rules::flip(&mut gen, mv.from).is_some() { seq.push((mv.from, mv.to, true)); }
                         else { break; }
                     } else {
                         if crate::rules::try_move(&mut gen, mv.from, mv.to).is_ok() { seq.push((mv.from, mv.to, false)); }
@@ -1139,11 +1139,13 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
                 //   悔棋/读档/开新局在两步之间改棋盘也不会误报 over3。
                 let before = st.clone();
                 if mv.is_flip {
-                    if rules::flip(st, mv.from) {
-                        cnt.record(crate::state::Ev::Flip);
+                    if let Some(ev) = rules::flip(st, mv.from) {
+                        // ★ ROUND_2-A：事件码由**规则层**产出（flip → Some(Ev::Flip)），
+                        //   jni 不再自行 `Ev::Flip` 硬编码（单一真值源，与 ev_out 同源）。
+                        cnt.record(ev);
                         g.rp.record(mv.from, mv.from, true); // ★ F2 AI 翻棋步
                         fx_ai_flip(mv.from); // ★ AI 翻棋专用橙色脉冲（与玩家白闪区分，治"翻A亮B"）
-                        ev_out = Some(crate::state::Ev::Flip);
+                        ev_out = Some(ev);
                         inv_check(&before, st, "ai", "flip");
                     }
                 } else if let Ok(ev) = rules::try_move(st, mv.from, mv.to) {
@@ -1212,8 +1214,10 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
             {
                 u.push_undo_at(st, g.rp.cur()); // 规格 §6：翻棋也可悔棋
                 let before = st.clone(); // 动作内局部快照（ROUND_24 D2-N1）
-                if !rules::flip(st, cell) { return (Act::None, false); }
-                cnt.record(crate::state::Ev::Flip);
+                let ev_flip = rules::flip(st, cell);
+                if ev_flip.is_none() { return (Act::None, false); }
+                // ★ ROUND_2-A：事件码由规则层产出（规则层产 Ev，jni 只记录，单一真值源）
+                cnt.record(ev_flip.expect("flip 成功必产出 Some(Ev::Flip)，上句已排除 None"));
                 g.rp.record(cell, cell, true); // ★ F2 复盘记录翻棋步
                 fx_flip(cell); // 翻棋动画打点
                 G_MOVES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -1354,6 +1358,8 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
     }
 
     #[allow(non_snake_case)]
+    // ★ P2-06（2026-12-03）：**分发桩，非业务实现**——输入框回调（smali InputDlg 声明），
+    //   人机对战无登录/输入业务（P1 登录弹窗为占位标签 + 诚实边界对话框），空实现仅保契约。
     fn Java_com_qwsaeda_App_OnInput_inner(
         _env: *mut jni::sys::JNIEnv,
         _cls: JClass,
@@ -1844,6 +1850,8 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
 
 
     #[allow(non_snake_case)]
+    // ★ P2-06（2026-12-03）：**分发桩，非业务实现**——图形上下文创建回调（smali GLView 声明），
+    //   人机对战纯 Rust wgpu 渲染无原生 GL 上下文创建业务，空实现仅保契约。
     fn Java_com_qwsaeda_App_OnGraphCreate_inner(_env: *mut jni::sys::JNIEnv, _cls: JClass) {
         with_lock(|_s, _u, _c| {});
     }
@@ -1866,6 +1874,8 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
     }
 
     #[allow(non_snake_case)]
+    // ★ P2-06（2026-12-03）：**分发桩，非业务实现**——异步结果回调（smali App 声明），
+    //   人机对战无异步请求/结果业务（登录/联机为诚实边界），空实现仅保契约。
     fn Java_com_qwsaeda_App_OnResult_inner(
         _env: *mut jni::sys::JNIEnv,
         _cls: JClass,

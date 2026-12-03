@@ -135,7 +135,7 @@ impl Replay {
             let (f, t) = (self.seq[k][0] as usize, self.seq[k][1] as usize);
             let ok = if self.is_flip[k] {
                 // 暗棋翻棋步：明棋范式下已全翻开 → flip 失败属既定边界（防御中止）
-                crate::rules::flip(st, f)
+                crate::rules::flip(st, f).is_some()
             } else {
                 crate::rules::try_move(st, f, t).is_ok()
             };
@@ -372,11 +372,73 @@ mod tests {
         let ev = crate::rules::try_move(&mut st, 25, 30);
         assert_eq!(ev, Ok(crate::state::Ev::Eat), "走子 EV_EAT（C run_undo 步骤1）");
         assert!(st.cells[25].is_empty() && !st.cells[30].is_empty(), "走子改变棋盘");
-        // undo 恢复全字段
+        // undo 恢复全字段（★ P3-03 ROUND_2 P1：旧判据只断言 cells/turn/stage 3/12 字段，
+        //   漏 winner/mode/cfg/ai_side/mse/tm/mc/pl/enter_base——undo_restore 本体是全字段 clone）
         st.undo_restore(&snap);
-        let same = st.cells.iter().zip(snap.cells.iter()).all(|(a,b)| a.rank==b.rank && a.side==b.side && a.revealed==b.revealed)
-            && st.turn == snap.turn && st.stage == snap.stage;
-        assert!(same, "undo_restore 全字段回退（C run_undo 基准）");
+        let same_cells = st.cells.iter().zip(snap.cells.iter())
+            .all(|(a,b)| a.rank==b.rank && a.side==b.side && a.revealed==b.revealed);
+        assert!(same_cells, "undo_restore cells 全格回退（C run_undo 基准）");
+        assert_eq!(st.turn, snap.turn, "undo_restore turn");
+        assert_eq!(st.stage, snap.stage, "undo_restore stage");
+        assert_eq!(st.winner, snap.winner, "undo_restore winner");
+        assert_eq!(st.mode, snap.mode, "undo_restore mode");
+        assert_eq!(st.cfg, snap.cfg, "undo_restore cfg");
+        assert_eq!(st.ai_side, snap.ai_side, "undo_restore ai_side");
+        assert_eq!(st.moves_since_eat, snap.moves_since_eat, "undo_restore moves_since_eat");
+        assert_eq!(st.total_moves, snap.total_moves, "undo_restore total_moves");
+        assert_eq!(st.mines_cleared, snap.mines_cleared, "undo_restore mines_cleared");
+        assert_eq!(st.pieces_left, snap.pieces_left, "undo_restore pieces_left");
+        assert_eq!(st.enter_base, snap.enter_base, "undo_restore enter_base（W-08 标记同步）");
+    }
+
+    /// ★ ROUND_2-A P1 修正（A2）：旧判据"12 字段"是**数量口径非覆盖口径**——EAT 走子只改
+    ///   cells/turn/total_moves 3 项，其余 9 项走子前后本就相等 → `st.X==snap.X` **恒真**
+    ///   （突变实证：undo_restore 漏 winner+enter_base → 测试仍 PASS，零覆盖）。
+    ///   修法：undo **前**把**所有**字段人为改成与快照不同的值——若 undo_restore 漏任一字段，
+    ///   该字段保留脏值 ≠ snap 值 → 断言必失败。区分力与走子改了几项无关，12 字段全覆盖。
+    #[test]
+    fn undo_restores_every_field_even_when_move_left_it_unchanged() {
+        use crate::state::{MODE_LAY, Stage, Winner};
+        let mut st = crate::gametest::make_default_layout();
+        st.cfg = [1, 1, 1, 1, 0];
+        st.mines_cleared = [2, 3];
+        st.pieces_left = [17, 21];
+        st.ai_side = SIDE_RED;
+        st.moves_since_eat = 33;
+        st.total_moves = 42;
+        st.enter_base[3] = true;
+        let snap = st.clone();
+        // 玩家 EAT（蓝 25 吃红 30）→ 再 undo
+        let ev = crate::rules::try_move(&mut st, 25, 30);
+        assert_eq!(ev, Ok(crate::state::Ev::Eat), "走子 EV_EAT");
+        // ★ 核心：把**所有**持久字段改成 ≠ snap 的脏值（模拟"undo 漏拷该字段"的后果）
+        st.turn = snap.turn.opposite();
+        st.stage = Stage::Over;
+        st.winner = Winner::Blue;
+        st.mode = MODE_LAY;
+        st.cfg = [0, 1, 0, 1, 1];
+        st.ai_side = SIDE_BLUE;
+        st.moves_since_eat = 1;
+        st.total_moves = 999;
+        st.mines_cleared = [9, 9];
+        st.pieces_left = [1, 1];
+        st.enter_base = [true; crate::board::N_CELLS];
+        // 若 undo_restore 漏任一字段 → 该字段保留脏值 ≠ snap → 断言失败（12 字段全覆盖）
+        st.undo_restore(&snap);
+        assert!(st.cells.iter().zip(snap.cells.iter())
+            .all(|(a,b)| a.rank==b.rank && a.side==b.side && a.revealed==b.revealed),
+            "undo_restore cells 全格回退");
+        assert_eq!(st.turn, snap.turn, "undo_restore turn（脏值须被 snap 覆盖）");
+        assert_eq!(st.stage, snap.stage, "undo_restore stage（脏值须被 snap 覆盖）");
+        assert_eq!(st.winner, snap.winner, "undo_restore winner（脏值须被 snap 覆盖）");
+        assert_eq!(st.mode, snap.mode, "undo_restore mode（脏值须被 snap 覆盖）");
+        assert_eq!(st.cfg, snap.cfg, "undo_restore cfg（脏值须被 snap 覆盖）");
+        assert_eq!(st.ai_side, snap.ai_side, "undo_restore ai_side（脏值须被 snap 覆盖）");
+        assert_eq!(st.moves_since_eat, snap.moves_since_eat, "undo_restore moves_since_eat");
+        assert_eq!(st.total_moves, snap.total_moves, "undo_restore total_moves");
+        assert_eq!(st.mines_cleared, snap.mines_cleared, "undo_restore mines_cleared");
+        assert_eq!(st.pieces_left, snap.pieces_left, "undo_restore pieces_left");
+        assert_eq!(st.enter_base, snap.enter_base, "undo_restore enter_base（W-08 标记回退）");
     }
 
     /// §7 复盘越界 cur 拒绝/clamp：`rewind_to` 越界 cur 应 clamp 到 n 且状态重建成功（审计 A11）
@@ -579,6 +641,9 @@ mod save_roundtrip_tests {
         st.cfg = [1, 0, 1, 0, 1]; st.total_moves = 42;
         st.moves_since_eat = 33; st.mines_cleared = [2, 3]; st.pieces_left = [17, 21];
         st.ai_side = SIDE_RED; // ROUND_40：ai_side 非默认，验证持久化
+        // ★ P3-01（ROUND_2 P2）：make_flip_layout 的 mode=FLIP 与 State::new() 默认同值，
+        //   未达"所有持久字段设非默认"——显式设 MODE_LAY（非默认）再断言往返。
+        st.mode = crate::state::MODE_LAY;
         let text = serialize_state(&st);
         let got = deserialize_state(&text).expect("合法存档应可读");
         assert_eq!(got.cells.iter().map(|c|(c.rank.0,c.side.to_raw(),c.revealed)).collect::<Vec<_>>(),
@@ -631,6 +696,50 @@ mod save_roundtrip_tests {
         parts[17] = format!("bad,{},{}", side_s, _reveal_s);
         let purified = deserialize_state(&parts.join("|")).expect("单格 rank parse 失败不应拒整档");
         assert_eq!(purified.cells[0].rank.0, RANK_EMPTY.0, "rank parse 失败应净化为空格");
+        // ★ P3-02（ROUND_2 P2 缺口）：rank **越域整数**（>红方上限 24）经 deserialize 净化，
+        //   非仅 parse 失败。★ ROUND_2-A A3-rank 归因更正：净化由**两条路径兜底**
+        //   （inline 域检查 `save.rs:566-567` + `validate_state` `save.rs:203-210`）——
+        //   突变实验须**同时**破坏两条路径才会 FAIL（仅破坏 inline 时 validate_state 兜住），
+        //   故本断言的归因不能单一化为 inline 判分。
+        let mut parts: Vec<String> = text.split('|').map(str::to_string).collect();
+        parts[17] = format!("30,{},{}", side_s, _reveal_s); // rank=30 > 24
+        let purified = deserialize_state(&parts.join("|")).expect("rank 越域整数不应拒整档");
+        assert_eq!(purified.cells[0].rank.0, RANK_EMPTY.0, "rank 越域整数应净化为空格");
+        // ★ P3-02：turn 越域整数 256/257 不得被 as u8 截断接受（实现 pu8 save.rs:516 拒读）
+        //   ★ ROUND_2-A A3-turn 归因更正：本断言与上方 `mode=257`/`cfg[0]=256` 断言**走同一
+        //   `pu8` 闭包**（`save.rs:528`）——突变 `pu8` 时测试**先** FAIL 于 mode/cfg 处，
+        //   永不到达此处，故本断言是**冗余覆盖**（保留作文档价值，非独立判据）。
+        let mut parts: Vec<&str> = text.split('|').collect();
+        parts[1] = "256";
+        assert!(deserialize_state(&parts.join("|")).is_none(), "turn=256 越域整数应拒读");
+        parts[1] = "257";
+        assert!(deserialize_state(&parts.join("|")).is_none(), "turn=257 越域整数应拒读");
+    }
+
+    /// P3-07（★ ROUND_2 P0 缺口）：enter_base 不持久化读档语义（W-08）
+    ///   曾"本局移动进入"大本营的子（enter_base=true 冻结）读档后 enter_base 归零
+    ///   （视为"本局未移动进入"）→ 可正常移动（不误冻结）。
+    ///   ★ ROUND_2-A A1 归因更正：置零**不是**某条显式清零语句的效果，而是"存档格式
+    ///   不含 enter_base 字段"的直接后果（serialize_state 不写它，deserialize 构造时
+    ///   按 `[false; N_CELLS]` 初始化，见本文件 deserialize 的 State 字面量）——
+    ///   突变实验：把 deserialize 的 enter_base 改成 `[true; N_CELLS]` → 本测试 FAIL，
+    ///   而"走子闸门读 enter_base"路径不受影响，证实归因在**持久化格式**而非几何。
+    #[test]
+    fn enter_base_reset_on_load_allows_base_piece_to_move() {
+        let mut st = State::new();
+        st.mode = crate::state::MODE_LAY;
+        st.cfg = [1, 1, 1, 1, 0];
+        st.turn = SIDE_BLUE;
+        st.stage = Stage::Play;
+        for c in st.cells.iter_mut() { *c = Cell::empty(); }
+        st.cells[3] = Cell { rank: Rank(3), side: SIDE_BLUE, revealed: true }; // (0,3) 大本营
+        st.enter_base[3] = true; // 本局移动进入 → 冻结
+        assert!(!crate::rules::can_move(&st, 3, 4), "enter_base=true 冻结（读档前大本营子不可动）");
+        // 序列化→反序列化：enter_base 不持久化 → 归零
+        let text = serialize_state(&st);
+        let got = deserialize_state(&text).expect("合法存档应可读");
+        assert!(!got.enter_base[3], "读档后 enter_base 归零（W-08：读档视为本局未移动进入）");
+        assert!(crate::rules::can_move(&got, 3, 4), "读档后大本营子可正常移动（不误冻结）");
     }
 }
 

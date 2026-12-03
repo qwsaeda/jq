@@ -84,9 +84,9 @@ fn case_f3_flip_both_sides() {
     // ★ ROUND_34：暗子预设色（蓝区蓝/红区红），翻子揭示不改归属。
     put(&mut st, 5, 0, 1, SIDE_BLUE, false); // 蓝区暗子（预设蓝）
     put(&mut st, 6, 0, 1, SIDE_RED, false);  // 红区暗子（预设红）
-    assert!(rules::flip(&mut st, cell_index(5,0)), "F3 首次 flip 成功");
+    assert!(rules::flip(&mut st, cell_index(5,0)).is_some(), "F3 首次 flip 成功");
     assert_eq!(st.cells[cell_index(5,0)].side, SIDE_BLUE, "F3 蓝区子翻出=蓝（预设不变）");
-    assert!(rules::flip(&mut st, cell_index(6,0)), "F3 二次 flip 成功");
+    assert!(rules::flip(&mut st, cell_index(6,0)).is_some(), "F3 二次 flip 成功");
     assert_eq!(st.cells[cell_index(6,0)].side, SIDE_RED, "F3 红区子翻出=红（预设不变）");
 }
 

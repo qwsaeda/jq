@@ -118,20 +118,43 @@ def collect_test_fns() -> dict[str, str]:
     return out
 
 
+def raw_anchors(text: str) -> list[str]:
+    """反引号内**原始**引用（含模块/枚举前缀，如 `rules::move_legal`、`Ev::Dead`）。"""
+    return re.findall(r"`([A-Za-z_][A-Za-z0-9_:]*)`", text)
+
+
+def anchors_in(text: str) -> list[str]:
+    """提取反引号内的判据锚点，归一化到末段（支持 `module::fn`）。
+
+    ★ P1 审计 F-P0-1（2026-12-03）：旧正则 `[A-Za-z0-9_]*` 不含 ':'，对 `board::rail`
+      这种 `module::fn` 判据**永不匹配**（捕获=[]）→ 锚点存在性检查"判据空转"，
+      幽灵锚点必然漏网。修复：字符类加 ':'，并把捕获值归一化到 `::` 末段
+      （`tests` 集合键为裸函数名，如 `rail` / `settle_eat`）。
+    """
+    return [a.split("::")[-1] for a in raw_anchors(text)]
+
+
 # 规格条款的"实现位置"列可引用的**生产函数**（非测试）——白名单。
 # 目的：条款行里出现的函数名，要么是真实判据（#[test]），要么是白名单内的生产函数，
 #       否则规格可以写一个不存在的名字糊弄过去。
 PRODUCTION_FNS = {
     # board.rs
     "is_rail", "is_camp", "is_base", "is_road_step", "cell_index", "cell_row", "cell_col",
+    "rail_edge_h", "rail_edge_v",  # ★ P1 审计 F-P1-3：真实生产函数，此前缺失致误报
     # rules.rs
     "move_legal", "can_move", "can_move_any", "try_move", "can_flip", "flip",
     "side_stalemated", "side_has_normal", "on_draw", "on_stalemate", "validate_layout",
+    "rail_path_engineer", "rail_path_straight",  # ★ F-P1-3 真实生产函数
+    "on_flag_capture", "stalemate_after", "death_detail",  # ★ F-P1-3 真实生产函数
+    "setup_ming",  # ★ F-P1-3 规则用例 helper（非 #[test]，rules.rs:981）
     # state.rs
     "rank_of", "mobile_count", "draw_pressure", "undo_restore",
     # ai.rs
     "material", "evaluate", "ai_score", "exchange_adjust", "ai_pick", "search_pick",
     "root_draw_bonus", "pst_position", "advance_bonus", "mine_progress",
+    "gen_moves",  # ★ F-P1-3 真实生产函数（ai.rs:1950）
+    # jni.rs
+    "record_death_log",  # ★ F-P1-3 真实生产函数（jni.rs:354）
     # 常量
     "DRAW_MOVES_SINCE_EAT", "DRAW_TOTAL_MOVES", "MODE_FLIP", "MODE_LAY",
     "RANK_FLAG", "RANK_MINE", "RANK_BOMB", "RANK_WORKER",
@@ -186,8 +209,8 @@ def check_rules_spec(tests: dict[str, str]) -> list[str]:
             problems.append(
                 f"② 规格条款状态标记非法: {RULES_DOC.relative_to(ROOT)}:{ln_no} → {status_col[:30]}"
             )
-        # ① 判据列锚点必须真实存在
-        for a in re.findall(r"`([A-Za-z_][A-Za-z0-9_]*)`", judge_col):
+        # ① 判据列锚点必须真实存在（★ F-P0-1：用 anchors_in 归一化，模块前缀也能匹配）
+        for a in anchors_in(judge_col):
             if a not in tests:
                 problems.append(
                     f"① 规格条款引用不存在的判据: {RULES_DOC.relative_to(ROOT)}:{ln_no} → {a}"
@@ -198,7 +221,7 @@ def check_rules_spec(tests: dict[str, str]) -> list[str]:
         beh = re.search(r"【行为:(\d+)】", cells[1])
         if beh:
             n_beh = int(beh.group(1))
-            anchors = set(re.findall(r"`([A-Za-z_][A-Za-z0-9_]*)`", judge_col))
+            anchors = set(anchors_in(judge_col))
             if len(anchors) < n_beh:
                 problems.append(
                     f"①c 行为完整性不足: {RULES_DOC.relative_to(ROOT)}:{ln_no} → "
@@ -206,8 +229,12 @@ def check_rules_spec(tests: dict[str, str]) -> list[str]:
                 )
         # ①b 条款行里**任何**反引号函数名都必须是真实存在的（实现列写的生产函数也算），
         #    否则规格可以拿"看起来像测试名"的东西糊弄。
+        #    ★ F-P2-5：`Ev::Dead` 是事件枚举变体（非函数）——`Ev::` 前缀引用豁免。
         for col in cells[:-1]:
-            for a in re.findall(r"`([A-Za-z_][A-Za-z0-9_]*)`", col):
+            for raw in raw_anchors(col):
+                if raw.startswith("Ev::"):
+                    continue  # 事件枚举变体（Ev::Move/Eat/...），非函数
+                a = raw.split("::")[-1]
                 if a not in tests and a not in PRODUCTION_FNS:
                     problems.append(
                         f"① 规格条款引用既非判据也非生产函数: "
@@ -238,13 +265,19 @@ def check_rules_spec(tests: dict[str, str]) -> list[str]:
                         problems.append(
                             f"④ 条款引用不存在的待裁决项: {RULES_DOC.relative_to(ROOT)}:{ln_no} → {r}"
                         )
+        # ★ P1 审计 F-P2-4：旧统计对"任何以 | 开头且含 '| ✅' 的行"计数，会把 §0 状态机
+        #   图例行（SPEC_RULES.md:17-22，状态在首格）各计 1 次 → 数字失真（✅53 实为 52 等）。
+        #   修复：只统计规则条款行（首格匹配 ^[BLCFMWS]-\d{2}$），状态取末格首字符。
         stat = {"✅": 0, "⚠️": 0, "❌": 0, "❓": 0}
         for line in rtext.splitlines():
-            if not line.strip().startswith("|"):
+            stripped = line.strip()
+            if not stripped.startswith("|"):
                 continue
-            for k in stat:
-                if f"| {k}" in line:
-                    stat[k] += 1
+            cells = [c.strip() for c in stripped.strip("|").split("|")]
+            if not cells or not re.match(r"^[BLCFMWS]-\d{2}$", cells[0]):
+                continue
+            if cells[-1] and cells[-1][0] in stat:
+                stat[cells[-1][0]] += 1
         print(
             f"规则正本条款状态: ✅{stat['✅']} ⚠️{stat['⚠️']} ❌{stat['❌']} ❓{stat['❓']}"
             f" | 待裁决登记 {len(pending_ids)} 项"

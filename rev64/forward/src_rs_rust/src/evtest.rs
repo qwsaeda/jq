@@ -247,11 +247,28 @@ mod tests {
         // ★ 任意暗子可翻（首手不限颜色，贴 ruleflip 原文）
         assert!(crate::rules::can_flip(&st, 49), "红半区暗子可翻（任意暗子可先翻）");
         assert!(crate::rules::can_flip(&st, 25), "蓝半区暗子可翻");
-        assert!(crate::rules::flip(&mut st, 25)); // 首翻蓝半区 → 先手=蓝、AI=红
+        let flip_ev = crate::rules::flip(&mut st, 25); // 首翻蓝半区 → 先手=蓝、AI=红
+        assert!(flip_ev.is_some(), "翻棋成功（规则层 Some(Ev)）");
         assert_eq!(st.cells[25].side, SIDE_BLUE, "翻出按暗藏色定蓝");
         assert!(st.cells[25].revealed, "翻后 revealed=1");
         assert_eq!(st.ai_side, SIDE_RED, "首翻蓝 → AI 持红（动态）");
         assert_eq!(st.turn, SIDE_RED, "翻后切 AI 方（对手应着）");
+        // ★ P2-02（P1，2026-12-03；ROUND_2-A 真闭合）：EV_FLIP(6) 事件码**副作用**覆盖。
+        //   旧版 rules::flip 返回 bool → 事件码只能在 jni 分发层产生（不可桌面断言）。
+        //   现 flip 返回 `Option<Ev>`：**规则层即产出事件码**，与 jni `cnt.record(ev)` 同源
+        //   （jni.rs AI/玩家翻棋两处均改用返回值，不自行硬编码 Ev::Flip）。
+        //   判据断言**副作用→事件码**（非纯映射函数——ROUND_2-A 已判定旧版两条断言与
+        //   evt.rs:105/328 逐字等价=零边际覆盖，故撤换）。
+        assert_eq!(
+            flip_ev,
+            Some(crate::state::Ev::Flip),
+            "翻棋副作用产出事件码 = Ev::Flip（规则层，7 码副作用全覆盖）"
+        );
+        assert_eq!(
+            crate::evt::ev_name(crate::state::Ev::Flip),
+            "Junqi.Flip",
+            "EV_FLIP(6) 名级 = Junqi.Flip（与副作用同一真值源）"
+        );
     }
 
     // C evverify run_case("mine-off", 49, 54, EV_DEAD, STG_OVER, SIDE_BLUE)（cfg2 关工兵被雷炸+红困毙）

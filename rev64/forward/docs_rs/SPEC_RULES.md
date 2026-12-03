@@ -43,11 +43,11 @@
 |---|---|---|---|---|
 | B-01 | 公路线：任何棋子**只能走一步** | `rules::move_legal` → `board::is_road_step` | `board::road_step` | ✅ |
 | B-02 | 行营斜线：行营与对角邻格相连（用户 2026-11-25 指正"棋子对角不进行营"） | `board::is_road_step` | `board::road_step` | ✅ |
-| B-03 | 铁路线：**工兵可任意行走（可拐弯）** | `rules::rail_path_engineer`（BFS 铁路网） | `rprobe::e2_worker_routes_around_camp` | ✅ |
-| B-04 | 铁路线：**其它棋子只能直走、不能转弯** | `rules::rail_path_straight` | `rule_probe_bridge::case_e8_worker_r5_blocked_own` | ✅ |
-| B-05 | **铁路段的实际分布**（哪些列/行是铁路） | `board::is_rail` / `board::rail_edge_h` | `board::rail` / `board::rail_topology_matches_original_board` | ✅ 见 §1.2 |
+| B-03 | 铁路线：**工兵可任意行走（可拐弯）** | `rules::rail_path_engineer`（BFS 铁路网） | `rprobe::e2_worker_routes_around_camp` / `engineer_slide_blocked_by_intermediate_own_piece` | ✅ |
+| B-04 | 铁路线：**其它棋子只能直走、不能转弯** | `rules::rail_path_straight` | `rules::non_engineer_no_turn` | ✅ |
+| B-05 | **铁路段的实际分布**（哪些列/行是铁路） | `board::is_rail` / `board::rail_edge_h` | `board::rail` / `board::rail_edges_follow_pixel_truth` | ✅ 见 §1.2 |
 | B-06 | 行营 10 格 = 安全岛：敌方棋子不能吃行营中的棋子 | `rules::move_legal`（行营门） | `ai_behavior_probe::probe_camp_safety_not_eaten_inside` | ✅ |
-| B-07 | 大本营 4 格：进入后棋子不能再移动 | `rules::move_legal`（cfg[1] 门） | `rules::setup_ming` 用例 | ✅ |
+| B-07 | 大本营 4 格：进入后棋子不能再移动 | `rules::move_legal`（cfg[1] 门） | `rules::base_entered_freezes_initial_piece_moves` | ✅ |
 | B-08 | 军旗必须放在大本营 | `rules::validate_layout` | `rules::layout_restrictions_follow_original_text` | ✅ |
 
 ### 1.2 铁路拓扑真值（像素级实测，可复现）
@@ -82,7 +82,7 @@
 | ID | 条款 | 模式 | 实现 | 判据 | 状态 |
 |---|---|---|---|---|---|
 | B-09 | 行营**是**安全岛 | 两模式共有 | `move_legal` 行营门 | `ai_behavior_probe::probe_camp_safety_not_eaten_inside` | ✅ |
-| B-10 | 大本营**是**安全岛（敌方不能吃其中棋子） | **仅暗棋** | `move_legal` 大本营门（`mode==FLIP && cfg[4]`） | `rules::flip_flag_allowed_in_dark` | ⚠️ 见 §4 待裁决 R-02 |
+| B-10 | 大本营**是**安全岛（敌方不能吃其中棋子） | **仅暗棋** | `move_legal` 大本营门（`mode==FLIP && cfg[4]`） | `rules::base_gate_does_not_peek_hidden_rank` | ✅（R-02 已裁决 ROUND_41，判据已修正） |
 | B-11 | 大本营的**地雷、军旗可以吃** | 仅暗棋 | `move_legal` 大本营门豁免雷/旗 | `rules::flag_capture_win` | ✅ |
 | B-12 | 明棋下大本营**不是**安全岛 | 仅明棋 | 同上门控（`mode==FLIP`） | `rules::flag_capture_win` | ✅ |
 
@@ -98,7 +98,7 @@
 | L-02 | 地雷只能放在最后两行 | 同上 | 同上 | ✅ |
 | L-03 | 军旗只能放在大本营 | 同上 | 同上 | ✅ |
 | L-04 | 「将 25 枚棋子摆放在自己范围内的兵站和大本营中」 | `gametest::init_from_layout_30` | `gametest::flip_layout_all_unknown` | ✅ |
-| L-05 | 口径：「第一行」/「最后两行」的行号基准 | `rules::validate_layout` 注释 | — | ❓ R-03 |
+| L-05 | 口径：「第一行」/「最后两行」的行号基准 | `rules::validate_layout` 注释 | `rules::layout_restrictions_follow_original_text` | ✅（R-03 已固化 ROUND_37） |
 
 ---
 
@@ -141,8 +141,8 @@
 | M-01 | 地雷只有工兵能挖 | 两模式共有 | `rules::try_move` 雷分支（`sr==WORKER && cfg[2]`） | `rules::settle_mine_dead_mse_unchanged` | ✅ |
 | M-02 | 地雷**大于**其他所有棋子（非工兵撞雷 = 送死，雷留存） | 两模式共有 | 同上 else 分支（`Ev::Dead`） | `rules::settle_mine_dead_mse_unchanged` | ✅ |
 | M-03 | **任何棋子**都能扛军旗 | **仅明棋** | `rules::try_move` 旗分支（`cfg[3]` 门，不限兵种） | `rules::flag_capture_win` | ✅ |
-| M-04 | **只有工兵**能吃军旗 | **仅暗棋** | `rules::move_legal`（`mode==FLIP && cfg[4]` → `sr==WORKER`） | `rules::flag_capture_win` | ✅ |
-| M-05 | 工兵**挖完 3 雷**才能扛旗 | 仅暗棋 | `rules::move_legal`（`mines_cleared>=3`） | `rprobe::c6_mine_clear` | ✅ |
+| M-04 | **只有工兵**能吃军旗 | **仅暗棋** | `rules::move_legal`（`mode==FLIP && cfg[4]` → `sr==WORKER`） | `rules::flag_capture_win` / `rules::dark_non_engineer_cannot_capture_flag` | ✅ |
+| M-05 | 工兵**挖完 3 雷**才能扛旗 | 仅暗棋 | `rules::move_legal`（`mines_cleared>=3`） | `rprobe::c6_worker_mine_try` / `rules::dark_engineer_cannot_capture_flag_before_3_mines` | ✅ |
 
 ### 3.4 胜负判决（两份原文共有）
 > 原文：「棋子被吃光、军旗被扛、无棋可走都会被判负。连续 70 步没有吃子，判和。双方总步数达到 1000 步，判和。」
@@ -155,7 +155,7 @@
 | W-04 | 连续 **70** 步没有吃子 → 判和 | `rules::stalemate_after`（`DRAW_MOVES_SINCE_EAT`） | `rules::settle_tie` | ✅ |
 | W-05 | 双方总步数达 **1000** → 判和 | 同上（`DRAW_TOTAL_MOVES`） | `rules::settle_tie` | ✅ |
 | W-06 | 「杀光对方所有**能移动的**棋子则获得胜利」 | `rules::side_stalemated`（旗/雷不可动，不计入） | `rules::stalemate_no_moves` | ✅ |
-| W-07 | 暗棋胜法二：工兵挖掉对方 **3 雷**后再扛旗 | `rules::move_legal`（`mines_cleared>=3`） | `rprobe::c6_mine_clear` | ✅ |
+| W-07 | 暗棋胜法二：工兵挖掉对方 **3 雷**后再扛旗 | `rules::move_legal`（`mines_cleared>=3`） | `rprobe::c6_worker_mine_try` / `rules::dark_engineer_cannot_capture_flag_before_3_mines` | ✅ |
 
 ### 3.5 规则开关（rulelay/ruleflip 无条件条款 vs 原版可配置项）
 > 原文以"默认全开"表述；但原版 UI（`datah_065` 加入游戏 / `datah_069` 创建游戏）把
@@ -164,7 +164,7 @@
 | ID | 条款 | 实现 | 判据 | 状态 |
 |---|---|---|---|---|
 | S-01 | cfg[0] 和棋开关（原文默认开） | `rules::stalemate_after` | `rules::settle_tie` | ✅ |
-| S-02 | cfg[1] 大本营冻结开关 | `rules::move_legal` | `rules::setup_ming` 用例 | ✅ |
+| S-02 | cfg[1] 大本营冻结开关 | `rules::move_legal` | `rules::base_entered_freezes_initial_piece_moves` | ✅ |
 | S-03 | cfg[2] 吃地雷开关 | `rules::try_move` | `rules::settle_mine_dead_mse_unchanged` | ✅ |
 | S-04 | cfg[3] 吃军旗开关 | `rules::try_move` | `rules::flag_capture_win` | ✅ |
 | S-05 | cfg[4] 暗棋门槛开关（暗棋专属条款总门） | `rules::move_legal` 多处 | `evtest::run_case_flag_off` | ✅ |
@@ -185,7 +185,7 @@
 
 | ID | 条款 | 实现 | 判据 | 状态 |
 |---|---|---|---|---|
-| W-12 | **工兵可沿铁路滑行吃【已翻】敌子**【行为:4】（rulelay「工兵可在铁路线上任意行走」；未翻暗子零业务 ROUND_41 不可攻；★ ROUND_46 大本营源可滑行撞未翻出营） | `rules::rail_path_engineer`（滑行终点可为空格/已翻敌子） | `engineer_slide_empty` / `engineer_slide_capture_mine` / `engineer_slide_capture_flag` / `engineer_slide_unrevealed_rejected` | ✅ |
+| W-12 | **工兵可沿铁路滑行吃【已翻】敌子**【行为:5】（rulelay「工兵可在铁路线上任意行走」；未翻暗子零业务 ROUND_41 不可攻；★ ROUND_46 大本营源可滑行撞未翻出营；★ ROUND_2 中途被阻断：滑行不得穿过中途棋子） | `rules::rail_path_engineer`（滑行终点可为空格/已翻敌子） | `engineer_slide_empty` / `engineer_slide_capture_mine` / `engineer_slide_capture_flag` / `engineer_slide_unrevealed_rejected` / `engineer_slide_blocked_by_intermediate_own_piece` | ✅ |
 | W-13 | **每个子怎么死的要有日志**：吃子/同归/扛旗/挖雷记死亡明细（攻方/受害 rank·side·格位 + victim GONE/SURVIVED）；异常消失走守恒看门狗 INV（jni 内部实现，函数名见源码，不在此锚定） | `rules::death_detail` + `jni::record_death_log`（logcat + `jq.death`）+ 守恒看门狗 | `rules::death_detail_reports_victim_and_attacker` | ✅ |
 | W-14 | **非工兵可沿铁路直线滑行吃【已翻】敌子**【行为:4】（rulelay「其它棋子在铁路线上只能直走，不能转弯」——"直走"=滑行，非一步；未翻暗子 ROUND_41 不可攻、中途有子阻断、公路/行营/大本营仍一步或拒；★ ROUND_46 大本营源可直线滑行撞未翻出营） | `rules::rail_path_straight`（逐段判定铁路边 + 中途可通行；目标格可被占用=吃子） | `non_engineer_slide_capture` / `non_engineer_slide_empty` / `non_engineer_slide_blocked` / `non_engineer_no_turn` | ✅ 设备实锤（ROUND_43：RAIL ok ev=Eat dist=3 slid=true） |
 

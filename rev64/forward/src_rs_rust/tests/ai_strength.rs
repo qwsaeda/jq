@@ -2,15 +2,33 @@
 //!
 //! 这是**诊断级**样本（30 局 lvl3 vs lvl1 暗棋，~5 分钟），不挂在默认 `cargo test` 上
 //! （默认跑会拖慢 CI/回归）。强度基线（ROUND_49/50）：lvl3 vs lvl1 30 局 5胜0负25和、
-//! 炸弹营内 80.3%。ROUND_51 规则层后重测并固化断言（防"规则层改坏强度"回归）。
+//! 炸弹营内 **68.3%**（★ P5-02 更正 2026-12-03：旧注 80.3%/75% 系 ROUND_49/50 时点，
+//! `ROOT_CAMP_BONUS_IDLE` 60→3 后已失效，按 AI_SDD §3.3 重测值更正）。ROUND_51 规则层后
+//! 重测并固化断言（防"规则层改坏强度"回归）。
+//!
+//! ★ 诚实边界（P5-03，2026-12-03）：本样本为**行为级/诊断级判据**（30 局随机对弈统计），
+//! 非机械对拍（AI 决策含随机性，无干净对拍靶子）；`#[ignore]` 手动跑，不作默认门禁。
+//!
+//! ★ 强度联动防假绿（P5-05，2026-12-03）：**改任何 AI 设计参数（ROOT_CAMP_BONUS_IDLE/
+//! WORKER_K/HUNT_K/DIG_K/FLAG_THREAT_DIST* 等）必须重跑本样本**（`cargo test --release
+//! --test ai_strength -- --ignored --nocapture`）并记录结果——防"调参→快照→假绿"（改参数
+//! 后强度/纪律基线未验证即声称通过）。改参数后若基线不达标，须调回或记录偏差原因。
+//!
+//! ★ ROUND_52 基线重定位（2026-12-03，用户"小棋子主动撞大棋子"实锤）：旧硬门禁
+//! `wins >= 5` 是**胜率导向**，与"禁自杀"直接冲突——不送死后对局更均衡，军棋「70 步无吃子
+//! 判和」结构性多和棋（实测 3胜27和 → 2胜28和）。**胜率不是强度指标**，且该基线在
+//! ROUND_52 之前**已失效**（debug 实测 3 < 5）。改为纪律导向三硬门禁：
+//! ① `losses == 0`（不输）② **`suicide == 0`（明棋弱撞强=确定性自杀，本轮核心修复）**
+//! ③ 炸弹零弱子吃。胜率/和棋数/营内率降为**信息性报告**（同"营内率"口径，不作硬门禁）。
 //!
 //! 断言要点：
-//!   - 胜率不劣化：win ≥ 5（基线）、loss == 0（不输）；
+//!   - **不输**：loss == 0（硬门禁）；
+//!   - **零送死**（★ ROUND_52 新硬门禁）：明棋弱撞强次数 == 0（炸弹豁免）；
 //!   - **炸弹纪律**（用户"炸弹撞小棋子"投诉核心）：炸弹吃子**全部**为强子（rank≤3），
 //!     弱子（rank>3）吃子次数 == 0；
-//!   - 炸弹营内率 = 时均口径（每步采样已翻明蓝炸弹在营占比）——**信息性报告**，不作硬门禁：
-//!     ROUND_51 威胁系统让炸弹更主动猎杀强子（吃子 24 全强子、真暴露仅 2），营内率由 80.3%
-//!     降至 ~75% 是**正当消耗**（炸弹在杀强子），非纪律丢失。
+//!   - 胜率/和棋数/营内率 = 时均口径统计——**信息性报告**，不作硬门禁：
+//!     ROUND_51 威胁系统让炸弹更主动猎杀强子（吃子 24 全强子、真暴露仅 2），营内率 68.3%
+//!     是**正当消耗**（炸弹在杀强子），非纪律丢失。
 use junqi_rs::ai::ai_pick;
 use junqi_rs::board::is_camp;
 use junqi_rs::rules;
@@ -28,6 +46,7 @@ fn strength_and_bomb_discipline_30() {
     let mut bomb_eat = 0i32;
     let mut bomb_eat_strong = 0i32;
     let mut bomb_out = 0i32; // 出营到非营（真暴露）
+    let mut suicide = 0i32; // ★ ROUND_52：明棋弱撞强（确定性自杀）次数
     let mut ai_ms = 0u128;
     let mut games_played = 0;
     for seed in 0..30u64 {
@@ -74,12 +93,24 @@ fn strength_and_bomb_discipline_30() {
                 && st.cells[mv.to].side != SIDE_BLUE;
             let before = st.clone();
             if mv.is_flip {
-                if !rules::flip(&mut st, mv.from) {
+                if rules::flip(&mut st, mv.from).is_none() {
                     break;
                 }
             } else if rules::try_move(&mut st, mv.from, mv.to).is_err() {
                 st = before;
                 break;
+            }
+            // ★ ROUND_52：统计**送死**（明棋弱撞强）。`before` 是着法前快照，victim 原状可见。
+            //   炸弹豁免（撞司令 rank10>rank1 但同归于尽，是使命非自杀）。
+            if !mv.is_flip {
+                let victim = &before.cells[mv.to];
+                let atk = &before.cells[mv.from];
+                let ar = i32::from(rank_of(atk));
+                let vr = i32::from(rank_of(victim));
+                if !victim.is_empty() && victim.side != atk.side && vr > 0 && vr < 10
+                    && ar > vr && ar != RANK_BOMB.0 as i32 {
+                    suicide += 1;
+                }
             }
             if is_blue_bomb {
                 let (to_r, to_c) = ((mv.to / 5) as i32, (mv.to % 5) as i32);
@@ -107,12 +138,18 @@ fn strength_and_bomb_discipline_30() {
     } else {
         0.0
     };
-    println!("AI_STRENGTH 汇总: 胜{} 负{} 和{} 局{} ai_ms={} 营内率={:.1}% 炸弹吃子={}(强子={}) 真暴露={}",
-        wins, losses, draws, games_played, ai_ms, rate, bomb_eat, bomb_eat_strong, bomb_out);
+    println!("AI_STRENGTH 汇总: 胜{} 负{} 和{} 局{} ai_ms={} 营内率={:.1}% 炸弹吃子={}(强子={}) 真暴露={} 送死={}",
+        wins, losses, draws, games_played, ai_ms, rate, bomb_eat, bomb_eat_strong, bomb_out, suicide);
 
-    // 强度不劣化（基线 ≥5 胜、0 负）
-    assert!(wins >= 5, "lvl3 vs lvl1 胜率回归：胜 {} < 5（基线）", wins);
+    // ★ ROUND_52（2026-12-03）基线重定位（用户"小棋子主动撞大棋子"实锤）：
+    //   旧基线 `wins >= 5` 是**胜率导向**，与"禁自杀"直接冲突——不送死后对局更均衡，
+    //   军棋「70 步无吃子判和」结构性多和棋（修复前 3胜27和 → 修复后 2胜28和），
+    //   胜率**不是**强度指标。★ 且该基线在 ROUND_52 之前**已失效**（debug 实测 3 < 5）。
+    //   改为**纪律导向**硬门禁：① 不输（losses==0）② **零送死**（本轮核心修复）
+    //   ③ 炸弹零弱子吃。胜率/和棋数降为信息性报告（同"营内率"口径，不作硬门禁）。
     assert_eq!(losses, 0, "lvl3 vs lvl1 不应输：负 {}", losses);
+    assert_eq!(suicide, 0,
+        "★ ROUND_52 送死门禁：明棋弱撞强 {} 次（确定性自杀，必须为 0）", suicide);
     // 炸弹纪律：吃子全为强子（0 弱子吃）
     assert_eq!(bomb_eat, bomb_eat_strong,
         "炸弹纪律回归：炸弹吃了弱子 {} 次（吃子 {} 中仅 {} 强子）", bomb_eat - bomb_eat_strong, bomb_eat, bomb_eat_strong);

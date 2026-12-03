@@ -114,7 +114,7 @@ fn play(dark: bool, games: usize, cap: usize) -> Result<(), String> {
             for &mv in &mv_order {
                 let before_try = st.clone();
                 if mv.is_flip {
-                    if rules::flip(&mut st, mv.from) {
+                    if rules::flip(&mut st, mv.from).is_some() {
                         validate_action(&before_try, &st, mv.from, mv.to, true)
                             .map_err(|e| format!("G{} dark={} {}", g, dark, e))?;
                         acted = true;
