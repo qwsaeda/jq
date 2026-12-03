@@ -9850,3 +9850,37 @@ clear_fx_atoms 清 7 原子 + 调用点 ≥6 覆盖五类入口 + ui.rs MOVE_ANI
 - 走子动画播放中悔棋 → 清 G_FX_* → 光圈/翻棋中断（正确，棋盘已回滚）。
 - G_FX_MOVE 残留只影响脏帧判据窗口（fx_anim_active），不影响移动子本体（渲染移动子用
   MOVE_ANIM 描述符）——仍清（避免误判持续重绘）。
+
+---
+
+## ★ ROUND_52d（2026-12-04）悔棋缓冲输入残留缺口修复（pending_cell/selected 不清）
+
+### 缺口（真 bug，对抗审计迭代打磨）
+悔棋 handler 只 `set_selected(None)`，**不清 `pending_cell`**；`Ui::undo_with_rp` 也不清。
+悔棋前 AI 回合内被缓冲的玩家输入（`pending_cell`，走两步态机/AI 应着缓冲）若残留：
+- 悔棋撤销 AI 步 → turn 回我方 → 下一 OnTimer `my_turn` 真 → `drain_pending_player_cell`
+  兑现**悔棋前**的旧格（`apply_player_cell` 在悔棋后棋盘上可能不合法/错误走子）。
+- 这是"悔棋 = 撤销上一步，玩家须重新交互"语义的破坏（旧缓冲/选中一律作废）。
+
+### 修复
+`Ui::undo_with_rp` 成功分支统一清 `selected` + `pending_cell`（ui 层集中，不依赖 jni
+handler 散落的 set_selected；悔棋两入口——菜单+↩图标——共用本方法 → 一处修两处覆盖）。
+`clear_move_anim`（上一轮）同处保留。
+
+### 判据（突变可杀伤，唯一客观口径）
+`undo_clears_stale_pending_and_selection`：set_pending(6)+set_selected(11) → push_undo →
+undo_with_rp → pending()==None + selected()==None。**突变删 undo_with_rp 内清空 → FAIL，已实锤**。
+
+### 验证链（全 PASS）
+- **279 测试全绿**（+1；278 → 279）。
+- clippy 0 警 / android 0 错 0 警 / arm64 so 14 符号。
+- `fx_clear_gate_check` PASS / ui_offline_check 6/6 / spec_trace / reverse_purity /
+  build_phases --verify-only 全 PASS。
+
+### 诚实边界
+- 缺口触发路径 = 悔棋后 turn 回我方 + 有残留缓冲输入 + 下一 OnTimer 兑现——**真实场景**
+  （玩家在 AI 应着前连点缓冲，然后悔棋），非纯理论。
+- 悔棋后 turn 回对方（两人模式悔红步）时残留 pending 不会立刻兑现（my_turn 假），
+  但下一我方回合仍可能兑现旧格——修复统一清，不依赖 turn 分支。
+- AI 应着**已在执行中**悔棋的竞态由 ROUND_51b 软锁防护（悔棋改棋盘 → snap 不匹配 →
+  AI 结果不应用），本缺口是**缓冲输入**残留，非 AI 竞态。

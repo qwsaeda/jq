@@ -2336,4 +2336,24 @@ fn undo_clears_stale_move_anim() {
     assert!(move_anim().is_none(), "悔棋后被撤销走子的动画不得残留");
     assert!(last_move_highlight().is_none(), "悔棋后被撤销走子的上一步高亮不得残留");
 }
+
+/// 悔棋回滚后，被缓冲的玩家输入（pending_cell）与选中必须清空——否则下一 OnTimer
+/// （turn 回我方，my_turn 真）会经 drain_pending_player_cell 兑现**悔棋前**的旧格
+/// （可能不合法/错误走子）。突变删 undo_with_rp 内 selected/pending 清空 → FAIL。
+#[test]
+fn undo_clears_stale_pending_and_selection() {
+    let mut st = crate::gametest::make_default_layout();
+    st.stage = crate::state::Stage::Play;
+    st.winner = crate::state::Winner::None;
+    let mut ui = crate::ui::Ui::new();
+    ui.set_screen(crate::ui::Screen::Game);
+    ui.push_undo(&st); // 悔棋栈非空
+    ui.set_pending(Some(6)); // 模拟 AI 回合内缓冲的玩家输入
+    ui.set_selected(Some(11)); // 模拟选中
+    assert!(ui.pending().is_some(), "缓冲输入应已登记");
+    let (ok, _) = ui.undo_with_rp(&mut st);
+    assert!(ok, "悔棋应成功");
+    assert!(ui.pending().is_none(), "悔棋后被缓冲输入不得残留（防 OnTimer 兑现旧格）");
+    assert!(ui.selected().is_none(), "悔棋后选中不得残留");
+}
 }

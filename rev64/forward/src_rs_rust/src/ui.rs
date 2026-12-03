@@ -260,6 +260,13 @@ impl Ui {
             // ★ ROUND_52d：悔棋回滚棋盘后，走子动画/上一步高亮描述符失效——
             //   否则窗口期内仍显示刚被撤销的走子（残留移动子/错误"上一步"高亮）。
             crate::asset::clear_move_anim();
+            // ★ ROUND_52d：悔棋回滚后清**缓冲输入**与选中——悔棋前 AI 回合内缓冲的
+            //   pending_cell 若残留，下一 OnTimer（turn 回我方，my_turn 真）会经
+            //   drain_pending_player_cell 兑现**悔棋前**的旧格（可能不合法/错误走子）。
+            //   悔棋 = 撤销上一步，玩家须重新交互，旧缓冲/选中一律作废。
+            //   （jni handler 已有 set_selected(None)，此处 ui 层统一清，不依赖散落调用点。）
+            self.selected = None;
+            self.pending_cell = None;
             (true, if rp == usize::MAX { None } else { Some(rp) })
         } else { (false, None) }
     }
