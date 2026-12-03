@@ -109,6 +109,16 @@ fn flip_info_bonus(st: &State, cell: usize) -> i32 {
     //   （此时军队成型，改走子/吃子，不再无脑翻）。
     let my_revealed = count_revealed_movable(st, me);
     v += ARMY_BUILD_K * (ARMY_BUILD_TARGET - my_revealed).max(0);
+    // ★ ROUND_52d（用户裁决"翻棋探索偏置"）：暗棋**敌旗未翻明**时，翻牌带持续探索压力
+    //   （找旗）。布局全盘随机（`random_flip_layout` 旗位置均匀于 50 格）→ 每格翻牌对
+    //   "找旗"的信息增益**等概率**，无位置信号可循 → 只能以"持续翻牌"对冲，**不能**
+    //   像 ARMY_BUILD 那样建成军队后归零（否则 AI 建军队后停翻 → 永远找不到旗，
+    //   实测暗棋 W=0/5）。此压力在敌旗翻明后归零（`flag_threat_of` 接手定向驱动）。
+    //   FLIP_EXPLORE_K 为**设计参数**（无原版出处）；量级与"弱吃/推进"相当——
+    //   让翻牌在有吃子时让位（吃子 reset 和棋计数），无吃子时持续探索。
+    if st.mode == crate::state::MODE_FLIP && enemy_flag_pos(st, me).is_none() {
+        v += FLIP_EXPLORE_K;
+    }
     v
 }
 
@@ -138,6 +148,11 @@ const FLIP_COVER_BONUS: i32 = 30;
 ///   让翻牌压过"蹭营/空移"，满编后翻牌归零、吃子/走子主导。
 const ARMY_BUILD_K: i32 = 15;
 const ARMY_BUILD_TARGET: i32 = 5;
+/// ★ ROUND_52d：暗棋探索偏置系数（**设计参数**，无原版出处）。
+///   敌旗未翻明时，每个翻牌候选 +FLIP_EXPLORE_K（等概率信息增益，见 flip_info_bonus）。
+///   量级（40）：弱于真实吃子（70~300，吃子还 reset 和棋计数），强于无收益空走/推进（~20）→
+///   有吃子时让位吃子、无吃子时持续探索找旗。敌旗翻明后该项归零。
+const FLIP_EXPLORE_K: i32 = 40;
 
 /// 语义（对齐 C jni_bridge.c ai_pick:309）：
 ///   ① 走子候选：遍历 AI 方已翻子（side==me 且 revealed），跳过旗/雷源，
@@ -2700,6 +2715,38 @@ mod tests {
         let mut poisoned = false;
         let v = super::quiescence(&st, -MATE - 1, MATE + 1, &mut budget, &mut poisoned, 5);
         assert_eq!(v, -MATE, "终局节点：负方视角应返 -MATE（父层取负得 +MATE），实得 {}", v);
+    }
+
+    /// ★ ROUND_52d（用户裁决"翻棋探索偏置"）：敌旗未翻明时翻牌带探索压力（找旗），
+    ///   敌旗翻明后归零（flag_threat_of 接手定向）。布局全盘随机 → 旗位置均匀，
+    ///   无位置信号 → 只能以持续翻牌对冲，判据直接钉 `flip_info_bonus` 的探索项。
+    ///   突变实验（判据真假唯一客观口径）：删 flip_info_bonus 的 `FLIP_EXPLORE_K` 分支
+    ///   → 本测试 FAIL（v_hidden < FLIP_EXPLORE_K）。
+    #[test]
+    fn flip_info_bonus_explore_until_flag_found() {
+        use crate::state::MODE_FLIP;
+        let mut st = State::random_flip_layout(1);
+        st.mode = MODE_FLIP;
+        st.turn = crate::state::SIDE_BLUE;
+        st.stage = crate::state::Stage::Play;
+        st.winner = crate::state::Winner::None;
+        // 前提：敌旗未翻明（全暗布局）→ enemy_flag_pos None。
+        assert!(super::enemy_flag_pos(&st, crate::state::SIDE_BLUE).is_none(),
+            "前提：暗棋敌旗未翻明");
+        let flip_cell = (0..N_CELLS).find(|&i| crate::rules::can_flip(&st, i)).unwrap();
+        let v_hidden = flip_info_bonus(&st, flip_cell);
+        assert!(v_hidden >= FLIP_EXPLORE_K,
+            "敌旗未翻明：翻牌应含探索压力 ≥{}，实得 {}", FLIP_EXPLORE_K, v_hidden);
+        // 揭示敌旗（红旗 rank12 所在格）→ enemy_flag_pos Some → 探索项归零。
+        let flag_idx = st.cells.iter().position(|c| !c.is_empty()
+            && c.side == crate::state::SIDE_RED && c.rank == Rank(12)).unwrap();
+        st.cells[flag_idx].revealed = true;
+        assert!(super::enemy_flag_pos(&st, crate::state::SIDE_BLUE).is_some(),
+            "前提：揭示敌旗后 enemy_flag_pos 应有值");
+        let v_found = flip_info_bonus(&st, flip_cell);
+        // 只差探索项（旗翻明不影响 fire/army——旗不可动/无火力，见 flip_info_bonus）。
+        assert_eq!(v_hidden - v_found, FLIP_EXPLORE_K,
+            "敌旗翻明后探索项应精确归零（hidden {} → found {}）", v_hidden, v_found);
     }
 
     /// ★ ROUND_52c 炸弹纪律（P1-1 审计暴露回归：旧断言恒真隐藏了炸弹吃 13/21 弱子）。
