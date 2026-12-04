@@ -74,6 +74,10 @@ def scan():
         #   按定义就是"逆向内容的历史存放处"，其内容不阻断（否则门禁自伤）。
         #   反向约束由 reverse_purity_check.py（全仓结构层）承担。
         "REVERSE_HISTORY.md",
+        # ★ 2026-12-04：REVERSE_POSTMORTEM.md = 逆向阶段方法论对标复盘（头部自述
+        #   "不是正向开发依据"），与 REVERSE_HISTORY/REVERSE_ARTICLE_NOTES 同类，
+        #   非活跃开发基准——其"反汇编"字样均为方法论对照/否定性措辞，不阻断。
+        "REVERSE_POSTMORTEM.md",
     }
     def is_history_doc(path):
         bn = os.path.basename(path)

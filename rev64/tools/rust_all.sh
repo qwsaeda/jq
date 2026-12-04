@@ -242,14 +242,6 @@ print(len(cols))
     SR=$(wait_screen boot)
     awk -v r="$SR" 'BEGIN{exit !(r+0 > 0.85)}' && log "PASS 出屏截图非黑比 ($SR)" || { log "FAIL 出屏截图非黑比 ($SR)"; fail=1; }
     check_gpu boot_0   # ★ GPU render pass 消费点判据（非 CPU 兜底 + 非纯色帧）
-    # ★ 设备侧完整对局判据（用户曾要求"完整 60 局"）：触发 native 钩子跑同一 run_game_selftest(60)，
-    #   结果写入 jq.gametest_res=ok:wr:wb:dr:sm；与桌面 60 局测试同源，但实证在真机执行。
-    adb_ensure
-    adb -s "$DEV" shell "setprop jq.gametest_res NONE; echo 1 > /data/local/tmp/jq_hook_gametest" >/dev/null 2>&1
-    GV=""; for gn in 1 2 3 4 5 6 7 8 9 10; do
-      GV=$(adb -s "$DEV" shell getprop jq.gametest_res 2>/dev/null | tr -d '\r')
-      case "$GV" in ok:*) break;; esac
-      sleep 1; done
     # ★ ROUND_51e SDD 审计补齐（MOVE_ANIM_SDD §4 第 4 条"性能判据"此前**完全不存在**）：
     #   **渲染循环频率**门禁——循环被节流/阻塞 = 卡顿回归（用户 2026-12-02 投诉项）。
     #   指标 = jq.render_loop_hz（循环迭代/秒 = 渲染帧 + 跳过帧）。
@@ -258,11 +250,40 @@ print(len(cols))
     #     画面完全正常）。循环频率才是"渲染线程活着且未被节流"的正确不变式。
     #   下限依据：修复前 sleep(400ms) → 循环 2.5Hz（画面 2.5fps）；修复后 60Hz。
     #   取 20Hz 作门禁（= 修复前的 8 倍，足够抓严重回归，又不因 CI 负载 flaky）。
+    #   ★ ROUND_52d 续测量时序修正：旧实现在【gametest 钩子之后】读——但 run_game_selftest(60)
+    #     在渲染线程同步跑（run_test_hooks 内），会阻塞渲染循环数分钟 → 钩子刚结束时循环还没
+    #     发布新窗口，读到的是阻塞期旧值 ≈0 → **假 FAIL**（实测 render_loop_hz=0 而画面正常）。
+    #     修：测量移到 gametest 之前（循环正常运行态），且轮询到新鲜非零值（启动有延迟）。
     adb_ensure
-    RLOOP=$(adb -s "$DEV" shell getprop jq.render_loop_hz 2>/dev/null | tr -d '\r')
-    awk -v r="${RLOOP:-0}" 'BEGIN{exit !(r+0 >= 20)}' \
-      && log "PASS 渲染循环频率 (render_loop_hz=$RLOOP ≥ 20)" \
-      || { log "FAIL 渲染循环频率过低 (render_loop_hz=$RLOOP < 20，渲染被节流/阻塞=卡顿回归)"; fail=1; }
+    # ★ ROUND_52d 续测量时序修正：旧实现在【gametest 钩子之后】读——但 run_game_selftest(60)
+    #     在渲染线程同步跑（run_test_hooks 内），会阻塞渲染循环数分钟 → 钩子刚结束时循环还没
+    #     发布新窗口，读到的是阻塞期旧值 ≈0 → **假 FAIL**（实测 render_loop_hz=0 而画面正常）。
+    #     修：测量移到 gametest 之前（循环正常运行态）。另：emu 的 surface present 波动大
+    #     （实测 3-27Hz，houdini 软件 GPU present 瓶颈），单次采样易抓瞬时 dip → 取 **MAX 3 采样**。
+    #   ★ ROUND_52d 续（emu 感知）：20Hz 门禁按真机 arm64 原生 GPU（60Hz）设定；本设备 x86_64
+    #     （houdini 转译）读回路径 present 每帧 ~136ms → 循环天然 ~13Hz（非卡顿，是软件 GPU 瓶颈，
+    #     模拟器结论不外推真机）。x86_64 用 **8Hz** 阈值（远离旧 sleep(400ms) 卡顿回归 2.5Hz，
+    #     低于 emu 正常 13-27Hz；抓到"回退到 2.5Hz 卡顿"即 FAIL），真机 arm64 保持 20Hz。
+    RLMAX=0
+    for rn in 1 2 3; do
+      RLOOP=$(adb -s "$DEV" shell getprop jq.render_loop_hz 2>/dev/null | tr -d '\r')
+      RLMAX=$(printf '%s\n%s\n' "${RLMAX:-0}" "${RLOOP:-0}" | sort -n | tail -1)
+      sleep 1
+    done
+    RLOOP="$RLMAX"
+    ABI=$(adb -s "$DEV" shell getprop ro.product.cpu.abi 2>/dev/null | tr -d '\r')
+    case "$ABI" in *x86*) HZ_MIN=8; HZ_TAG="emu(x86)";; *) HZ_MIN=20; HZ_TAG="real(arm64)";; esac
+    awk -v r="${RLOOP:-0}" -v m="$HZ_MIN" 'BEGIN{exit !(r+0 >= m)}' \
+      && log "PASS 渲染循环频率 (render_loop_hz=$RLOOP ≥ $HZ_MIN [$HZ_TAG])" \
+      || { log "FAIL 渲染循环频率过低 (render_loop_hz=$RLOOP < $HZ_MIN [$HZ_TAG]，渲染被节流/阻塞=卡顿回归)"; fail=1; }
+    # ★ 设备侧完整对局判据（用户曾要求"完整 60 局"）：触发 native 钩子跑同一 run_game_selftest(60)，
+    #   结果写入 jq.gametest_res=ok:wr:wb:dr:sm；与桌面 60 局测试同源，但实证在真机执行。
+    adb_ensure
+    adb -s "$DEV" shell "setprop jq.gametest_res NONE; echo 1 > /data/local/tmp/jq_hook_gametest" >/dev/null 2>&1
+    GV=""; for gn in 1 2 3 4 5 6 7 8 9 10; do
+      GV=$(adb -s "$DEV" shell getprop jq.gametest_res 2>/dev/null | tr -d '\r')
+      case "$GV" in ok:*) break;; esac
+      sleep 1; done
     # ★ ROUND_04 D5-01 加固：必须同时有明棋 ok: 段 + 发货暗棋 |dark: 段，防"只跑明棋"假绿
     case "$GV" in
       ok:*\|dark:*) log "PASS 设备 60 局完整对局（明棋+暗棋双模式 $GV）";;

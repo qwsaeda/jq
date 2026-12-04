@@ -244,9 +244,10 @@ mod tests {
         assert_eq!(st.ai_side, crate::state::SIDE_UNKNOWN, "首翻前无阵营业务");
         st.cells[49] = Cell { rank: Rank(2), side: crate::state::SIDE_UNKNOWN, revealed: false }; // 红半区暗子（藏红）
         st.cells[25] = Cell { rank: Rank(3), side: crate::state::SIDE_UNKNOWN, revealed: false }; // 蓝半区暗子（藏蓝）
-        // ★ 任意暗子可翻（首手不限颜色，贴 ruleflip 原文）
-        assert!(crate::rules::can_flip(&st, 49), "红半区暗子可翻（任意暗子可先翻）");
-        assert!(crate::rules::can_flip(&st, 25), "蓝半区暗子可翻");
+        // ★ ROUND_52d 续（用户"只有一方翻棋"）：翻棋限当前回合方半区——蓝方回合翻蓝半区
+        //   （自己），红半区不可翻（否则帮敌方翻子）。
+        assert!(crate::rules::can_flip(&st, 25), "蓝半区暗子可翻（蓝方回合）");
+        assert!(!crate::rules::can_flip(&st, 49), "红半区暗子不可翻（蓝方回合，限半区）");
         let flip_ev = crate::rules::flip(&mut st, 25); // 首翻蓝半区 → 先手=蓝、AI=红
         assert!(flip_ev.is_some(), "翻棋成功（规则层 Some(Ev)）");
         assert_eq!(st.cells[25].side, SIDE_BLUE, "翻出按暗藏色定蓝");

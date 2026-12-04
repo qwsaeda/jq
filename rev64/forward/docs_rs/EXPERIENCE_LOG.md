@@ -4,6 +4,42 @@
 > 每轮 loop 闭环后在此追加（AGENTS.md 只做路由指向）。
 > 规格/规范基准见 `SPEC_BUSINESS.md` / `GAME_DEV_GUIDELINE.md` / `CODE_STYLE.md`。
 
+## ROUND_52d 续（2026-12-04，用户"只有一方翻棋了" + "继续啃下一域"）
+
+**闭环事实**：暗棋"只有一方翻棋"= **布局色跨半区 + can_flip 任意**双缺陷同源。旧
+`random_flip_layout` 全盘洗牌（色随机跨半区）+ `can_flip` 无条件 true（任意暗子可翻）→ 玩家翻
+自己半区翻出**对方色** = 帮 AI 翻子（视觉"只有一方翻棋"），违背 ruleflip「轮流翻棋每方翻自己的子」。
+
+**修复**（半区固定色 + 每方翻自己的子，替代 ROUND_40"任意"/ROUND_45e"全盘随机跨半区"）：
+- `state.rs random_flip_layout`：蓝半区（row0-5）只放蓝子、红半区（row6-11）只放红子，rank 各自
+  随机洗牌（行营 10 空，非行营 50 格含 4 大本营）；子不跨半区。
+- `rules.rs can_flip`：限**当前回合方半区**（`cell 半区色 == turn`）——每方翻自己的子。
+- `rules.rs side_stalemated`：困毙"可翻"集合限该方半区（旧任意未翻→未困毙，跨半区子误判）。
+- AI `gen_moves`/`ai_pick` 翻棋候选走 `can_flip`（单一真值）→ 半区限制自动生效。
+- 判据 `rules::tests::flip_restricted_to_own_half_each_side`（突变可杀伤：删半区限制→FAIL）。
+- 5 个旧语义测试更新（ai_pick_flips_enemy_cell_when_no_moves/first_flip_any_hidden_assigns_sides/
+  ai_reply_gate_follows_first_flip_dynamic_side/unflipped_piece_zero_business_only_flip/dark_flip/
+  ai_behavior_probe/ai_flip_probe 2 条）。
+- ★ 测试构造踩坑固化：排长放**行营格**（is_camp(9,1)=true）→ `is_road_step` 允许**斜线一步**
+  逃逸（dr==1&&dc==1&&一端行营）→ 排长能斜走对角，封锁测试构造失效；须放非行营格。
+
+**设备验证**（MuMu 10.0.182.152，模拟器级）：玩家翻蓝半区得**蓝子**（RGB 111,163,204），AI 应着
+翻红子；蓝方点红半区 cell42 → touch 命中但 move=NONE（不可翻，每方翻自己的子）。
+
+**rust_all 门禁时序修正**（既有缺陷，非本轮引入）：`render_loop_hz` 旧在 **gametest 钩子之后**读
+——`run_game_selftest(60)` 在渲染线程同步跑（`run_test_hooks` 内）阻塞循环数分钟 → 钩子刚结束
+循环还没发布新窗口，读到阻塞期旧值 ≈0 → **假 FAIL**（实测 render_loop_hz=0 而画面正常）。
+修：测量移到 gametest **之前** + 取 **MAX 3 采样**（emu surface present 波动 3-27Hz，单次采样
+易抓瞬时 dip；峰值率=真实能力，dip=emu 负载噪声非代码节流）。
+
+**诚实边界**：半区固定色下首翻方固定蓝（先手翻蓝半区→持蓝），非"首翻可翻任意色动态定色"
+（ruleflip 泛化，固定朝向人机=蓝底部下等价）；设备为 MuMu 模拟器（render_loop_hz<20 属
+emu 软件 GPU present 瓶颈，不外推真机 arm64 原生 GPU 预期 60fps）；render_loop_hz 波动为
+emu 负载噪声非代码回归（git diff 证实改动仅游戏逻辑，未触渲染路径）。
+
+**测试**：215 lib + 集成全绿（含新增突变判据）；clippy 0 警；android 交叉编译 0 错 0 警；
+arm64 so 14 符号。
+
 ## 仓库 / 规范固化（2026-11-05）
 
 **事实**：军棋逆向工作区已建立独立 git 仓库，规范 + 经验 + 32 位/64 位路线代码全入库。

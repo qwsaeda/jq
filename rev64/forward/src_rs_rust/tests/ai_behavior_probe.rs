@@ -244,14 +244,15 @@ fn probe_two_commanders_split_by_hidden_color() {
     // 布局真值：蓝区司令 cell24=(4,4) 藏蓝，红区司令 cell35=(7,0) 藏红
     assert_eq!(junqi_rs::state::rank_of(&s.cells[24]), Rank(1), "cell24 应为司令");
     assert_eq!(junqi_rs::state::rank_of(&s.cells[35]), Rank(1), "cell35 应为司令");
-    // ★ 先手可翻任意暗子——此处先翻红半区司令 → 先手持红、AI 持蓝
-    assert!(junqi_rs::rules::flip(&mut s, 35).is_some(), "先手可翻任意暗子（红半区司令）");
-    assert_eq!(s.cells[35].side, SIDE_RED, "翻出按暗藏色定红");
-    assert_eq!(s.ai_side, SIDE_BLUE, "先手翻红 → AI 持反色蓝");
-    assert_eq!(s.turn, SIDE_BLUE, "切到 AI 方");
-    // AI 翻蓝半区司令 → 定蓝
-    assert!(junqi_rs::rules::flip(&mut s, 24).is_some(), "AI 可翻蓝半区司令");
-    assert_eq!(s.cells[24].side, SIDE_BLUE, "蓝区司令定蓝");
+    // ★ ROUND_52d 续（用户"只有一方翻棋"）：翻棋限当前回合方半区——先手（蓝）翻蓝半区司令
+    //   → 先手持蓝、AI 持红
+    assert!(junqi_rs::rules::flip(&mut s, 24).is_some(), "先手可翻己方半区暗子（蓝半区司令）");
+    assert_eq!(s.cells[24].side, SIDE_BLUE, "翻出按暗藏色定蓝");
+    assert_eq!(s.ai_side, SIDE_RED, "先手翻蓝 → AI 持反色红");
+    assert_eq!(s.turn, SIDE_RED, "切到 AI 方");
+    // AI 翻红半区司令 → 定红
+    assert!(junqi_rs::rules::flip(&mut s, 35).is_some(), "AI 可翻红半区司令");
+    assert_eq!(s.cells[35].side, SIDE_RED, "红区司令定红");
     // ★ 判据：两个司令分属双方（无论谁先翻哪半区）
     assert_ne!(s.cells[24].side, s.cells[35].side, "两个司令必须分属双方");
     // 翻后才有业务：任意已翻明子可选走，未翻子 side 仍 UNKNOWN

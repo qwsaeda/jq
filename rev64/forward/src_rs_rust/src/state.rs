@@ -303,22 +303,45 @@ impl State {
         for &r in &DARK_25 { pieces.push((Rank(r), SIDE_BLUE)); }
         for &r in &DARK_25 { pieces.push((Rank(r), SIDE_RED)); }
         // 50 可放格：非行营（60 - 行营 10 = 50，含大本营 4）
-        let mut slots: Vec<usize> = (0..N_CELLS)
+        // ★ ROUND_52d（用户"只有一方翻棋"）：暗棋**半区固定色**——蓝半区（device row0-5）
+        //   只放蓝子、红半区（row6-11）只放红子，rank 各自洗牌。旧实现全盘洗牌 + 预分配色
+        //   随机 → 子跨半区（蓝半区有红子）→ 玩家翻自己半区翻出对方色 = 帮对方翻子（视觉
+        //   "只有一方翻棋"，违背 ruleflip「轮流翻棋每方翻自己的子」）。半区固定色后翻自己
+        //   半区必翻自己色，布局 rank 仍随机（ROUND_45e 随机裁决保留）。
+        let mut blue_slots: Vec<usize> = (0..30)
             .filter(|&i| !is_camp((i / 5) as i32, (i % 5) as i32))
             .collect();
+        let mut red_slots: Vec<usize> = (30..N_CELLS)
+            .filter(|&i| !is_camp((i / 5) as i32, (i % 5) as i32))
+            .collect();
+        assert_eq!(blue_slots.len(), 25, "蓝半区非行营格数应为 25");
+        assert_eq!(red_slots.len(), 25, "红半区非行营格数应为 25");
         let mut rng = SplitMix64::new(seed);
         // Fisher-Yates 洗格 + 洗子（独立 shuffle；子按位映射格）
-        for i in (1..slots.len()).rev() {
+        for i in (1..blue_slots.len()).rev() {
             let j = (rng.next_u64() % (i as u64 + 1)) as usize;
-            slots.swap(i, j);
+            blue_slots.swap(i, j);
         }
-        for i in (1..pieces.len()).rev() {
+        for i in (1..red_slots.len()).rev() {
             let j = (rng.next_u64() % (i as u64 + 1)) as usize;
-            pieces.swap(i, j);
+            red_slots.swap(i, j);
         }
-        for (k, &idx) in slots.iter().enumerate() {
-            let (rank, side) = pieces[k];
-            st.cells[idx] = Cell { rank, side, revealed: false };
+        let mut blue_pieces: Vec<Rank> = DARK_25.iter().map(|&r| Rank(r)).collect();
+        let mut red_pieces: Vec<Rank> = DARK_25.iter().map(|&r| Rank(r)).collect();
+        for i in (1..blue_pieces.len()).rev() {
+            let j = (rng.next_u64() % (i as u64 + 1)) as usize;
+            blue_pieces.swap(i, j);
+        }
+        for i in (1..red_pieces.len()).rev() {
+            let j = (rng.next_u64() % (i as u64 + 1)) as usize;
+            red_pieces.swap(i, j);
+        }
+        // 蓝半区（row0-5）放蓝子，红半区（row6-11）放红子——半区固定色
+        for (k, &idx) in blue_slots.iter().enumerate() {
+            st.cells[idx] = Cell { rank: blue_pieces[k], side: SIDE_BLUE, revealed: false };
+        }
+        for (k, &idx) in red_slots.iter().enumerate() {
+            st.cells[idx] = Cell { rank: red_pieces[k], side: SIDE_RED, revealed: false };
         }
         st
     }

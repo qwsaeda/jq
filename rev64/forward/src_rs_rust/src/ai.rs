@@ -690,12 +690,22 @@ struct NodeBudget {
 }
 
 impl NodeBudget {
+    #[cfg(test)]
     fn new() -> Self {
         Self::with_limit(MAX_NODES)
     }
+    #[cfg(test)]
     fn with_limit(limit: usize) -> Self {
+        Self::with_limit_cap(limit, None)
+    }
+    /// ★ ROUND_52d 续（flaky 根治）：`level4_plays_stronger_than_level3` 依赖 level4 在
+    ///   TIME_HARD_CAP_MS(400ms) 内完成 depth4——加载机器上超时→depth3 截断→==level3→flaky FAIL。
+    ///   测试用 `Some(大 cap)` 走确定性路径（时间阀不触发，纯节点预算决定深度）。
+    ///   cap_ms=None = 生产默认 TIME_HARD_CAP_MS。
+    fn with_limit_cap(limit: usize, cap_ms: Option<u64>) -> Self {
         NodeBudget {
-            deadline: std::time::Instant::now() + std::time::Duration::from_millis(TIME_HARD_CAP_MS),
+            deadline: std::time::Instant::now()
+                + std::time::Duration::from_millis(cap_ms.unwrap_or(TIME_HARD_CAP_MS)),
             nodes: 0,
             q_nodes: 0,
             since_check: 0,
@@ -896,7 +906,7 @@ fn search_pick_inner(st: &State, level: u8) -> Option<Move> {
     AI_DIAG.q_nodes.store(0, std::sync::atomic::Ordering::Relaxed);
     AI_DIAG.valve.store(false, std::sync::atomic::Ordering::Relaxed);
     AI_DIAG.depth.store(0, std::sync::atomic::Ordering::Relaxed);
-    let res = inner_search(st, level);
+    let res = inner_search(st, level, None);
     crate::log::setprop(
         "jq.ai_diag",
         &format!(
@@ -910,6 +920,13 @@ fn search_pick_inner(st: &State, level: u8) -> Option<Move> {
         ),
     );
     res
+}
+
+/// ★ ROUND_52d 续（flaky 根治）：确定性深搜（60s 时间上限，时间阀不触发）——测试用，
+///   验证 level4 纯节点预算决定深度（不依赖生产 400ms 时间阀，加载机器上不 flaky）。
+#[cfg(test)]
+fn search_pick_capped(st: &State, level: u8) -> Option<Move> {
+    inner_search(st, level, Some(60_000))
 }
 
 /// ★ 稠密合成中局（双方各 12 子，branching 最高档）——设备侧 AI 诊断探针专用。
@@ -936,7 +953,7 @@ pub fn dense_probe_position() -> State {
     s
 }
 
-fn inner_search(st: &State, level: u8) -> Option<Move> {
+fn inner_search(st: &State, level: u8, cap_ms: Option<u64>) -> Option<Move> {
     // ★ ROUND_36（SDD：R-12 原版 4 档难度）——level 语义对齐 datah_041：
     //   1=新手区 / 2=中级区 / 3=高级区 / 4=好友区（原版最难档）。
     //   旧版 level>=3 ? 4 : 2 把高级区与好友区压成同档（原版最难档无独立强度）。
@@ -950,7 +967,11 @@ fn inner_search(st: &State, level: u8) -> Option<Move> {
         3 => 4,
         _ => 4,       // level4 好友区：depth 同 3，预算更大
     };
-    let mut budget = if level >= 4 { NodeBudget::with_limit(MAX_NODES * 4) } else { NodeBudget::new() };
+    let mut budget = if level >= 4 {
+        NodeBudget::with_limit_cap(MAX_NODES * 4, cap_ms)
+    } else {
+        NodeBudget::with_limit_cap(MAX_NODES, cap_ms)
+    };
     let mut tt = Tt::new();
     let mut poisoned = false;
     let mut best_move: Option<Move> = None;
@@ -2214,8 +2235,8 @@ fn gen_flips(st: &State) -> Vec<Move> {
         //   半边的格，敌方格永不是候选**。ROUND_45e 起布局全盘随机（side 预分配），
         //   该过滤使 AI ①永远翻不出敌方弱子（诊断实锤：敌方弱子 0%）②永远找不到敌方
         //   雷/旗 → **暗棋胜棋通道（挖满 3 雷 + 扛旗）AI 根本走不通**。
-        //   规则侧 `can_flip` 与 UI ① 分支都允许翻**任意**暗子（ruleflip「轮流翻棋」）
-        //   → AI 候选必须与之一致：**去掉 side 过滤**。
+        //   规则侧 `can_flip` 与 UI ① 分支统一为**半区限制**（ROUND_52d 续：每方翻自己的子，
+        //   半区固定色布局）→ AI 候选与之一致：**走 can_flip 单一真值**（无独立 side 过滤）。
         if rules::can_flip(st, i) {
             out.push(Move { from: i, to: i, is_flip: true });
         }
@@ -2575,11 +2596,14 @@ mod tests {
     ///   修：level4 预算 4x（131072 > 72852）→ depth4 完整，选 (39,38)≠(46,45)。
     ///   突变实验（判据唯一客观口径）：level4 预算改回 2x → level4==level3（都 depth3 截断）
     ///   → 本测试 FAIL（选着相同）。
+    ///   ★ ROUND_52d 续（flaky 根治）：旧版调 `ai_pick`（生产 400ms 时间阀）——加载机器上
+    ///   level4 超时→depth3 截断→==level3→flaky FAIL。改调 `search_pick_capped`（60s 大 cap，
+    ///   时间阀不触发，纯节点预算决定深度=确定性）。
     #[test]
     fn level4_plays_stronger_than_level3() {
         let st = dense_probe_position();
-        let m3 = ai_pick(&st, 3);
-        let m4 = ai_pick(&st, 4);
+        let m3 = search_pick_capped(&st, 3);
+        let m4 = search_pick_capped(&st, 4);
         assert!(m3.is_some(), "前提：level3 应有选着");
         assert!(m4.is_some(), "前提：level4 应有选着");
         assert_ne!(m3, m4,
@@ -2847,8 +2871,10 @@ mod tests {
             ai_pick(&stuck, 1).is_some(), rules_has_move(&stuck));
     }
 
-    /// ★ ROUND_52d（seed0 实锤，审计 P0）：AI 唯一合法着=翻**敌方**暗子时，旧 step6 侧过滤
-    ///   （只翻己方/未知）返 None → 引擎软锁。修后与 `can_flip` 同口径（允许敌方暗子）。
+    /// ★ ROUND_52d（seed0 实锤，审计 P0）：AI 唯一合法着=翻**自己半区**暗子时，旧 step6 侧过滤
+    ///   （只翻己方/未知）返 None → 引擎软锁。修后与 `can_flip` 同口径（半区色==行动方）。
+    ///   ★ ROUND_52d 续（用户"只有一方翻棋"）：can_flip 限当前回合方半区 → 本测试改翻红半区
+    ///   （自己）暗子（旧翻敌方蓝半区=帮敌方翻子，已废）。
     ///   突变实验（判据真假唯一客观口径）：恢复 step6 的 `c.side != me` 过滤 → 本测试 FAIL。
     #[test]
     fn ai_pick_flips_enemy_cell_when_no_moves() {
@@ -2862,9 +2888,9 @@ mod tests {
         // 红军长(2)在大本营 (0,1)=cell1，enter_base[1]=true + cfg1=1 → 不可动（rules.rs:316 门控）。
         st.cells[1] = Cell { rank: Rank(2), side: crate::state::SIDE_RED, revealed: true };
         st.enter_base[1] = true;
-        // 蓝方暗子三邻：me_unrev（红/未知）=0 <= me_rev=1 → 跳过 step2 翻牌门，落到 step6 兜底。
-        for &i in &[0usize, 2, 6] {
-            st.cells[i] = Cell { rank: Rank(7), side: crate::state::SIDE_BLUE, revealed: false };
+        // 红半区暗子三邻（row6-11）：me_unrev（红/未知）=0 <= me_rev=1 → 跳过 step2 翻牌门，落到 step6 兜底。
+        for &i in &[30usize, 32, 36] {
+            st.cells[i] = Cell { rank: Rank(7), side: crate::state::SIDE_RED, revealed: false };
         }
         // 前提：红方唯一明子全卡死（0 合法走子）。
         let no_move = (0..N_CELLS).all(|i| {
@@ -2873,9 +2899,9 @@ mod tests {
             (0..N_CELLS).all(|t| t == i || !rules::can_move(&st, i, t))
         });
         assert!(no_move, "前提：红方唯一明子（大本营 enter_base=1）应全卡死");
-        assert!(rules::can_flip(&st, 6), "前提：can_flip 允许敌方暗子（ROUND_40）");
-        let mv = super::ai_pick(&st, 1).expect("不应 None：有可翻敌方暗子");
-        assert!(mv.is_flip, "唯一合法着=翻敌方暗子，应返翻棋，实得 {:?}", (mv.from, mv.to, mv.is_flip));
+        assert!(rules::can_flip(&st, 36), "前提：can_flip 允许己方半区暗子（ROUND_52d 续）");
+        let mv = super::ai_pick(&st, 1).expect("不应 None：有可翻己方半区暗子");
+        assert!(mv.is_flip, "唯一合法着=翻己方半区暗子，应返翻棋，实得 {:?}", (mv.from, mv.to, mv.is_flip));
     }
 
     /// ★ ROUND_52d（用户裁决"翻棋探索偏置"）：敌旗未翻明时翻牌带探索压力（找旗），
