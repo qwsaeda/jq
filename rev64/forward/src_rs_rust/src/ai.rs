@@ -957,15 +957,16 @@ fn inner_search(st: &State, level: u8, cap_ms: Option<u64>) -> Option<Move> {
     // ★ ROUND_36（SDD：R-12 原版 4 档难度）——level 语义对齐 datah_041：
     //   1=新手区 / 2=中级区 / 3=高级区 / 4=好友区（原版最难档）。
     //   旧版 level>=3 ? 4 : 2 把高级区与好友区压成同档（原版最难档无独立强度）。
-    //   现按档位分级：level2=depth2 / level3=depth4 / level4=depth4 + 更大节点预算。
-    //   为什么 level4 不加 depth5：真机 depth4 稠密局面中位 78-92ms，depth5 预算需 4-8x
-    //   （300-800ms）会撞 400ms 安全阀 → poisoned 退回浅深度，强度不升反降。
-    //   预算加倍在同样 depth4 下让 TT/排序收益更充分，且时间阀仍能兜底。
+    //   现按档位分级：level2=depth2 / level3=depth4 / level4=depth5（★ ROUND_56 用户裁决
+    //   "depth5 启用"：LMR/PVS 剪枝让 depth5 预算减半——131072 内完成（原需 262144），
+    //   时间阀 400ms 兜底（ID 回退 depth4，安全不更差）。ROUND_36 旧"不加深"顾虑已由
+    //   LMR 铺路改变：同预算 depth5 可行，超阀回退 depth4（强度不降）。真机 400ms 阀
+    //   内若 depth5 未完成→poisoned→回退 depth4 结果（ID 保存，安全）。
     let max_depth = match level {
         0 | 1 => 2,   // 理论不进深搜（level1 走贪心），保留防御
         2 => 2,
         3 => 4,
-        _ => 4,       // level4 好友区：depth 同 3，预算更大
+        _ => 5,       // level4 好友区：depth5（LMR 铺路，时间阀兜底回退 depth4）
     };
     let mut budget = if level >= 4 {
         NodeBudget::with_limit_cap(MAX_NODES * 4, cap_ms)
