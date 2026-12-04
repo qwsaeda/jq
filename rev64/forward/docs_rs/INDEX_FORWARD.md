@@ -33,11 +33,12 @@ Crate `junqi_rs` v1.0.0，cdylib+rlib；Android 依赖 jni0.21/wgpu30(gles)/poll
 子目录：`dark_align/`（86 .c 暗棋场景探针）/`bt_java/`(BtSpp.java 243)/`android_stub/`/`dist/`。
 `CONSISTENCY.md`（47 行，行为级重写对齐口径）。
 
-## 3. 正向文档 `rev64/forward/docs_rs/`（23 md / 12,751 行 + uicmp 25 PNG）
+## 3. 正向文档 `rev64/forward/docs_rs/`（24 md / 12,751 行 + uicmp 25 PNG）
 | 类别 | 文档 |
 |---|---|
 | **业务规格** | `SPEC_BUSINESS.md`(330, src_rs 基准) / `SPEC_HUMAN_PLAY.md`(341, Rust 基准,13章) |
 | `SPEC_RULES.md` | **规则正本（原文驱动 · SDD）**——原版 `rulelay/ruleflip` 逐条对账：ID + 原文条款 + 实现 + 判据 + 状态（✅一致/⚠️偏差/❌缺失/❓待裁决）+ 待裁决台账 |
+| `BUSINESS_RULES_SDD.md` | **业务规则 SDD（ROUND_58）**——`rulelay`(明)/`ruleflip`(暗) GBK 原文全文 + 明暗差异表 + §1 逐条条款核对表 A1-I1 22 条（实现入口+真实测试名）+ §2 差异清单 + §3 用户裁决 + §4 诚实边界 |
 | `SDD_WORKFLOW.md` | **正向开发约定 · Spec-Driven**——三份规格文件职责、6 条写规格硬规则、4 项机器门禁、工作流顺序、判据质量红线 |
 | **开发规范** | `CODE_STYLE.md`(179, 假绿四型/JNI反射/链接安全) / `GAME_DEV_GUIDELINE.md`(221) / `PIPELINE.md`(221, 四段流水线) |
 | **经验库** | `EXPERIENCE_LOG.md`(7483, 单一经验源) / `RUST_IDIOM_REFACTOR.md`(190) |
@@ -67,7 +68,7 @@ Crate `junqi_rs` v1.0.0，cdylib+rlib；Android 依赖 jni0.21/wgpu30(gles)/poll
 | **工具清单** | `rev64/tools/TOOLS.md`（唯一权威清单，逆向专用工具已删）|
 
 ## 6. 交付物 `dist/`
-- `phase_rs_rust.apk`（27MB，md5 `71952b36…`，包名 com.qwsaeda.junqirs，arm64 so `3fda3528…`，v1+v2+v3）
+- `phase_rs_rust.apk`（27MB，md5 `ec2980f0…`，包名 com.qwsaeda.junqirs，arm64 so `633ab74b…`，v1+v2+v3）
 - phase0-3.apk（四阶段）、`MANIFEST.md`（57 行，哈希基准 + 真机五判据）
 
 ## 规模汇总
@@ -77,7 +78,7 @@ Crate `junqi_rs` v1.0.0，cdylib+rlib；Android 依赖 jni0.21/wgpu30(gles)/poll
 | Rust tests/examples | 4 | 530 |
 | C src_rs | 71 | 57,615 |
 | C dark_align | 86 | 9,435 |
-| docs_rs | 23 md + 25 PNG | 12,751 |
+| docs_rs | 24 md + 25 PNG | 12,751 |
 | audit | 40 md | 12,214 |
 | 正向工具 | ~60 | — |
 | **合计** | — | **~100k 行正向代码+文档** |

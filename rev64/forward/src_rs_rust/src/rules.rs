@@ -392,6 +392,9 @@ fn move_legal(st: &State, from: usize, to: usize, turn: Option<Side>) -> bool {
         }
     }
     // 暗棋 + cfg4 开：雷/旗仅工兵可攻（旗须已挖满 3 雷）
+    // ★ cfg4=0 时三条全退明棋语义（SPEC_HUMAN_PLAY §2 cfg4 作用域：①雷仅工兵②旗仅工兵且挖满3雷
+    //   ③大本营安全岛；cfg4=0 → 明棋任意子可攻雷/旗）。ROUND_58 曾误判 P2-1"仅工兵应恒成立"
+    //   解耦过激（把"撞雷送死"当违规吃雷），已回退——cfg4 门控是 SPEC 定义的有意行为，非 bug。
     // ★ ROUND_23 P1 修复（透视/info-leak）：旧版用 rank_of(dst) 读【隐藏真 rank】且无 revealed 门——
     //   未翻暗雷/暗旗会被此门静默拒（非工兵 can_move=false），玩家点已翻子撞暗子无响应，
     //   且能靠"能否点动"反推暗子 rank（信息泄露），与 SPEC §5.2「未翻暗子可撞」冲突。
@@ -1391,6 +1394,43 @@ fn base_gate_does_not_peek_hidden_rank() {
         s.cells[cell_index(5, 1)] = Cell { rank: RANK_FLAG, side: SIDE_RED, revealed: true };
         assert!(!can_move(&s, cell_index(5, 0), cell_index(5, 1)),
             "工兵挖雷<3 时不可扛旗（门 mines_cleared>=3）");
+    }
+
+    /// 暗棋【cfg4=0 回退明棋语义：非工兵可攻雷/旗】（★ ROUND_58，SPEC_HUMAN_PLAY §2 cfg4 作用域）
+    ///   cfg4=0 时"雷/旗仅工兵"三条全退明棋语义（明棋 rulelay「任何棋子都能扛军旗」+
+    ///   「地雷大于所有其他棋子」→ 非工兵可撞雷送死/扛旗）。旧版 ROUND_58 误判 P2-1 解耦
+    ///   过激（cfg4=0 仍拒非工兵）→ 已回退；本测试锁定 cfg4=0 回退语义。
+    ///   突变（恢复 cfg4 恒开）→ 本测试 FAIL（cfg4=0 下非工兵仍拒）。
+    #[test]
+    fn dark_cfg4_off_reverts_to_open_semantics() {
+        // 撞雷送死：非工兵 cfg4=0 → 可攻（明棋语义，try_move 结算 EV_DEAD）
+        let mut s = State::new();
+        probe_clear(&mut s, MODE_FLIP, [1, 1, 1, 1, 0], SIDE_BLUE); // cfg4=0
+        s.cells[cell_index(5, 0)] = Cell { rank: Rank(3), side: SIDE_BLUE, revealed: true };
+        s.cells[cell_index(5, 1)] = Cell { rank: RANK_MINE, side: SIDE_RED, revealed: true };
+        assert!(can_move(&s, cell_index(5, 0), cell_index(5, 1)),
+            "暗棋 cfg4=0：非工兵可撞雷送死（回退明棋语义）");
+        // 扛旗：非工兵 cfg4=0 → 可扛（明棋语义，try_move 判胜）
+        let mut s2 = State::new();
+        probe_clear(&mut s2, MODE_FLIP, [1, 1, 1, 1, 0], SIDE_BLUE);
+        s2.cells[cell_index(5, 0)] = Cell { rank: Rank(3), side: SIDE_BLUE, revealed: true };
+        s2.cells[cell_index(5, 1)] = Cell { rank: RANK_FLAG, side: SIDE_RED, revealed: true };
+        assert!(can_move(&s2, cell_index(5, 0), cell_index(5, 1)),
+            "暗棋 cfg4=0：非工兵可扛旗（回退明棋语义）");
+    }
+
+    /// 暗棋【P2-1 回退验证：cfg4=0 时工兵挖雷<3 可扛旗（门槛关）】（★ ROUND_58）
+    ///   cfg4=0 = 暗棋门槛关，工兵不限"挖满3雷"；cfg4=1 时仍限（见 dark_engineer_cannot_capture_flag_before_3_mines）。
+    ///   突变（cfg4 恒开）→ 本测试 FAIL（cfg4=0 下工兵挖雷 2/3 仍不可扛旗）。
+    #[test]
+    fn dark_engineer_can_carry_flag_without_3_mines_when_cfg4_off() {
+        let mut s = State::new();
+        probe_clear(&mut s, MODE_FLIP, [1, 1, 1, 1, 0], SIDE_BLUE); // cfg4=0
+        s.mines_cleared[SIDE_BLUE as usize] = 2; // < 3，但门槛关
+        s.cells[cell_index(5, 0)] = Cell { rank: RANK_WORKER, side: SIDE_BLUE, revealed: true };
+        s.cells[cell_index(5, 1)] = Cell { rank: RANK_FLAG, side: SIDE_RED, revealed: true };
+        assert!(can_move(&s, cell_index(5, 0), cell_index(5, 1)),
+            "暗棋 cfg4=0：工兵挖雷<3 可扛旗（门槛关）");
     }
 
     // ★ ROUND_41（用户裁决「未翻暗子只能翻成明子才有业务」）：未翻暗子零业务
