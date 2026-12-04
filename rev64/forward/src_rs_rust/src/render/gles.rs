@@ -3,7 +3,7 @@
 //!   唯一 device 通路已迁入 render/gpu.rs::create_wgpu_device；出屏由 GpuRenderer 独占。
 #[cfg(target_os = "android")]
 pub(crate) mod gles_render {
-    use crate::ui::Rect;
+    // ★ D1 审计（2026-12-04）：`use crate::ui::Rect` 已删——button_hit（唯一使用者）已移除。
 
     // ---- 触摸坐标 → cell 映射（对齐 C OnTouch 归一化 [0,1]² + 等比缩放 + yoff 居中，da36d6bc）----
     // ★ touch_base_coord 唯一真值在 super::coord（消除双份漂移），view_to_cell 直接复用
@@ -16,18 +16,8 @@ pub(crate) mod gles_render {
         super::super::coord::cell_from_base(bx, by)
     }
 
-    /// 按钮归一化命中（nx=x/view_w, ny=y/view_h vs 720×1280 基准归一化）
-    /// 给定 view 坐标 + 按钮在 720×1280 基准的 rect，判命中
-    pub fn button_hit(vx: i32, vy: i32, view_w: i32, view_h: i32, btn: &Rect) -> bool {
-        let nx = if view_w > 0 { vx as f32 / view_w as f32 } else { 0.0 };
-        let ny = if view_h > 0 { vy as f32 / view_h as f32 } else { 0.0 };
-        // 按钮归一化（720×1280 基准）
-        let bx = btn.x as f32 / 720.0;
-        let by = btn.y as f32 / 1280.0;
-        let bw = btn.w as f32 / 720.0;
-        let bh = btn.h as f32 / 1280.0;
-        nx >= bx && nx <= bx + bw && ny >= by && ny <= by + bh
-    }
+    // ★ D1 审计（2026-12-04）：`button_hit` 已删——全仓零引用死代码（GL1 遗留 API，
+    //   命中判定生产在 coord.rs/view_to_cell 路径，未接线，非契约）。
 
 }
 

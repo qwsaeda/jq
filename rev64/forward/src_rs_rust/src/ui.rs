@@ -311,13 +311,9 @@ impl Ui {
         self.set_screen(Screen::Game);
     }
 
-    /// ☰ 游戏内菜单打开/关闭（对局态，规格 §10）
-    pub fn open_ingame_menu(&mut self) {
-        if self.screen == Screen::Game {
-            self.set_screen(Screen::IngameMenu);
-        }
-    }
-
+    /// ☰ 游戏内菜单打开/关闭（对局态，规格 §10）——★ D1 审计（2026-12-04）：死代码。
+    ///   生产 ☰ 进屏走 `set_screen(Screen::IngameMenu)` 直接（jni.rs:1618/1758/1812/1852 +
+    ///   ui.rs:529），本方法全仓零引用 → 已删（未接线的死 API，非契约）。
     /// 退出确认"退出"→ 回主菜单；"继续"→ 回对局
     pub fn exit_confirm(&mut self, quit: bool) {
         // ★ F6 修：取消退出回上层屏（若从 ☰ 菜单进入则回 IngameMenu），而非固定 Game
