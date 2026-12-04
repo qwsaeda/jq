@@ -165,10 +165,11 @@
 
 ## 5. 翻棋（暗棋 FLIP 模式）
 
-- 翻子对象（★ ROUND_52d 续用户"只有一方翻棋"实锤：每方翻自己的子，替代 ROUND_40"任意"）：
-  **当前回合方半区**未翻暗子（`!revealed` 且 `cell 半区色 == turn`）；翻出时按该子**暗藏色**（半区固定）定 side
+- 翻子对象（★ ROUND_57 回退：**任意未翻暗子可翻**，ROUND_40"任意"恢复——原版全盘随机 +
+  首翻定色，跨半区可翻；ROUND_52d 续"每方翻自己的子"已回退）：
+  **任意未翻暗子**（`!revealed`）；翻出时按该子**预分配色**（全盘随机布局 side 预置）定 side
 - ★ 暗棋所有背面子（含军旗/地雷）均可翻（ruleflip「轮流翻棋定色」，ROUND_20/21 修正；明棋无翻子）；
-  但**限当前回合方半区**（半区固定色布局下每方翻自己的子，ROUND_52d 续）
+  **无半区限制**（ROUND_57 回退，跨半区可翻）
 - 翻后 `revealed=1`，暗子 `side` 从 UNKNOWN 定为暗藏色；**首翻**时先手方=`暗藏色`、`ai_side`=反色（人机 AI 持反色，动态）
 - 翻棋后**切 turn**（`turn = 1 - turn`）+ 调终局收口（和棋/困毙判定），**不计步**（`moves_since_eat`/`total_moves` 不变，见 §4.2）；收口对象=切换后的当前行棋方（见 §4.1/S7）
 
@@ -183,20 +184,21 @@
 ### 5.3 开局初始化（30 字节布局 → 初始 state）
 输入 30 字节布局（蓝方 15 字节 × 镜像红方 15 字节），产出：
 - **明棋 LAY**：全 60 格按布局镜像落子；蓝方 rank 原值（1-12），红方 rank+0xc（编码域 13-24）；非空格 `revealed=1`；`side` 蓝=0/红=1；`turn=BLUE(0), stage=PLAY, winner=NONE, mode=LAY`；`moves_since_eat=total_moves=0, mines_cleared=[0,0], pieces_left=[0,0]`
-- **暗棋 FLIP**（★ ROUND_52d 续用户"只有一方翻棋"实锤：半区固定色 + 每方翻自己的子，替代
-  ROUND_45e 全盘随机洗牌——旧模型子跨半区 + can_flip 任意 → 玩家翻自己半区翻出对方色 =
-  帮对方翻子（视觉"只有一方翻棋"），违背 ruleflip「轮流翻棋每方翻自己的子」）：
-  - **半区固定色布局**：蓝半区（row0-5，device_row0-5）只放**蓝子**、红半区（row6-11）只放
-    **红子**，rank 各自随机洗牌（行营 10 格空，非行营 50 格含 4 大本营）；每色 25 子含各兵种
-    （1司令/1军长/2师长/2旅长/2团长/2营长/3连长/3排长/3工兵/2炸弹/3雷/1旗），种子可控
-    （生产=时间纳秒，测试=固定种子可复现）
-  - **颜色预分配（按半区）**：未翻子 `side=半区色（蓝半区=蓝/红半区=红）`、`revealed=0`、rank raw；
-    子**不跨半区**（半区固定色——区别于旧 ROUND_45e 全盘随机子跨半区）
-  - **翻出定色**：翻出 reveal 半区色；**首翻定色 = 先手方（蓝）翻蓝半区 → 持蓝**，`ai_side`=反色（红）；
-    `can_flip` 限**当前回合方半区**（翻自己的子，非任意——ROUND_52d 续，替代 ROUND_40"任意暗子可翻"）
-  - **零业务靠 `revealed`**（未翻不可动/不透视），不靠 side==0xFF（未翻 side 已有半区预分配色）
-  - ROUND_40"任意暗子可翻"与 ROUND_45e"全盘随机 + 子跨半区"已废（用户裁决"只有一方翻棋"；
-    ruleflip「先手翻出第一个子→持该色」+「轮流翻棋每方翻自己的子」→ 每方翻自己半区）。
+- **暗棋 FLIP**（★ ROUND_57 用户纠正"半区固定"错误，2026-12-04：回退 ROUND_45e 全盘随机
+   + 首翻定色，替代 ROUND_52d 续"半区固定色 + 每方翻自己的子"——后者非原版且让 AI 翻不到
+   敌雷/旗智残，见 EXPERIENCE_LOG ROUND_57）：
+   - **全盘随机布局**：50 子（每色 25 含各兵种）洗牌放**非行营 50 格**（46 兵站 + 4 大本营，
+     行营 10 格空）；**子跨半区**（蓝子可到红半区、红子可到蓝半区）；每色 25 子含
+     （1司令/1军长/2师长/2旅长/2团长/2营长/3连长/3排长/3工兵/2炸弹/3雷/1旗），种子可控
+     （生产=时间纳秒，测试=固定种子可复现）
+   - **颜色预分配（不按半区）**：未翻子 `side=预分配色（25蓝/25红）`、`revealed=0`、rank raw；
+     side 不按半区（跨半区子有预分配色）
+   - **翻出定色**：翻出 reveal 预分配色；**首翻定色 = 首翻出的子色定先手方阵营**（ruleflip
+     「先手玩家翻出第一个棋子后确定该玩家持此种颜色」），`ai_side`=翻出子色反色；
+     `can_flip` **任意未翻子可翻**（跨半区可翻，ROUND_40"任意暗子可翻"恢复）
+   - **零业务靠 `revealed`**（未翻不可动/不透视），不靠 side==0xFF（未翻 side 已有预分配色）
+   - ROUND_52d 续"半区固定色 + 每方翻自己的子"已回退（用户裁决原版=全盘随机+首翻定色；
+     "翻出对方色"是原版随机翻的正常表现，非缺陷——当时误判）。
 
 ### 5.4 布局限制（rulelay「棋子布局限制」三条）
 - **炸弹不能放在第一行** —— "第一行" = 己方大本营所在行（蓝 row0 / 红 row11）。
@@ -553,7 +555,7 @@
 | §5 翻棋（暗棋） | `rules::flip_0xff_fix_side` / `flip_flag_allowed_in_dark`（暗棋翻子语义：★ ROUND_40 任意暗子可翻、按暗藏色定归属） |
 | §5.1 明暗棋差异 | `ai::pst_mine_progress_drives_evaluation`（挖雷项仅暗棋）/ `rules::flip_flag_allowed_in_dark` |
 | §5.2 可翻分层 | `rules::flip_0xff_fix_side` / `flip_flag_allowed_in_dark` / `touch_select_dark_chess_first_flip` |
-| §5.3 开局初始化 | `gametest::flip_layout_all_unknown` / `ui::difficulty_flip_inits_dark_board` / `state::random_flip_layout_reproducible` / `state::random_flip_layout_differs_across_seeds` / `state::random_flip_layout_legal` / `state::dark_flip_first_reveals_preassigned_color` / `state::dark_can_flip_any_unrevealed`（明棋全揭示/红+0xc；★ ROUND_45e 暗棋随机布局：同种子可复现/异种子不同/50 子构成/行营空/翻出预分配色；★ ROUND_52d 续：**半区固定色**（蓝半区蓝子/红半区红子，rank 各自洗牌）+ **每方翻自己的子**（can_flip 限当前回合方半区；对方半区未翻子不可翻），替代旧"全盘随机子跨半区 + 任意未翻可翻"） |
+| §5.3 开局初始化 | `gametest::flip_layout_all_unknown` / `ui::difficulty_flip_inits_dark_board` / `state::random_flip_layout_reproducible` / `state::random_flip_layout_differs_across_seeds` / `state::random_flip_layout_legal` / `state::dark_flip_first_reveals_preassigned_color` / `state::dark_can_flip_any_unrevealed`（明棋全揭示/红+0xc；★ ROUND_45e 暗棋随机布局：同种子可复现/异种子不同/50 子构成/行营空/翻出预分配色；★ ROUND_57 回退：**全盘随机子跨半区 + 任意未翻可翻 + 首翻定色**（原版，替代 ROUND_52d 续"半区固定色 + 每方翻自己的子"——后者非原版且让 AI 翻不到敌雷/旗智残）） |
 | §5.4 布局限制 | `rules::layout_restrictions_follow_original_text`（炸弹/地雷/军旗三条） |
 | §6 悔棋 | `state::undo_roundtrip` / `save::undo_replay_cursor_sync` |
 | §7 复盘 | `save::replay_rewind_mingqi` / `dark_game_replay_with_flip_step` / `real_move_sequence_record_rewind` |

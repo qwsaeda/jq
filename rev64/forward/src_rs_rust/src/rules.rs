@@ -721,18 +721,11 @@ pub fn can_flip(st: &State, idx: usize) -> bool {
     if c.is_empty() || c.revealed {
         return false;
     }
-    // ★ ROUND_52d（用户"只有一方翻棋"）：翻棋限**当前回合方半区**——ruleflip「轮流翻棋，
-    //   每方翻自己的子」。旧实现无条件 true（任意子可翻含对方半区）→ 玩家翻对方半区子 =
-    //   帮对方翻子（视觉"只有一方翻棋"）。半区固定色（random_flip_layout 蓝半区蓝子/红半区
-    //   红子）下，翻自己半区必翻自己色。idx<30 = device row0-5 = 蓝半区；idx>=30 = 红半区。
-    let half = if idx < N_CELLS / 2 { crate::state::SIDE_BLUE } else { crate::state::SIDE_RED };
-    if half != st.turn {
-        return false;
-    }
     // ★ ROUND_40（用户裁决「暗棋只有翻棋后才有业务」+ 贴 ruleflip 原文）：
-    //   **任意暗子可翻**（含首手），不按 side 过滤——首翻前所有子 side=UNKNOWN，
-    //   本就没有己方/敌方概念（零业务）。翻出子按**暗藏色**（半区固定）定 side：
-    //   暗藏色不随翻子方改变 → 两半区各恰 1 司令，任方不可能两司令。
+    //   **任意暗子可翻**（含首手），不按 side 过滤——首翻前所有子 side=预分配色
+    //   （ROUND_45e 全盘随机，非半区），本就没有己方/敌方概念（零业务靠 revealed）。
+    //   ★ ROUND_57 更正：翻出子按**预分配色**（全盘随机布局 side 预置）定 side——
+    //   不随翻子方改变，暗藏色不按半区（跨半区可翻，见 dark_random_board_first_flip_assigns_side）。
     true
 }
 
@@ -747,9 +740,10 @@ pub fn flip(st: &mut State, idx: usize) -> Option<crate::state::Ev> {
     if !can_flip(st, idx) {
         return None;
     }
-    // ★ ROUND_40：暗藏色按半区固定（未翻子不可移动，位置即原始半区）
+    // ★ ROUND_40：暗藏色=预分配色（ROUND_45e 全盘随机布局 side 预置；★ ROUND_57 更正：
+    //   非半区固定——ROUND_52d 续半区固定已回退，原版=全盘随机+首翻定色）。
     // ★ ROUND_45e（用户裁决"暗棋随机"）：未翻子 side 已有**预分配色**（random_flip_layout）
-    //   则直接 reveal（颜色预分配，不靠半区）；兼容旧测试布局（side=UNKNOWN → 半区固定色）。
+    //   则直接 reveal（颜色预分配，不靠半区）；兼容旧测试布局（side=UNKNOWN → 半区隐含色）。
     let hidden = if st.cells[idx].side == SIDE_UNKNOWN {
         crate::state::State::hidden_side_of(idx)
     } else {
@@ -785,16 +779,14 @@ pub fn side_stalemated(st: &State, side: Side) -> bool {
     //   脏档（MODE_LAY+未翻子）不能把未翻子算"还能翻"→ 否则 can_flip/can_sel/can_move 全 false
     //   却 stalemated=false = softlock。明棋正常无未翻子，此门只影响脏档。
     let can_flip_mode = st.mode == crate::state::MODE_FLIP;
-    for c in st.cells.iter().enumerate() {
-        // ★ ROUND_52d（用户"只有一方翻棋"）：困毙"可翻"集合限**该方半区**——半区固定色下
-        //   每方只翻自己半区子，某方半区无未翻子才真困毙（旧任意未翻→未困毙，跨半区子误判
-        //   为己方可翻）。can_flip 同口径（半区色 == 行动方）。
+    for c in st.cells.iter() {
+        // ★ ROUND_45e：随机布局未翻子 side 有预分配色 → 未翻即可翻（can_flip 任意未翻，
+        //   ROUND_40 已推翻"只翻己方"），零业务靠 revealed（不靠 side==0xFF）。
         if can_flip_mode
-            && !c.1.is_empty()
-            && !c.1.revealed
-            && (if c.0 < N_CELLS / 2 { crate::state::SIDE_BLUE } else { crate::state::SIDE_RED }) == side
+            && !c.is_empty()
+            && !c.revealed
         {
-            return false; // 暗棋该方半区有未翻子可翻 → 未困毙
+            return false; // 暗棋未翻己方/未定色子可翻 → 未困毙
         }
     }
     // 还有可动子（忽略回合扫描）→ 未困毙
@@ -1226,56 +1218,14 @@ fn base_gate_does_not_peek_hidden_rank() {
         assert_eq!(s.turn, SIDE_RED, "翻棋切回合");
     }
 
-    // ★ ROUND_52d 续（用户"只有一方翻棋"实锤）：暗棋**每方翻自己的子**——翻棋限当前回合方
-    //   半区 + 布局半区固定色。旧实现：random_flip_layout 全盘洗牌（色随机跨半区）+ can_flip
-    //   无条件 true（任意子可翻含对方半区）→ 玩家翻自己半区翻出对方色 = 帮对方翻子（视觉
-    //   "只有一方翻棋"），违背 ruleflip「轮流翻棋每方翻自己的子」。
-    //   突变实验（判据真假唯一客观口径）：删 can_flip 半区限制 → 本测试 FAIL（③④）；
-    //   回退 random_flip_layout 全盘洗牌 → 本测试 FAIL（①）。
-    #[test]
-    fn flip_restricted_to_own_half_each_side() {
-        use crate::state::{SIDE_RED, SIDE_BLUE};
-        // ① 布局半区固定色：蓝半区（cell0-29）全蓝子、红半区（cell30-59）全红子
-        let st = State::random_flip_layout(7);
-        for (i, c) in st.cells.iter().enumerate() {
-            if c.is_empty() { continue; }
-            let expect = if i < N_CELLS / 2 { SIDE_BLUE } else { SIDE_RED };
-            assert_eq!(c.side, expect, "半区固定色违反：cell{} 应 {:?} 实 {:?}", i, expect, c.side);
-            assert!(!c.revealed, "布局期子应全未翻");
-        }
-        // ② 蓝方回合：仅蓝半区可翻
-        let mut s = State::random_flip_layout(7);
-        s.stage = Stage::Play;
-        s.turn = SIDE_BLUE;
-        assert!(can_flip(&s, 25), "蓝方回合蓝半区暗子可翻");
-        assert!(!can_flip(&s, 35), "蓝方回合红半区暗子不可翻（每方翻自己的子）");
-        // ③ 红方回合：仅红半区可翻
-        s.turn = SIDE_RED;
-        assert!(!can_flip(&s, 25), "红方回合蓝半区暗子不可翻");
-        assert!(can_flip(&s, 35), "红方回合红半区暗子可翻");
-        // ④ 困毙"可翻"集合限半区：蓝方半区无未翻子 + 无可动子（仅地雷）→ 困毙；
-        //   红方半区有未翻子 → 红方仍可翻（未困毙）。旧实现把红半区未翻子也算蓝方可翻 →
-        //   蓝方永困毙不了（bug）。
-        let mut t = State::new();
-        t.mode = MODE_FLIP;
-        t.cfg = [1, 1, 1, 1, 1];
-        t.stage = Stage::Play;
-        t.turn = SIDE_BLUE;
-        t.winner = Winner::None;
-        t.cells[0] = Cell { rank: RANK_MINE, side: SIDE_BLUE, revealed: true }; // 蓝方仅不可动地雷
-        t.cells[30] = Cell { rank: Rank(9), side: SIDE_RED, revealed: false }; // 红方未翻子
-        assert!(side_stalemated(&t, SIDE_BLUE), "蓝半区无未翻子 + 蓝方无可动 → 蓝方困毙");
-        assert!(!side_stalemated(&t, SIDE_RED), "红半区仍有未翻子 → 红方未困毙");
-    }
-
     // ★ ROUND_40：首翻前 AI 不介入（无阵营业务）→ 首翻后动态 ai_side 介入 → 轮转退出
     #[test]
     fn ai_reply_gate_follows_first_flip_dynamic_side() {
         let mut s = crate::gametest::make_flip_layout();
         assert!(!crate::ai::ai_enabled(&s, true), "首翻前 ai_side=UNKNOWN → AI 不介入");
-        assert!(flip(&mut s, 24).is_some(), "首手翻蓝半区 → 先手蓝、AI 红（ROUND_52d 续限半区）");
+        assert!(flip(&mut s, 35).is_some(), "首手翻红半区 → 先手红、AI 蓝");
         assert!(crate::ai::ai_enabled(&s, true), "首翻后 turn=ai_side → AI 应介入");
-        assert!(flip(&mut s, 35).is_some(), "AI 翻红半区");
+        assert!(flip(&mut s, 24).is_some(), "AI 翻蓝半区");
         assert!(!crate::ai::ai_enabled(&s, true), "回到玩家回合 → AI 不介入");
     }
 
@@ -1447,10 +1397,9 @@ fn base_gate_does_not_peek_hidden_rank() {
     #[test]
     fn unflipped_piece_zero_business_only_flip() {
         let mut s = crate::gametest::make_flip_layout();
-        // 找一个已翻/未翻相邻对：先翻 cell24（蓝半区，turn=BLUE 首翻），AI 红方再翻 cell35，
-        //   造出已翻子（ROUND_52d 续：翻棋限当前回合方半区）
-        assert!(flip(&mut s, 24).is_some());
+        // 找一个已翻/未翻相邻对：先翻 cell35（红半区司令），AI 蓝方再翻 cell24，造出已翻子
         assert!(flip(&mut s, 35).is_some());
+        assert!(flip(&mut s, 24).is_some());
         // 找一个蓝半区未翻子（零业务）与一个蓝方**非大本营**已翻子相邻
         let mut unflipped = None;
         let mut revealed_blue = None;
@@ -1529,17 +1478,16 @@ fn base_gate_does_not_peek_hidden_rank() {
         assert!(s.cells.iter().filter(|c| !c.is_empty()).all(|c| c.side == SIDE_UNKNOWN && !c.revealed),
                 "翻棋前所有子 UNKNOWN 未翻（无业务）");
         assert!(!can_move(&s, 24, 25), "未翻子不可走（无业务）");
-        // ② 首翻**蓝半区**司令 cell24 → 先手=蓝、AI=红（贴"翻出第一个棋子定色"；
-        //   ROUND_52d 续：首翻限当前回合方半区，故翻蓝半区非任意）
-        assert_eq!(rank_of(&s.cells[24]), Rank(1), "cell24 蓝区司令");
-        assert!(flip(&mut s, 24).is_some(), "首手可翻己方半区暗子（蓝半区）");
-        assert_eq!(s.cells[24].side, SIDE_BLUE, "翻出按暗藏色定蓝");
-        assert_eq!(s.ai_side, SIDE_RED, "先手翻蓝 → AI 持反色红");
-        assert_eq!(s.turn, SIDE_RED, "切 AI 方");
-        // ③ AI 翻红半区司令 cell35 → 两司令分属双方（不回退"两个司令"bug）
+        // ② 首翻**红半区**司令 cell35 → 先手=红、AI=蓝（贴"翻出第一个棋子定色"）
         assert_eq!(rank_of(&s.cells[35]), Rank(1), "cell35 红区司令");
-        assert!(flip(&mut s, 35).is_some(), "AI 可翻红半区司令");
-        assert_eq!(s.cells[35].side, SIDE_RED);
+        assert!(flip(&mut s, 35).is_some(), "首手可翻任意暗子（含红半区）");
+        assert_eq!(s.cells[35].side, SIDE_RED, "翻出按暗藏色定红");
+        assert_eq!(s.ai_side, SIDE_BLUE, "先手翻红 → AI 持反色蓝");
+        assert_eq!(s.turn, SIDE_BLUE, "切 AI 方");
+        // ③ AI 翻蓝半区司令 cell24 → 两司令分属双方（不回退"两个司令"bug）
+        assert_eq!(rank_of(&s.cells[24]), Rank(1), "cell24 蓝区司令");
+        assert!(flip(&mut s, 24).is_some(), "AI 可翻蓝半区司令");
+        assert_eq!(s.cells[24].side, SIDE_BLUE);
         assert_ne!(s.cells[24].side, s.cells[35].side, "两司令必分属双方");
     }
 

@@ -2257,8 +2257,8 @@ fn gen_flips(st: &State) -> Vec<Move> {
         //   半边的格，敌方格永不是候选**。ROUND_45e 起布局全盘随机（side 预分配），
         //   该过滤使 AI ①永远翻不出敌方弱子（诊断实锤：敌方弱子 0%）②永远找不到敌方
         //   雷/旗 → **暗棋胜棋通道（挖满 3 雷 + 扛旗）AI 根本走不通**。
-        //   规则侧 `can_flip` 与 UI ① 分支统一为**半区限制**（ROUND_52d 续：每方翻自己的子，
-        //   半区固定色布局）→ AI 候选与之一致：**走 can_flip 单一真值**（无独立 side 过滤）。
+        //   规则侧 `can_flip` 与 UI ① 分支都允许翻**任意**暗子（ruleflip「轮流翻棋」）
+        //   → AI 候选必须与之一致：**走 can_flip 单一真值**（无独立 side 过滤）。
         if rules::can_flip(st, i) {
             out.push(Move { from: i, to: i, is_flip: true });
         }

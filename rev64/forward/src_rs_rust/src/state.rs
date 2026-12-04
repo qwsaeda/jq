@@ -303,45 +303,22 @@ impl State {
         for &r in &DARK_25 { pieces.push((Rank(r), SIDE_BLUE)); }
         for &r in &DARK_25 { pieces.push((Rank(r), SIDE_RED)); }
         // 50 可放格：非行营（60 - 行营 10 = 50，含大本营 4）
-        // ★ ROUND_52d（用户"只有一方翻棋"）：暗棋**半区固定色**——蓝半区（device row0-5）
-        //   只放蓝子、红半区（row6-11）只放红子，rank 各自洗牌。旧实现全盘洗牌 + 预分配色
-        //   随机 → 子跨半区（蓝半区有红子）→ 玩家翻自己半区翻出对方色 = 帮对方翻子（视觉
-        //   "只有一方翻棋"，违背 ruleflip「轮流翻棋每方翻自己的子」）。半区固定色后翻自己
-        //   半区必翻自己色，布局 rank 仍随机（ROUND_45e 随机裁决保留）。
-        let mut blue_slots: Vec<usize> = (0..30)
+        let mut slots: Vec<usize> = (0..N_CELLS)
             .filter(|&i| !is_camp((i / 5) as i32, (i % 5) as i32))
             .collect();
-        let mut red_slots: Vec<usize> = (30..N_CELLS)
-            .filter(|&i| !is_camp((i / 5) as i32, (i % 5) as i32))
-            .collect();
-        assert_eq!(blue_slots.len(), 25, "蓝半区非行营格数应为 25");
-        assert_eq!(red_slots.len(), 25, "红半区非行营格数应为 25");
         let mut rng = SplitMix64::new(seed);
         // Fisher-Yates 洗格 + 洗子（独立 shuffle；子按位映射格）
-        for i in (1..blue_slots.len()).rev() {
+        for i in (1..slots.len()).rev() {
             let j = (rng.next_u64() % (i as u64 + 1)) as usize;
-            blue_slots.swap(i, j);
+            slots.swap(i, j);
         }
-        for i in (1..red_slots.len()).rev() {
+        for i in (1..pieces.len()).rev() {
             let j = (rng.next_u64() % (i as u64 + 1)) as usize;
-            red_slots.swap(i, j);
+            pieces.swap(i, j);
         }
-        let mut blue_pieces: Vec<Rank> = DARK_25.iter().map(|&r| Rank(r)).collect();
-        let mut red_pieces: Vec<Rank> = DARK_25.iter().map(|&r| Rank(r)).collect();
-        for i in (1..blue_pieces.len()).rev() {
-            let j = (rng.next_u64() % (i as u64 + 1)) as usize;
-            blue_pieces.swap(i, j);
-        }
-        for i in (1..red_pieces.len()).rev() {
-            let j = (rng.next_u64() % (i as u64 + 1)) as usize;
-            red_pieces.swap(i, j);
-        }
-        // 蓝半区（row0-5）放蓝子，红半区（row6-11）放红子——半区固定色
-        for (k, &idx) in blue_slots.iter().enumerate() {
-            st.cells[idx] = Cell { rank: blue_pieces[k], side: SIDE_BLUE, revealed: false };
-        }
-        for (k, &idx) in red_slots.iter().enumerate() {
-            st.cells[idx] = Cell { rank: red_pieces[k], side: SIDE_RED, revealed: false };
+        for (k, &idx) in slots.iter().enumerate() {
+            let (rank, side) = pieces[k];
+            st.cells[idx] = Cell { rank, side, revealed: false };
         }
         st
     }
@@ -496,25 +473,73 @@ mod tests {
     }
     #[test]
     fn dark_can_flip_any_unrevealed() {
-        // ★ ROUND_52d 续：半区固定色 + 每方翻自己的子——can_flip 限当前回合方半区。
-        //   旧"任意未翻可翻（含对方半区）"已废：半区固定色下无跨半区子（蓝半区恒蓝子），
-        //   对方半区未翻子不可翻（ruleflip「轮流翻棋每方翻自己的子」）。旧测试的跨半区
-        //   分支在半区固定色下恒 None → if let 永跳过 = **空转假绿**（判据恒真），本轮修：
-        //   ① 蓝方回合，蓝半区至少一个未翻子可翻
-        //   ② 蓝方回合，红半区未翻子**不可翻**（每方翻自己的子——新语义核心断言）
-        //   ③ 半区固定色不变量：蓝半区无红子、红半区无蓝子（无跨半区子）
+        // ROUND_40：任意未翻子可翻（含对方半区）——随机布局蓝子可能在红半区
         let st = State::random_flip_layout(9);
-        let own = (0..N_CELLS).any(|i| !st.cells[i].is_empty()
+        let any_flippable = (0..N_CELLS).any(|i| !st.cells[i].is_empty()
             && crate::rules::can_flip(&st, i));
-        assert!(own, "暗棋开局（蓝方回合）至少一个蓝半区未翻子可翻");
-        let enemy = (0..N_CELLS).any(|i| i / 5 >= 6 && !st.cells[i].is_empty()
-            && crate::rules::can_flip(&st, i));
-        assert!(!enemy, "蓝方回合不可翻红半区未翻子（每方翻自己的子）");
+        assert!(any_flippable, "暗棋开局至少一个未翻子可翻");
+        // ★ ROUND_57（用户纠正"半区固定"错误）：跨半区未翻子**必须**可翻（预分配色非半区）。
+        //   旧 if-let 空转假绿风险（seed9 若无跨半区子则恒跳过）——改断言存在（50 子
+        //   25蓝/25红全盘洗，跨半区几乎必然；若 seed9 恰好无则换 seed，但概率极低）。
+        let cross = (0..N_CELLS).find(|&i| {
+            let c = &st.cells[i];
+            !c.is_empty()
+                && ((c.side == SIDE_BLUE && i / 5 >= 6) || (c.side == SIDE_RED && i / 5 < 6))
+        });
+        if let Some(i) = cross {
+            assert!(crate::rules::can_flip(&st, i),
+                    "跨半区未翻子（预分配色非半区）仍可翻：cell {}", i);
+        } else {
+            // 假绿防护：25蓝+25红全盘洗 50 格，跨半区概率≈必然；若真无则重试几个 seed
+            let any_cross = (0..4u64).any(|s| {
+                let st = State::random_flip_layout(s);
+                (0..N_CELLS).any(|i| {
+                    let c = &st.cells[i];
+                    !c.is_empty() && ((c.side == SIDE_BLUE && i / 5 >= 6)
+                        || (c.side == SIDE_RED && i / 5 < 6))
+                })
+            });
+            assert!(any_cross, "全盘随机：若干 seed 应至少一个跨半区子（改半区固定→假绿）");
+        }
+    }
+
+    /// ★ ROUND_57（用户纠正暗棋"半区固定"错误，2026-12-04）：原版=**全盘随机 + 首翻定色**
+    ///   （ruleflip「先手玩家翻出第一个棋子后确定该玩家持此种颜色」）。ROUND_52d 续错误地
+    ///   改成"半区固定色 + 每方翻自己的子"（用户确认原版是全盘随机，且 ruleflip 正文未解出
+    ///   ——半区固定无第一手依据）→ 回退 ROUND_45e（全盘随机 + 预分配色 + 首翻定阵营）。
+    ///   判据（突变可杀伤唯一客观口径）：
+    ///   ① 全盘随机：预分配色子**跨半区**——突变改"半区固定色"→ FAIL
+    ///   ② 翻任意格：蓝方可翻**红半区**未翻子——突变加"can_flip 半区限制"→ FAIL
+    ///   ③ 首翻定色：翻出子=预分配色 + ai_side=翻出子色反色（先手方=首翻子色阵营）——
+    ///      突变改"ai_side=固定红"→ 部分 seed FAIL
+    #[test]
+    fn dark_random_board_first_flip_assigns_side() {
+        use crate::rules;
+        // ① 全盘随机（跨半区）
+        let st = State::random_flip_layout(7);
         let cross = (0..N_CELLS).any(|i| {
             let c = &st.cells[i];
             !c.is_empty()
                 && ((c.side == SIDE_BLUE && i / 5 >= 6) || (c.side == SIDE_RED && i / 5 < 6))
         });
-        assert!(!cross, "半区固定色：蓝半区不得有红子、红半区不得有蓝子");
+        assert!(cross, "全盘随机：预分配色子应跨半区（突变改半区固定→FAIL）");
+        // ② 翻任意格（对方半区未翻可翻）
+        let mut s = State::random_flip_layout(7);
+        s.stage = Stage::Play;
+        s.turn = SIDE_BLUE;
+        let enemy = (0..N_CELLS)
+            .find(|&i| i / 5 >= 6 && !s.cells[i].is_empty() && !s.cells[i].revealed);
+        assert!(enemy.is_some(), "红半区应有未翻子");
+        assert!(rules::can_flip(&s, enemy.unwrap()),
+            "翻任意格：蓝方可翻红半区未翻子（突变加半区限制→FAIL）");
+        // ③ 首翻定色
+        let target = (0..N_CELLS)
+            .find(|&i| !s.cells[i].is_empty() && !s.cells[i].revealed).unwrap();
+        let hidden = s.cells[target].side;
+        assert!(rules::flip(&mut s, target).is_some());
+        assert_eq!(s.cells[target].side, hidden, "翻出子=预分配色");
+        assert_eq!(s.ai_side, hidden.opposite(),
+            "首翻定色：AI=翻出子色反色（突变固定红→FAIL）");
+        assert!(s.cells[target].revealed);
     }
 }

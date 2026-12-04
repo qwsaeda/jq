@@ -77,15 +77,12 @@ fn probe_flip_no_content_bias() {
     let enemy_rate = 100.0 * enemy_any as f64 / total as f64;
     assert!(
         own_rate <= 30.0,
-        "AI 翻牌仍偏自家强子 {:.1}%（>30% 红线；随机基线 16% 蓝半区 4/25）→ peek 未消除",
+        "AI 翻牌仍偏自家强子 {:.1}%（>30% 红线；随机基线 8%）→ peek 未消除",
         own_rate
     );
-    // ★ ROUND_52d 续（用户"只有一方翻棋"）：翻棋限当前回合方半区 → AI（蓝）只能翻蓝半区
-    //   （自己色），**不允许**翻敌方格（那是帮敌方翻子）。旧 D2"AI 必须能翻敌方格"断言
-    //   已随半区语义废止——现在正确不变式 = AI 只翻己方格（enemy_rate ≈ 0）。
     assert!(
-        enemy_rate <= 1.0,
-        "AI 翻到了敌方格 {:.1}%（>1%）→ 翻牌候选未限半区（D2 语义回退）",
+        enemy_rate >= 20.0,
+        "AI 翻牌几乎只翻己方格 {:.1}%（<20%）→ 候选 side 过滤未去除（D2 回退）",
         enemy_rate
     );
 }
@@ -109,29 +106,24 @@ fn probe_flip_can_target_enemy_cells_only() {
 }
 
 /// ★ 判据③（战术倾向）：**火力覆盖差**启发式——优先翻【与己方能吃子相邻】的格
-///   （己方半区格，翻出己方子，邻接己方排长形成推进阵型），而不是同位置分但无火力覆盖的格。
-///   (6,0) 与 (6,4) 的位置基础分相同（同 row、同边缘列），唯一差异 = (6,0) 邻接己方排长。
-///   ★ ROUND_52d 续（用户"只有一方翻棋"）：翻棋限当前回合方半区 → AI=红 翻红半区（row6-11）
-///   己方暗子（旧构造用蓝半区敌方格，已废）。火力覆盖语义随半区定色：翻出己方子邻接己方
-///   排长 = 推进/防守连接（my_fire），非旧"吃翻出敌弱子"。
-///   ★ 排长须放**非行营**格（(9,1) 是行营 is_camp(9,1)=true → is_road_step 允许斜线一步逃逸，
-///   排长能斜走对角 → 测试构造失效）；(6,1) 非行营，正交四邻（5,1/7,1/6,0/6,2）封死即可。
+///   （若翻出敌方弱子即可被吃），而不是同位置分但无火力覆盖的格。
+///   (3,0) 与 (3,4) 的位置基础分相同（同 row、同边缘列），唯一差异 = (3,0) 邻接己方排长。
 #[test]
 fn probe_flip_prefers_own_firepower_coverage() {
     let mut st = State::new();
     clear(&mut st);
-    put(&mut st, 6, 1, 8, SIDE_RED, true); // 己方排长（已翻，非行营）→ 火力覆盖 (6,0)
+    put(&mut st, 3, 1, 8, SIDE_RED, true); // 己方排长（已翻）→ 火力覆盖 (3,0)
     // 用己方地雷封死排长去路（旗/雷不可动 + 己方子挡路）→ AI 无走子可走，必须翻牌
-    put(&mut st, 5, 1, 11, SIDE_RED, true);
-    put(&mut st, 7, 1, 11, SIDE_RED, true);
-    put(&mut st, 6, 2, 11, SIDE_RED, true);
-    put(&mut st, 6, 0, 9, SIDE_RED, false); // 己方半区暗子，有火力覆盖
-    put(&mut st, 6, 4, 9, SIDE_RED, false); // 己方半区暗子，无火力覆盖（位置分相同）
+    put(&mut st, 2, 1, 11, SIDE_RED, true);
+    put(&mut st, 4, 1, 11, SIDE_RED, true);
+    put(&mut st, 3, 2, 11, SIDE_RED, true);
+    put(&mut st, 3, 0, 9, SIDE_BLUE, false); // 敌方暗子，有火力覆盖
+    put(&mut st, 3, 4, 9, SIDE_BLUE, false); // 敌方暗子，无火力覆盖（位置分相同）
     let mv = ai_pick(&st, 3).expect("AI 应有翻牌候选");
     assert!(mv.is_flip, "无可走子时应翻棋，实际 {:?}", mv);
     assert_eq!(
         mv.from,
-        cell_index(6, 0),
+        cell_index(3, 0),
         "应优先翻与己方能吃子相邻的格（火力覆盖差启发式）"
     );
 }
