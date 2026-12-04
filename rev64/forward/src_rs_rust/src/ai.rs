@@ -1156,7 +1156,29 @@ fn negamax(
             continue;
         }
         searched += 1;
-        let score = -negamax(&child, depth - 1, -b, -a, budget, poisoned, tt);
+        // ★ ROUND_56（用户"AI算法垃圾，现代社会应更强"）：现代剪枝 PVS + LMR——
+        //   有效加深（降 branching，同时间/预算搜更深）。这是把 depth4 硬限制推高的关键。
+        //   安全：LMR 减层后若 score>alpha 必重搜全层（不漏）；PVS null-window 后若
+        //   a<score<b 重搜全窗口（不漏）。军棋 MVV-LVA 排序下 late quiet moves 大概率差，
+        //   减层省预算（净收益：减层省 >> 重搜用）。
+        let is_capture = !mv.is_flip && !child.cells[mv.to].is_empty() && child.cells[mv.to].revealed;
+        let reduction = if searched > 3 && depth >= 3 && !is_capture { 1 } else { 0 };
+        let d = depth - 1 - reduction;
+        let mut score;
+        if searched == 1 {
+            // 首着：全窗口（PVS 主变）
+            score = -negamax(&child, d, -b, -a, budget, poisoned, tt);
+        } else {
+            // 后续着：null-window 试探（PVS）
+            score = -negamax(&child, d, -a - 1, -a, budget, poisoned, tt);
+            if score > a && score < b {
+                score = -negamax(&child, d, -b, -a, budget, poisoned, tt); // 重搜全窗口
+            }
+        }
+        if reduction > 0 && score > a {
+            // LMR 减层后 > alpha：重搜全层验证（不漏好着）
+            score = -negamax(&child, depth - 1, -b, -a, budget, poisoned, tt);
+        }
         if *poisoned {
             break; // 预算耗尽：用已完成部分结果（fail-soft），不再叠加不可靠分值
         }
