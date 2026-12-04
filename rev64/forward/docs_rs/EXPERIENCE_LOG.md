@@ -40,6 +40,24 @@ emu 负载噪声非代码回归（git diff 证实改动仅游戏逻辑，未触�
 **测试**：215 lib + 集成全绿（含新增突变判据）；clippy 0 警；android 交叉编译 0 错 0 警；
 arm64 so 14 符号。
 
+## D4 渲染/GL 域审计（2026-12-04，ROUND_52d 续后续子项）
+
+**闭环事实**：D4 判据（GL 状态泄漏/顶点索引/0x502/viewport/NDC/纹理行对齐/shader 生命周期/
+跨线程 context）审计——**Rust 交付（src_rs_rust）渲染为 wgpu 后端**，C-GL 专用判据（0x502
+误 skip/GL 状态泄漏/gl_bridge）不适用；对 Rust wgpu 路径做**同构判据**（对齐/生命周期/NDC/
+线程）扫查，**无新缺陷**：
+- **纹理行对齐**：`gpu.rs` bpr = `((w*4+255)/256)*256`（256 对齐，wgpu COPY_BYTES_PER_ROW_ALIGNMENT
+  满足）；padded 缓冲 = bpr*h 且逐行拷 w*4 在界内。
+- **readback 缓冲**：rb_bytes = bpr*h，copy_texture_to_buffer 读 bpr/h 匹配（无越界）。
+- **NDC 映射**：`ndc(x,y)=[x/w*2-1, 1-y/h*2]`（y-down 屏 → y-up NDC）正确；vertex 布局
+  （pos f32x2 @0 / uv f32x2 @8 / tint f32x4 @16，stride 32）一致。
+- **shader/pipeline 生命周期**：init 一次性创建（非每帧重建泄漏）；vbuf/offscreen 仅
+  容量/尺寸变化时重建（grow-on-demand，非泄漏）。
+- **跨线程 context**：GpuRenderer::init + render_frame 均在 wgpu_thread 同一 spawn 线程
+  （jni.rs:149 唯一渲染链 = wgpu_thread::run → GpuRenderer），无跨线程 device/queue 违规。
+- 该路径已历 ROUND_51b/c/d/e 审计（readback 复用/脏帧跳过/blit 快速路径），设备实证
+  渲染正常（e2e 截图非黑 + G0-G7 PASS）。
+
 ## D3 文档一致性域审计（2026-12-04，ROUND_52d 续后续子项）
 
 **闭环事实**：D3 判据（路由声称/跨文档数值/SPEC 条款 vs 代码/死链/日期过期）扫查结果——
