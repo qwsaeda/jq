@@ -1368,6 +1368,12 @@ fn evaluate(st: &State) -> i32 {
             * (mine_progress(st, me) - mine_progress(st, opp));
         // ★ ROUND_49：暗棋胜机（工兵保存）——见 worker_win_pressure。
         s += worker_win_pressure(st, me);
+        // ★ ROUND_53（2026-12-04）挖雷驱动移入暗棋块：旧式在块外（明棋也计）——
+        //   明棋任何子可扛旗，不需要挖雷，dig_pressure 对明棋是纯噪声（ROUND_34 意图
+        //   即"仅 mode==FLIP 计此项"，历史遗漏移出）。暗棋唯一胜法=挖 3 雷+扛旗，
+        //   工兵接近敌雷是战略优先，DIG_K 提高至 12（最近工兵→敌雷每格 12 分，
+        //   压过保存工兵 70/个 与推进 2/格）。
+        s += DIG_K * dig_pressure(st, me);
     }
     // ★ ROUND_52（P0）：扛旗威胁**两模式通用**（明棋任何子可扛 / 暗棋工兵+挖雷后扛）——
     //   `flag_threat_of` 内部按 `is_flip_rule` 分流。旧代码只在 FLIP+cfg4 块内调用
@@ -1382,8 +1388,6 @@ fn evaluate(st: &State) -> i32 {
     // ★ ROUND_48：接敌压力（hunting）——随机布局下半区位置项失效，AI 的子会原地打转；
     //   本项让 AI 主动朝最近的已知敌子/敌旗靠拢（见 `hunting_pressure` 依据注释）。
     s += HUNT_K * hunting_pressure(st, me);
-    // ★ ROUND_48：工兵挖雷通路压力（暗棋唯一现实胜法：挖满 3 雷 + 扛旗）。
-    s += DIG_K * dig_pressure(st, me);
     s
 }
 
@@ -1618,7 +1622,7 @@ fn root_draw_bonus(st: &State, mv: &Move) -> i32 {
 ///   已挖满 3 雷时目标改为敌方军旗（扛旗）。
 ///   ★ P5 审计补强（2026-12-03）：**设计参数（原文未定义）**——无原版出处，
 ///   值由 ROUND_51 实测回归确定（SDD_WORKFLOW §2.5 禁伪称原版依据）。
-const DIG_K: i32 = 6;
+const DIG_K: i32 = 12;
 
 /// 我方工兵到挖雷/扛旗目标的平均距离（无工兵 → 视为很远 = 无挖雷通路）
 fn dig_pressure(st: &State, me: crate::state::Side) -> i32 {
@@ -1644,39 +1648,34 @@ fn dig_pressure(st: &State, me: crate::state::Side) -> i32 {
     if targets.is_empty() {
         return 0;
     }
-    let avg = |side: crate::state::Side| -> (i32, usize) {
-        let mut sum = 0i32;
-        let mut n = 0usize;
-        for (i, c) in st.cells.iter().enumerate() {
-            if c.is_empty() || !c.revealed || c.side != side {
-                continue;
-            }
-            if rank_of(c).0 as i32 != RANK_WORKER.0 as i32 {
-                continue;
-            }
-            // ★ ROUND_52d：dig_pressure 度量一致性尝试（曼哈顿 → BFS）已**撤回**——
-            //   实测 BFS 有害（胜率 7→14，§2.8b），保留原曼哈顿。此处注释说明历史。
-            //   BFS 与 worker_bfs_dist 同口径但"一致非更好"，观察项见 AI_SDD §2.8b。
-            let (r, cc) = (crate::board::cell_row(i) as i32, crate::board::cell_col(i) as i32);
-            let d = targets
-                .iter()
-                .map(|&(r2, c2)| (r - r2).abs() + (cc - c2).abs())
-                .min()
-                .unwrap_or(HUNT_MAX_DIST);
-            sum += d;
-            n += 1;
+    // ★ ROUND_53（2026-12-04）挖雷驱动修复：旧式 `op_avg - my_avg` 是**相对竞速项**——
+    //   双方工兵都远离敌雷时 op_avg ≈ my_avg → 差 ≈ 0 → 无激励驱动工兵接近雷，
+    //   AI 从不挖雷（实测暗棋 5 局终局 mines_cleared 恒 0，工兵→雷距 5→9 远离）。
+    //   旧式也只用 `my_avg`（**所有**工兵平均）——多工兵时单兵接近被稀释。
+    //   改**最近工兵→最近敌雷**曼哈顿距离（单兵目标明确）：越近 → 分越高。
+    //   值域 [0, HUNT_MAX_DIST]，无工兵恒 0（不驱动）。暗棋唯一胜法=挖 3 雷+扛旗，
+    //   故工兵接近敌雷应是暗棋的战略优先（压过保存工兵/推进）。
+    let mut min_d = i32::MAX;
+    for i in 0..N_CELLS {
+        let c = &st.cells[i];
+        if c.is_empty() || !c.revealed || c.side != me {
+            continue;
         }
-        (sum, n)
-    };
-    let (my_sum, my_n) = avg(me);
-    let (op_sum, op_n) = avg(opp);
-    if my_n == 0 && op_n == 0 {
-        return 0;
+        if rank_of(c).0 as i32 != RANK_WORKER.0 as i32 {
+            continue;
+        }
+        let (r, cc) = (crate::board::cell_row(i) as i32, crate::board::cell_col(i) as i32);
+        let d = targets
+            .iter()
+            .map(|&(r2, c2)| (r - r2).abs() + (cc - c2).abs())
+            .min()
+            .unwrap_or(HUNT_MAX_DIST);
+        min_d = min_d.min(d);
     }
-    // 无工兵 = 无挖雷通路（距离按"很远"计）
-    let my_avg = if my_n > 0 { my_sum / my_n as i32 } else { HUNT_MAX_DIST * 2 };
-    let op_avg = if op_n > 0 { op_sum / op_n as i32 } else { HUNT_MAX_DIST * 2 };
-    op_avg - my_avg
+    if min_d == i32::MAX {
+        return 0; // 无工兵 = 无挖雷通路
+    }
+    (HUNT_MAX_DIST - min_d).max(0)
 }
 
 /// 已挖敌雷数（0-3；脏档负值钳 0、超 3 钳 3——save.rs 另有界校验）。
@@ -1864,7 +1863,7 @@ const DRAW_AVOID_BONUS_CAP: i32 = 160;
 ///   已被 ROUND_45e 全盘随机布局废止，替代项见 `hunting_pressure`。
 /// 每挖掉一枚敌雷的战略分：扛旗须先挖满 3 雷（rules.rs cfg4 门控），
 ///   挖雷是把"唯一赢棋通道"往前推的动作，须 > 一次低值吃子才不被浅评估压下。
-const MINE_CLEAR_BONUS: i32 = 90;
+const MINE_CLEAR_BONUS: i32 = 250;
 
 /// ★ ROUND_49（用户"AI 智商还是很低，没办法陪人玩"实锤）：**暗棋胜机项**。
 ///   原文（ruleflip）唯一胜法 = 「工兵挖3雷 + 工兵扛旗」。旧评估：

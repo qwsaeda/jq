@@ -193,6 +193,31 @@ rank9 工兵=12），样例含 `(9,1)` 工兵撞司令、`(4,1)` 连长撞司令
   撤回 BFS，保留曼哈顿（原实现）。观察项：挖雷导向精度与胜率**非单调**，参数/度量变更
   须以行为样本为准（P5-05 联动），不作"看起来更正确"的静态推断。
 
+### 2.8c 挖雷驱动修复（★ ROUND_53，2026-12-04 "AI 从不挖雷"根因实锤）
+
+- **问题**：暗棋 5 局终局 `mines_cleared` 恒 0（双方 0 雷）+ 工兵存活——AI 从不挖雷
+  （暗棋唯一胜法=工兵挖 3 雷+扛旗，mines_cleared=0 → 永不能吃旗 → 结构性必和）。
+- **根因 1**：`dig_pressure` 旧式 `op_avg - my_avg` 是**相对竞速项**——双方工兵都远离敌雷
+  时 op_avg ≈ my_avg → 差 ≈ 0 → 无激励驱动工兵接近雷；且用**所有工兵平均**（多工兵稀释）。
+  实测工兵→最近敌雷距 **5→9（远离）**。
+- **根因 2**：`MINE_CLEAR_BONUS=90`（挖雷进度）太低——工兵挖雷后**留位**（规则 line 638
+  工兵挖雷工兵存活），但挖雷后工兵在敌区雷位暴露，敌强子可吃（depth 看到"挖雷→工兵被吃"
+  →净亏），AI 不舍得工兵（`worker_win_pressure` 70/个保存激励压过挖雷净收益）。
+- **修复**（3 处，设计参数按 SDD_WORKFLOW §2.5 标注）：
+  - `dig_pressure` 重写：相对竞速 → **最近工兵→最近敌雷**曼哈顿绝对激励
+    `(HUNT_MAX_DIST - min_d).max(0)`（近→高分，无工兵恒 0，多工兵不再稀释）。
+  - `DIG_K` 6→12（最近工兵接近雷每格 12 分，压过保存工兵 70/个 + 推进 2/格）。
+  - `MINE_CLEAR_BONUS` 90→250（对齐 ai_score 挖雷=250：挖雷=唯一胜法，进度应显著）。
+  - `DIG_K*dig_pressure` **移入暗棋块**（`MODE_FLIP && cfg4`）：旧式在块外（明棋也计），
+    明棋任何子可扛旗不需要挖雷，dig_pressure 对明棋是纯噪声（ROUND_34 意图"仅暗棋计"，
+    历史遗漏移出，一并修正）。
+- **突变可杀伤**：`MINE_CLEAR_BONUS=0` → `engineer_digs_safe_mine` FAIL（AI 不挖）；
+  `DIG_K=0` 突变仍 PASS（挖雷动作由 MINE_CLEAR_BONUS 主导，dig_pressure 是接近辅助，
+  行为级）。测试锁定挖雷**进度价值**（核心胜法），可杀伤 ✓。
+- **行为验证**：工兵邻红半区安全雷 AI level3 挖雷（25→30）；加敌强子威胁工兵→AI 逃命
+  （正确：工兵被威胁逃命是理性，挖被威胁雷=送工兵）。30 局样本 **胜2 负0 和28** +
+  **送死=0** + 炸弹纪律保持（只吃强子）+ 营内率 60.3%（工兵执行挖雷胜法不入营=合理）。
+
 ## 3. 验收判据（★ 已达成，2026-12-02）
 
 1. **诊断场景**（`tests/ai_rules.rs`，7 项断言全 PASS）：
@@ -203,10 +228,11 @@ rank9 工兵=12），样例含 `(9,1)` 工兵撞司令、`(4,1)` 连长撞司令
    - E 被军长压制师长+空行营 → **逃命**（斜线脱离/进行营，不硬碰）；
    - F 炸弹+排长+空位（无营）→ **移开不撞排长**；
    - G 炸弹+师长 → 炸师长（rank≤3 值得）。
-2. **全量回归**：**267 测试全绿**（★ ROUND_52d 实测分解，`cargo test` 可复算；+1 ignored =
+2. **全量回归**：**283 测试全绿**（★ ROUND_53 实测，`cargo test` 可复算；+1 ignored =
    `ai_strength` 手动强度基线）：
-   197 lib + 20 ai_behavior_probe + 3 ai_flip_probe + 7 ai_intelligence + 7 ai_pick_decision_check
-   + 9 ai_rules + 1 ai_score_orig_bridge + 2 board_conservation + 9 move_anim + 8 rule_probe_bridge
+   215 lib + 20 ai_behavior_probe + 3 ai_flip_probe + 7 ai_intelligence + 7 ai_pick_decision_check
+   + 10 ai_rules（+**engineer_digs_safe_mine**，§2.8c）+ 1 ai_score_orig_bridge + 2 board_conservation
+   + 10 move_anim + 8 rule_probe_bridge
    + **1 ai_pick_flips_enemy_cell（P0 软锁，§2.7）** + **1 ai_pick_none_iff_rules_layer_no_move
    （软锁不变量，§2.7）** + **1 discipline_veto_reflects_both_rules（纪律否决，§2.8）**
    + **1 level4_plays_stronger_than_level3（好友区独立强度，R-12）**。
@@ -215,7 +241,8 @@ rank9 工兵=12），样例含 `(9,1)` 工兵撞司令、`(4,1)` 连长撞司令
    ROUND_52d = 265（lib 199：+classify_outcome 真值表、+resolve_anim_path 降级、
     +quiescence 终局 MATE、+flip 探索偏置判据、+step6 软锁判据、+软锁不变量判据）→
     ROUND_52d 纪律否决 = 266（lib 200：+discipline_veto 7 断言）→
-    ROUND_52d level4 = 267（lib 201：+level4_plays_stronger_than_level3）。
+    ROUND_52d level4 = 267（lib 201：+level4_plays_stronger_than_level3）→
+    ROUND_52d 续（半区固定色/门禁/统计清零）→ **ROUND_53 = 283**（+engineer_digs_safe_mine）。
    clippy `--all-targets -D warnings` 0 警。
 3. **强度/纪律**（`tests/ai_strength.rs`，`#[ignore]` 手动跑，~4 分钟 release）：
    - ★ **ROUND_52 基线重定位（2026-12-03）**：旧硬门禁 `wins >= 5` 是**胜率导向**，与"禁自杀"
@@ -227,7 +254,11 @@ rank9 工兵=12），样例含 `(9,1)` 工兵撞司令、`(4,1)` 连长撞司令
      炸弹吃子 21 次**全为强子 rank≤3**（弱子吃 0）✅；真暴露 7 次；营内率 **74.9%**（信息性）。
    - **送死率对比**（20 局取样，同源种子）：修复前 **48/435=11.0%**（rank7=11 / rank8=14 /
      rank9 工兵=12，样例含工兵撞司令、连长撞司令）→ 修复后 **0/418=0.0%** ✅。
-   - 历史时点：ROUND_51 = 5胜0负25和 / 营内率 68.3%；ROUND_51f 审计重测（旧记"6胜0负24和/
+   - **★ ROUND_53 实测**（release 30 局，挖雷驱动修复后）：胜 2 / 负 0 / 和 28（胜率同基线）；
+    **送死 0 次** ✅；炸弹吃子 1 次**全为强子 rank≤3**（弱子吃 0）✅；真暴露 2；营内率 **60.3%**
+    （信息性——工兵执行挖雷胜法不入营=合理）；行为改进=AI 从"从不挖雷"→"会挖安全雷"
+    （偶挖，到不了 3 雷，见 §4 诚实边界）。
+  - 历史时点：ROUND_51 = 5胜0负25和 / 营内率 68.3%；ROUND_51f 审计重测（旧记"6胜0负24和/
      75.7%"已随 `ROOT_CAMP_BONUS_IDLE` 60→3 失效）。
 4. **G0–G7 全流程 PASS**（含 G5 设备验收五判据）。
 
@@ -281,3 +312,11 @@ rank9 工兵=12），样例含 `(9,1)` 工兵撞司令、`(4,1)` 连长撞司令
   诚实边界：真机 400ms 硬阀——桌面 dense 局面 72852 节点 valve=false（未触发），真机 ARM
   转译更慢若撞阀则 poisoned 回退 level3 结果（**不更差**，安全）；不加深 depth5（真机
   400ms 退化风险，ROUND_36 已诚实登记）。
+- **★ ROUND_53 挖雷驱动诚实边界（2026-12-04）**：§2.8c 修复让 AI 从"从不挖雷"（暗棋 5 局
+  `mines_cleared` 恒 0）→"会挖安全雷"（偶挖，30 局样本 dig_total 3/5 局）。**胜率未升**（仍
+  2胜28和）——到不了 3 雷赢棋仍受 **depth4 硬限制**（看不到"挖雷→保工兵→再挖→扛旗"全程序列）
+  + 70 步判和（结构性），非新缺陷（见上方 ROUND_52d 和棋根因）。工兵被威胁时逃命=正确
+  （不送工兵）；AI 只挖**安全雷**（敌区纵深雷有威胁则保守）。挖雷进度是持久价值
+  （mines_cleared 不减），但工兵是唯一扛旗载体，AI 不能无脑牺牲工兵（挖完 3 雷须留 1 工兵
+  扛旗）——depth4 无法规划此序列。**不伪装"挖雷驱动=赢棋"**。
+

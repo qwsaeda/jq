@@ -12,7 +12,7 @@
 //!   R0 必胜 → R1 安全吃子 → R2 逃命（安全岛免疫）→ R3 炸弹纪律 → R4 先占营 → R5 胜法 → R6 推进。
 use junqi_rs::ai::ai_pick;
 use junqi_rs::board::is_camp;
-use junqi_rs::state::{Cell, Rank, Side, State, MODE_LAY, SIDE_BLUE, SIDE_RED};
+use junqi_rs::state::{Cell, Rank, Side, State, MODE_FLIP, MODE_LAY, SIDE_BLUE, SIDE_RED};
 
 fn mk(side: Side, rank: u8, cell: usize, st: &mut State) {
     st.cells[cell] = Cell { rank: Rank(rank), side, revealed: true };
@@ -167,6 +167,25 @@ fn contract_no_suicidal_pick_lieutenant_vs_commander() {
 #[test]
 fn contract_no_suicidal_pick_engineer_vs_commander() {
     assert_no_suicidal_pick(9, 1, "工兵vs司令");
+}
+
+/// R5 胜法（暗棋挖雷驱动，ROUND_53 修复）：蓝工兵邻**安全**敌雷（红半区，邻格无威胁）→
+///   AI level3 应挖雷（暗棋唯一胜法 = 工兵挖 3 雷 + 扛旗）。旧式 `dig_pressure` 用
+///   **相对竞速项**（op_avg - my_avg），双方工兵都远离雷时差≈0 → 无激励 → 工兵从不
+///   接近雷 → 从不挖雷（实测暗棋 5 局终局 mines_cleared 恒 0）。
+///   ★ 突变可杀伤：DIG_K 置 0（挖雷激励归零）→ 本测试 FAIL（工兵不挖，选其他着法）。
+#[test]
+fn engineer_digs_safe_mine() {
+    let mut s = State::new();
+    s.mode = MODE_FLIP;
+    s.cfg = [1, 1, 1, 1, 1];
+    s.turn = SIDE_BLUE;
+    mk(SIDE_BLUE, 9, 25, &mut s); // 蓝工兵 (5,0)
+    mk(SIDE_RED, 11, 30, &mut s); // 红雷 (6,0) 邻格（红半区，无强子威胁）
+    mk(SIDE_BLUE, 7, 20, &mut s); // 蓝连长 (4,0)
+    mk(SIDE_RED, 7, 21, &mut s);  // 红连长 (4,1)
+    let mv = ai_pick(&s, 3).unwrap();
+    assert_eq!(mv.to, 30, "工兵应挖邻格安全雷（30），实选 {}->{} {}", mv.from, mv.to, rc(mv.to));
 }
 
 // ★ 反向契约（送死过滤不得过度）由两条既有判据承担，不在此重复：
