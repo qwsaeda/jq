@@ -57,7 +57,7 @@
 {"fn": "ai_score", "args": [2147483647, 255], "ok": 1}
 {"fn": "ai_score", "args": [100, 2], "ok": 1}
 {"fn": "ai_score", "args": [-2147483648, -2147483648], "ok": 900}
-{"fn": "ai_score", "args": [7, 2], "ok": -300, "orig_ok": 1}
+{"fn": "ai_score", "args": [7, 2], "ok": -100000, "orig_ok": 1}
 {"fn": "ai_score", "args": [42, 100], "ok": 1000}
 {"fn": "ai_score", "args": [-100, 1], "ok": 1000}
 {"fn": "ai_score", "args": [2147483647, 9223372036854775807], "ok": 1}
@@ -100,7 +100,7 @@
 {"fn": "ai_score", "args": [9223372036854775807, -1], "ok": 900}
 {"fn": "ai_score", "args": [42, 2], "ok": 1}
 {"fn": "ai_score", "args": [42, 0], "ok": 2}
-{"fn": "ai_score", "args": [7, 1], "ok": -300, "orig_ok": 1}
+{"fn": "ai_score", "args": [7, 1], "ok": -100000, "orig_ok": 1}
 {"fn": "ai_score", "args": [-100, 0], "ok": 2}
 {"fn": "ai_score", "args": [2147483647, 1], "ok": 1}
 {"fn": "ai_score", "args": [100, 0], "ok": 2}
@@ -115,7 +115,7 @@
 {"fn": "ai_score", "args": [255, 2147483647], "ok": 1000}
 {"fn": "ai_score", "args": [100, -100], "ok": 1}
 {"fn": "ai_score", "args": [1, 0], "ok": 2}
-{"fn": "ai_score", "args": [2, 1], "ok": -300, "orig_ok": 1}
+{"fn": "ai_score", "args": [2, 1], "ok": -100000, "orig_ok": 1}
 {"fn": "ai_score", "args": [2, -2147483648], "ok": 1}
 {"fn": "ai_score", "args": [7, 0], "ok": 2}
 {"fn": "ai_score", "args": [9223372036854775807, 7], "ok": 1000}

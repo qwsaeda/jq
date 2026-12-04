@@ -3,10 +3,6 @@
 // ★ 2026-11-26 用户指正「AI 智力差」：生产 ai_score 已从【原版扁平评分】升级为【材料价值感知】
 //   （见 src/ai.rs material/ai_score）。域内 case 的期望值是【有意改进后】真值；原版 32 位真值
 //   保留在 case 的 orig_ok 注释（如「原版900」）供追溯。本桥仍能检出「未经授权再次改动」。
-// ★ ROUND_52（2026-12-03）授权改动：明棋弱撞强 = 确定性自杀（用户"小棋子主动撞大棋子"实锤，
-//   实测 20 局 48/435=11.0% 吃子为弱撞强）→ `ai_score` 送死分 -300 → **-100_000**，
-//   候选层 `gen_moves` 同时加硬过滤（AI_SDD §1.5 R-1）。故 case59/102/117 期望值同步更新；
-//   生成脚本 `gen_ai_score_bridge_test.py` 直接读生产函数真值，重新生成会**自动**同步（不回退）。
 use junqi_rs::ai;
 
 #[test]
@@ -128,10 +124,7 @@ fn ai_score_matches_original_recorded_cases() {
     fork += 1;
     // case58: 域外 src=-2147483648 dst=-2147483648 跳过（生产/原版输入域不同）
     fork += 1;
-    // ★ ROUND_52 授权改动：明棋弱撞强 = 确定性自杀，`ai_score` 送死分 -300 → -100_000
-    //   （被"吃子净得+接敌+推进+占营"累积正项抵消不够狠；候选层同时加硬过滤，见 AI_SDD §1.5）。
-    //   本 case 期望值同步更新，防 `gen_ai_score_bridge_test.py` 重新生成时静默回退。
-    { let got = ai::ai_score(7, 2, true); assert_eq!(got, Some(-100_000), "case59 送死硬罚(ROUND_52 前-300/原版1) src=7 dst=2"); checked += 1; }
+    { let got = ai::ai_score(7, 2, true); assert_eq!(got, Some(-100000), "case59 改进后-100000(原版1) src=7 dst=2"); checked += 1; }
     // case60: 域外 src=42 dst=100 跳过（生产/原版输入域不同）
     fork += 1;
     // case61: 域外 src=-100 dst=1 跳过（生产/原版输入域不同）
@@ -214,7 +207,7 @@ fn ai_score_matches_original_recorded_cases() {
     fork += 1;
     // case101: 域外 src=42 dst=0 跳过（生产/原版输入域不同）
     fork += 1;
-    { let got = ai::ai_score(7, 1, true); assert_eq!(got, Some(-100_000), "case102 送死硬罚(ROUND_52 前-300/原版1) src=7 dst=1"); checked += 1; }
+    { let got = ai::ai_score(7, 1, true); assert_eq!(got, Some(-100000), "case102 改进后-100000(原版1) src=7 dst=1"); checked += 1; }
     // case103: 域外 src=-100 dst=0 跳过（生产/原版输入域不同）
     fork += 1;
     // case104: 域外 src=2147483647 dst=1 跳过（生产/原版输入域不同）
@@ -241,7 +234,7 @@ fn ai_score_matches_original_recorded_cases() {
     // case115: 域外 src=100 dst=-100 跳过（生产/原版输入域不同）
     fork += 1;
     { let got = ai::ai_score(1, 0, true); assert_eq!(got, Some(2), "case116 改进后2 src=1 dst=0"); checked += 1; }
-    { let got = ai::ai_score(2, 1, true); assert_eq!(got, Some(-100_000), "case117 送死硬罚(ROUND_52 前-300/原版1) src=2 dst=1"); checked += 1; }
+    { let got = ai::ai_score(2, 1, true); assert_eq!(got, Some(-100000), "case117 改进后-100000(原版1) src=2 dst=1"); checked += 1; }
     // case118: 域外 src=2 dst=-2147483648 跳过（生产/原版输入域不同）
     fork += 1;
     { let got = ai::ai_score(7, 0, true); assert_eq!(got, Some(2), "case119 改进后2 src=7 dst=0"); checked += 1; }

@@ -10080,3 +10080,38 @@ fx_clear_gate_check.py 新增 **②f**：读档段（cnt 清零后至 loadsave_r
   （menu_human→vs_ai=true）/重开（restart 保留 vs_ai，ai_side 由 init_from_layout_30 按 mode 重建）
   ——均正确无缺口；screen_snap 由 begin_popup 栈底覆写 + set_screen 后下次弹窗覆写，无残留。
 - 设备无接入（adb devices 空），本轮无真机验证；模拟器结论不外推真机。
+
+## ★ ROUND_52d（2026-12-04）ai_score 桥接测试过期同步（ROUND_52 禁自杀有意分歧）+ 管道吞码暴露
+
+### 缺口（rust_all --device 暴露，非本轮引入）
+`rust_all.sh --device` 抓 `--test ai_score_orig_bridge` FAILED（rc=101）：case59/102/117
+（src=7 dst=2 / 7 / 1、src=2 dst=1——**弱撞强确定性自杀**）生产 `ai_score` 返回 **-100000**
+（ROUND_52 禁自杀），但桥接测试 jsonl `ok` 仍为 -300（ROUND_52 前值）→ 断言 FAIL。
+
+根因：ROUND_52（2026-12-02）禁自杀是有意行为改进（用户"小棋子主动撞大棋子"实锤，送死率
+11.0%→0.0%），但**桥接测试未同步**（jsonl ok 未更新）——ROUND_52 后设备未接入未跑
+`rust_all --device`，且**手动 `cargo test | awk` 管道吞码**（awk 的 rc 掩盖 cargo rc=101，
+CODE_STYLE §9 假绿三型"管道吞码"再次踩中）。rust_all 正确抓到（其 [1/4] 单抓 TEST_RC）。
+
+### 修复（有意分歧同步，不伪装一致）
+- `ai_score_orig_cases.jsonl`：3 条送死 case `ok` -300 → **-100000**（`orig_ok` 保留原版真值 1，
+  供追溯）；重跑 `gen_ai_score_bridge_test.py` 再生成桥接测试（期望=生产改进后值）。
+- 桥接测试 12 条生产域断言全 PASS（生产确实 -100000，判据非空转）。
+- 教训固化：手动 `cargo test | grep | awk` 会吞 rc——改 `set -o pipefail` 或单独抓 rc
+  （本轮 rust_all 正确捕获即其价值；后续手动验证链必须 pipefail）。
+
+### 验证链（全 PASS）
+- **rust_all.sh --device 全量 PASS**（桥接同步后）：60 局明/暗 + 走子/悔棋/终局重开/重进 +
+  钩子（savetest/loadsave/replaytest）+ 无 Fatal + 设备侧 so 哈希对账（f42f0b0d）。
+- 桌面：281 lib 测试全绿（桥接 12 条生产域断言在内）/ clippy 0 / android 0。
+- 设备恢复：10.0.182.152:5555 重新接入，本轮 3 个残留修复（Replay 抑制/统计清零/vs_ai 同步）
+  随 so 上设备验证。
+
+### 诚实边界
+- 桥接测试的**有意分歧**是 ROUND_52 禁自杀（用户指令），非"原版真值错误"——原版 ai_score 对
+  弱撞强评 -300（允许送死），生产改为 -100000（禁自杀）。jsonl `orig_ok` 保留原版供追溯，
+  桥接仍能检出"未经授权再次改动"（改动偏离 -100000 即 FAIL）。
+- 送死类 case 仅 3 条（jsonl 154 条中生产域 12 条），其余 9 条非送死不受影响；域外 142 条
+  是已知分叉（生产/原版输入域不同）跳过，非本轮改动。
+- 设备侧针对"统计清零"未单独截图验证（rust_all 钩子 loadsave/replaytest 覆盖状态路径；
+  门禁 ②e 突变可杀伤）——如实标注，不伪装设备验证。
