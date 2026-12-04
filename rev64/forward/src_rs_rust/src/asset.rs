@@ -1084,31 +1084,39 @@ mod imp {
         //   棋盘线还在、棋子凭空消失，正是用户所见。原版弹窗是【覆盖在实时棋盘之上】的对话框，
         //   背景棋子必须保留。Menu 已在 :571 早退，故此处除 Menu 外所有屏态都画棋子。
         let show_pieces = !matches!(screen, crate::ui::Screen::Menu);
+        // ★ ROUND_52d 复盘残留修复：Replay 屏是【静态历史查看】，不画任何"当前局动画反馈"
+        //   （走子滑行/上一步高亮/吃子光圈/翻棋脉冲/选中框）。旧实现 Replay 屏经
+        //   show_pieces 走同分支 → 进入/导航 Replay 时 MOVE_ANIM/G_FX_*/selected 残留
+        //   从 Game 屏带入 → 历史局面叠当前局动画（错乱）。抑制 = 语义正确 + 一并消除
+        //   进入/导航残留（离开 Replay 已 clear_move_anim/clear_fx_atoms，见 jni restore_live）。
+        let anim_feedback = show_pieces && screen != crate::ui::Screen::Replay;
         if show_pieces {
             if let Some(st) = board {
                 // ★ ROUND_50 走子滑行动效：读一次（每帧），移动子画在 from→to 插值位置（置顶）。
                 //   from 格已空（子移出）、to 格有子（状态落位）——插值让"从哪到哪"可见，
                 //   治旧版"空移瞬移、看不出动"的最大视觉缺口。
                 // ★ ROUND_51e（SDD M0）：动画视图 = 路径插值位置 + 移动方身份 + 结果类型。
-                let mv = super::move_anim();
+                let mv = if anim_feedback { super::move_anim() } else { None };
                 // ★ ROUND_52d 上一步高亮（§5.4-3）：from/to 两格淡黄叠层（BGA lastMove 色系），
                 //   320ms 渐隐。画在棋子【之下】（格背景）——棋子占格 0.59×0.82，
                 //   高亮在格缝隙+空格（from 格已空）可见，与吃子圈/行动方微亮共存不冲突。
                 //   单一真值 = MOVE_ANIM 描述符（`last_move_highlight`，与走子动画同源 INV-1）。
-                if let Some((hl_from, hl_to, hl_a)) = super::last_move_highlight() {
-                    let hl_color = [255u8, 211, 0, (90.0 * hl_a) as u8];
-                    let hpw = (BG_COL_W * vt.s * 0.85) as usize;
-                    let hph = (BG_ROW_H * vt.s * 0.85) as usize;
-                    for &hl_cell in &[hl_from, hl_to] {
-                        let dr = hl_cell / 5;
-                        let dc = hl_cell % 5;
-                        let (cx, cy) = vt.to_view(
-                            BG_COL0_CX + dc as f32 * BG_COL_W,
-                            bg_row_cy(11 - dr),
-                        );
-                        let hx0 = (cx - hpw as f32 * 0.5) as usize;
-                        let hy0 = (cy - hph as f32 * 0.5) as usize;
-                        t.fill(hx0, hy0, hpw, hph, hl_color);
+                if anim_feedback {
+                    if let Some((hl_from, hl_to, hl_a)) = super::last_move_highlight() {
+                        let hl_color = [255u8, 211, 0, (90.0 * hl_a) as u8];
+                        let hpw = (BG_COL_W * vt.s * 0.85) as usize;
+                        let hph = (BG_ROW_H * vt.s * 0.85) as usize;
+                        for &hl_cell in &[hl_from, hl_to] {
+                            let dr = hl_cell / 5;
+                            let dc = hl_cell % 5;
+                            let (cx, cy) = vt.to_view(
+                                BG_COL0_CX + dc as f32 * BG_COL_W,
+                                bg_row_cy(11 - dr),
+                            );
+                            let hx0 = (cx - hpw as f32 * 0.5) as usize;
+                            let hy0 = (cy - hph as f32 * 0.5) as usize;
+                            t.fill(hx0, hy0, hpw, hph, hl_color);
+                        }
                     }
                 }
                 let (aw, ah) = match texture_rgba(Tex::PieceFront) {
@@ -1128,78 +1136,87 @@ mod imp {
                         let dx0 = (cx - pw as f32 * 0.5) as usize;
                         let dy0 = (cy - ph as f32 * 0.5) as usize;
                         // 吃子过渡（320ms）：被吃格画收缩橙光圈
-                        if let Some(a) = super::ui_anim(cell_idx, &super::FX_CAPTURE) {
-                            let e = ((1.0 - a) * 14.0).max(2.0) as usize;
-                            let glow = [255u8, 180, 60, (a * 255.0) as u8];
-                            let pad = 6usize;
-                            let ex0 = dx0.saturating_sub(pad); let ey0 = dy0.saturating_sub(pad);
-                            let ew = pw + pad * 2; let eh = ph + pad * 2;
-                            t.fill(ex0, ey0, ew, e, glow);
-                            t.fill(ex0, ey0 + eh - e, ew, e, glow);
-                            t.fill(ex0, ey0, e, eh, glow);
-                            t.fill(ex0 + ew - e, ey0, e, eh, glow);
-                            // ★ 2026-11-26 被吃子揭示（治"无故棋子消失"观感）：把被吃子【正面】
-                            //   画出渐缩——暗棋下被吃的背面子不再"凭空消失"，玩家能看到自己
-                            //   吃掉的是 rank 几（旧版背面直接消失 → 不知发生啥 = 误读为 bug）。
-                            //   由大到小渐缩（收尾消失），正面身份来自 FX_CAPTURE_PIECE。
-                            if let Some((vrank, vside)) = super::capture_piece_at(cell_idx) {
-                                let vbase: [u8; 3] = if vside == 1 { [222, 132, 51] } else { [82, 137, 179] };
-                                let vr = (vrank as usize).saturating_sub(1).min(11);
-                                let vsc = vr % 4;
-                                let vsub = vr / 4;
-                                let vsr = if vside == 1 { vsub } else { 3 + vsub };
-                                let vcell_w = (aw / 4) as usize;
-                                let vcell_h = (ah / 7) as usize;
-                                let shrink = 0.45 + 0.55 * a; // 由大到小渐缩
-                                let vpw = ((pw as f32) * shrink).max(2.0) as usize;
-                                let vph = ((ph as f32) * shrink).max(2.0) as usize;
-                                t.piece(false, vsc, vsr, vcell_w, vcell_h, vcell_h, cx, cy, vpw, vph, vbase, 0);
+                        if anim_feedback {
+                            if let Some(a) = super::ui_anim(cell_idx, &super::FX_CAPTURE) {
+                                let e = ((1.0 - a) * 14.0).max(2.0) as usize;
+                                let glow = [255u8, 180, 60, (a * 255.0) as u8];
+                                let pad = 6usize;
+                                let ex0 = dx0.saturating_sub(pad); let ey0 = dy0.saturating_sub(pad);
+                                let ew = pw + pad * 2; let eh = ph + pad * 2;
+                                t.fill(ex0, ey0, ew, e, glow);
+                                t.fill(ex0, ey0 + eh - e, ew, e, glow);
+                                t.fill(ex0, ey0, e, eh, glow);
+                                t.fill(ex0 + ew - e, ey0, e, eh, glow);
+                                // ★ 2026-11-26 被吃子揭示（治"无故棋子消失"观感）：把被吃子【正面】
+                                //   画出渐缩——暗棋下被吃的背面子不再"凭空消失"，玩家能看到自己
+                                //   吃掉的是 rank 几（旧版背面直接消失 → 不知发生啥 = 误读为 bug）。
+                                //   由大到小渐缩（收尾消失），正面身份来自 FX_CAPTURE_PIECE。
+                                if let Some((vrank, vside)) = super::capture_piece_at(cell_idx) {
+                                    let vbase: [u8; 3] = if vside == 1 { [222, 132, 51] } else { [82, 137, 179] };
+                                    let vr = (vrank as usize).saturating_sub(1).min(11);
+                                    let vsc = vr % 4;
+                                    let vsub = vr / 4;
+                                    let vsr = if vside == 1 { vsub } else { 3 + vsub };
+                                    let vcell_w = (aw / 4) as usize;
+                                    let vcell_h = (ah / 7) as usize;
+                                    let shrink = 0.45 + 0.55 * a; // 由大到小渐缩
+                                    let vpw = ((pw as f32) * shrink).max(2.0) as usize;
+                                    let vph = ((ph as f32) * shrink).max(2.0) as usize;
+                                    t.piece(false, vsc, vsr, vcell_w, vcell_h, vcell_h, cx, cy, vpw, vph, vbase, 0);
+                                }
                             }
                         }
                         // ★ 同归起点格（2026-11-25"连长凭空消失"根治）：
                         //   炸弹同归 / 同级互杀时两格全空，起点格也要亮，
                         //   让"我的子没了"被看懂为"双方同归于尽"。与落点同色同时长。
-                        if let Some(a) = super::ui_anim(cell_idx, &super::FX_MUTUAL_FROM) {
-                            let e = ((1.0 - a) * 14.0).max(2.0) as usize;
-                            let glow = [255u8, 180, 60, (a * 255.0) as u8];
-                            let pad = 6usize;
-                            let ex0 = dx0.saturating_sub(pad); let ey0 = dy0.saturating_sub(pad);
-                            let ew = pw + pad * 2; let eh = ph + pad * 2;
-                            t.fill(ex0, ey0, ew, e, glow);
-                            t.fill(ex0, ey0 + eh - e, ew, e, glow);
-                            t.fill(ex0, ey0, e, eh, glow);
-                            t.fill(ex0 + ew - e, ey0, e, eh, glow);
+                        if anim_feedback {
+                            if let Some(a) = super::ui_anim(cell_idx, &super::FX_MUTUAL_FROM) {
+                                let e = ((1.0 - a) * 14.0).max(2.0) as usize;
+                                let glow = [255u8, 180, 60, (a * 255.0) as u8];
+                                let pad = 6usize;
+                                let ex0 = dx0.saturating_sub(pad); let ey0 = dy0.saturating_sub(pad);
+                                let ew = pw + pad * 2; let eh = ph + pad * 2;
+                                t.fill(ex0, ey0, ew, e, glow);
+                                t.fill(ex0, ey0 + eh - e, ew, e, glow);
+                                t.fill(ex0, ey0, e, eh, glow);
+                                t.fill(ex0 + ew - e, ey0, e, eh, glow);
+                            }
                         }
                         // 玩家翻棋过渡（320ms）：白闪渐隐（= 我方翻子）。画在棋子【外圈】，
                         //   否则被随后绘制的棋子完全盖住（旧实现动画在棋子下方→看不见）。
-                        if let Some(a) = super::ui_anim(cell_idx, &super::FX_FLIP) {
-                            let e = ((1.0 - a) * 10.0).max(3.0) as usize;
-                            let glow = [255u8, 255, 220, (a * 220.0) as u8];
-                            let pad = 8usize;
-                            let ex0 = dx0.saturating_sub(pad); let ey0 = dy0.saturating_sub(pad);
-                            let ew = pw + pad * 2; let eh = ph + pad * 2;
-                            t.fill(ex0, ey0, ew, e, glow);
-                            t.fill(ex0, ey0 + eh - e, ew, e, glow);
-                            t.fill(ex0, ey0, e, eh, glow);
-                            t.fill(ex0 + ew - e, ey0, e, eh, glow);
+                        if anim_feedback {
+                            if let Some(a) = super::ui_anim(cell_idx, &super::FX_FLIP) {
+                                let e = ((1.0 - a) * 10.0).max(3.0) as usize;
+                                let glow = [255u8, 255, 220, (a * 220.0) as u8];
+                                let pad = 8usize;
+                                let ex0 = dx0.saturating_sub(pad); let ey0 = dy0.saturating_sub(pad);
+                                let ew = pw + pad * 2; let eh = ph + pad * 2;
+                                t.fill(ex0, ey0, ew, e, glow);
+                                t.fill(ex0, ey0 + eh - e, ew, e, glow);
+                                t.fill(ex0, ey0, e, eh, glow);
+                                t.fill(ex0 + ew - e, ey0, e, eh, glow);
+                            }
                         }
                         // ★ AI 应着翻棋（320ms）：橙色脉冲外框（= 对方翻子，与玩家白框明确区分）
                         //   治"翻A亮B"观感：第二个亮起的格是橙色 = 电脑下的，不是玩家点击的延续。
-                        if let Some(a) = super::ui_anim(cell_idx, &super::FX_AI_FLIP) {
-                            let e = ((1.0 - a) * 12.0).max(4.0) as usize;
-                            let glow = [255u8, 130, 30, (a * 240.0) as u8];
-                            let pad = 10usize;
-                            let ex0 = dx0.saturating_sub(pad); let ey0 = dy0.saturating_sub(pad);
-                            let ew = pw + pad * 2; let eh = ph + pad * 2;
-                            t.fill(ex0, ey0, ew, e, glow);
-                            t.fill(ex0, ey0 + eh - e, ew, e, glow);
-                            t.fill(ex0, ey0, e, eh, glow);
-                            t.fill(ex0 + ew - e, ey0, e, eh, glow);
+                        if anim_feedback {
+                            if let Some(a) = super::ui_anim(cell_idx, &super::FX_AI_FLIP) {
+                                let e = ((1.0 - a) * 12.0).max(4.0) as usize;
+                                let glow = [255u8, 130, 30, (a * 240.0) as u8];
+                                let pad = 10usize;
+                                let ex0 = dx0.saturating_sub(pad); let ey0 = dy0.saturating_sub(pad);
+                                let ew = pw + pad * 2; let eh = ph + pad * 2;
+                                t.fill(ex0, ey0, ew, e, glow);
+                                t.fill(ex0, ey0 + eh - e, ew, e, glow);
+                                t.fill(ex0, ey0, e, eh, glow);
+                                t.fill(ex0 + ew - e, ey0, e, eh, glow);
+                            }
                         }
                         // 选中高亮（空格无需画选中框，但棋子需要）
                         // ★ 2026-11-25：被缓冲的玩家输入（AI 回合内的点击）同样画选中框——
                         //   让玩家看到"这次点击已登记，轮到我方就执行"，杜绝"点了没反应"的观感。
-                        if !c.is_empty()
+                        if anim_feedback
+                            && !c.is_empty()
                             && (super::ui_sel() == Some(cell_idx) || super::ui_pending() == Some(cell_idx)) {
                             let bx0 = dx0.saturating_sub(4); let by0 = dy0.saturating_sub(4);
                             let bw = pw + 8; let bh = ph + 8;
@@ -2205,6 +2222,46 @@ mod last_move_hl_tests {
             assert_eq!(far_y, 0, "远处格({})不应有高亮黄（got {}）", far, far_y);
         }
         assert!(ok, "from/to 格应出现黄色高亮（8 次重试均未达 from>300 且 to>100）");
+    }
+
+    // ★ ROUND_52d 复盘残留判据：Replay 屏是【静态历史查看】，必须抑制全部"当前局动画反馈"
+    //   （走子滑行/上一步高亮/吃子光圈/翻棋脉冲/选中框）——旧实现经 show_pieces 走同分支 →
+    //   进入/导航 Replay 时 MOVE_ANIM/G_FX_*/selected 从 Game 屏残留 → 历史局面叠当前局动画。
+    //   判据唯一客观口径 = 突变实验：删 `anim_feedback` 抑制（Replay 屏画反馈）→ diff>0 → FAIL。
+    #[test]
+    fn replay_screen_suppresses_anim_feedback() {
+        let _l = super::TEST_FX_LOCK.lock().unwrap();
+        let _g = TestNowGuard::set(100_000);
+        let st = crate::gametest::make_flip_layout();
+        // 基线：无动画反馈（过期 MOVE_ANIM + 空 fx）——Replay 与 Game 屏都无反馈。
+        clear_move_anim();
+        set_ui_fx(UiFx::default());
+        publish_move_anim(MoveAnim {
+            path: vec![25, 26], mover_rank: 6, mover_side: 0,
+            victim_rank: 0, victim_side: 0, victim_revealed: false,
+            outcome: MoveOutcome::Move, started_ms: 99_000, dur_ms: 160,
+        });
+        let base_replay = compose_board_rgba(450, 800, Some(&st), Screen::Replay, None);
+        let base_game = compose_board_rgba(450, 800, Some(&st), Screen::Game, None);
+        // 测试：新鲜动画反馈（MOVE_ANIM + FX_CAPTURE + FX_FLIP + 选中）
+        publish_move_anim(MoveAnim {
+            path: vec![25, 26], mover_rank: 6, mover_side: 0,
+            victim_rank: 0, victim_side: 0, victim_revealed: false,
+            outcome: MoveOutcome::Move, started_ms: 100_000, dur_ms: 160,
+        });
+        set_ui_fx(UiFx {
+            sel: Some(25), capture_cell: Some(25), capture_ms: 100_000,
+            flip_cell: Some(25), flip_ms: 100_000, ..Default::default()
+        });
+        _g.advance(100_120); // dt=120ms：走子滑行中 / 光圈/白闪/选中 active
+        let active_replay = compose_board_rgba(450, 800, Some(&st), Screen::Replay, None);
+        let active_game = compose_board_rgba(450, 800, Some(&st), Screen::Game, None);
+        let diff = |a: &[u8], b: &[u8]| a.iter().zip(b.iter()).filter(|(x, y)| x != y).count();
+        let replay_diff = diff(&base_replay, &active_replay);
+        let game_diff = diff(&base_game, &active_game);
+        assert_eq!(replay_diff, 0,
+            "Replay 屏应抑制当前局动画反馈（走子/高亮/光圈/翻棋/选中），diff={replay_diff}");
+        assert!(game_diff > 100, "Game 屏应正常画动画反馈，diff={game_diff}");
     }
 }
 

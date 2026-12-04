@@ -82,6 +82,19 @@ def main() -> int:
         if "set_pending(None)" not in seg:
             problems.append("读档段缺 set_pending(None)")
 
+    # ②d 复盘恢复出口（restore_live_and_reset_rp）必须清 selected/pending——
+    #    进入复盘时玩家可能已选子/缓冲输入（进入 Replay 未清），返回对局后 OnTimer
+    #    会兑现旧格（悔棋缓冲残留同类：错误走子）。复盘=换棋盘查看，旧缓冲一律作废。
+    rp_seg = re.search(r"fn restore_live_and_reset_rp\(\) -> bool \{(.*?)\n    \}", s, re.S)
+    if not rp_seg:
+        problems.append("restore_live_and_reset_rp 未定位")
+    else:
+        seg = rp_seg.group(0)
+        if "set_selected(None)" not in seg:
+            problems.append("复盘恢复出口缺 set_selected(None)")
+        if "set_pending(None)" not in seg:
+            problems.append("复盘恢复出口缺 set_pending(None)")
+
     # ③ MOVE_ANIM 接线（ui.rs）
     try:
         u = open(UI, encoding="utf-8").read()

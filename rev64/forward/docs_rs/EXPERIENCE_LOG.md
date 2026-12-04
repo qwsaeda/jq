@@ -9975,3 +9975,41 @@ from_y≤300）——两个失败区夹一个 sweet spot，靠渲染耗时碰运
   无竞态、无墙钟 sweet spot 问题（生产打点在动作时、每帧渲染）。
 - `move_anim_render_pixels_diff` 保留 retry 循环（窗口 = dur+FX = 480ms，retry 8 次足够，
   非本轮 flaky 源）；`turn_highlight_pixel_diff` 纯静态无时钟依赖（已加锁防御）。
+
+## ★ ROUND_52d（2026-12-04）复盘（Replay）残留缺口修复（进入/导航不清动画反馈 + 返回不清缓冲）
+
+### 缺口（非走子棋盘变更残留同类）
+Replay 屏是【静态历史查看】，但旧实现经 `show_pieces`（非 Menu 屏全走）**画当前局动画反馈**：
+走子滑行/上一步高亮（MOVE_ANIM）+ 吃子光圈/翻棋脉冲（G_FX_*）+ 选中框（selected/pending）。
+复盘进入（Game→Replay）/导航（rewind_to 回退/前进/跳转）**不清**这些——只有**离开** Replay 出口
+（restore_live_and_reset_rp）清 MOVE_ANIM/G_FX_*（ROUND_52d 前轮）。→ 进入/导航 Replay 时
+MOVE_ANIM/G_FX_*/selected 从 Game 屏残留 → **历史局面叠当前局动画**（错乱）；且返回对局后
+selected/pending 残留 → OnTimer 兑现旧格（悔棋缓冲残留同类：错误走子）。
+
+### 修复（渲染层抑制 + jni 层状态干净）
+- **A（asset.rs 渲染层，语义正确）**：`build_scene` 加 `anim_feedback = show_pieces && screen != Screen::Replay`——
+  Replay 屏抑制全部当前局反馈（MOVE_ANIM 走子/高亮、ui_anim FX_CAPTURE/MUTUAL_FROM/FLIP/AI_FLIP
+  光圈/脉冲、选中框）。复盘=静态历史查看，不该有当前局动画；一并消除进入/导航残留。
+- **B（jni.rs 状态干净）**：`restore_live_and_reset_rp`（离开 Replay ANY 出口）补清
+  `set_selected(None)` + `set_pending(None)`——防返回对局后 OnTimer 兑现复盘前旧格。
+
+### 判据
+- **`replay_screen_suppresses_anim_feedback`**（桌面可测，突变可杀伤）：确定性时钟（TestNowGuard）
+  发布新鲜 MOVE_ANIM + FX_CAPTURE + FX_FLIP + 选中，渲染 Replay 屏 vs 无反馈基线 → **diff==0**
+  （抑制）；对照 Game 屏 → diff>100（正常画）。突变删 `anim_feedback` 抑制 → Replay 屏
+  diff=13156 → FAIL（实锤）。
+- **fx_clear_gate_check.py ②d**（jni 路径桌面不编译，可复现定位）：`restore_live_and_reset_rp`
+  必须含 set_selected(None)+set_pending(None)。突变删 set_selected(None) → 门禁 FAIL（实锤）。
+
+### 验证链（全 PASS）
+- **281 测试全绿**（280+1 新增 replay_screen_suppresses_anim_feedback）。
+- clippy 0 警 / android 0 错 0 警 / arm64 so 14 符号。
+- fx_clear_gate_check（含新增 ②d）/ ui_offline_check 6/6 / spec_trace / reverse_purity /
+  build_phases --verify-only 全 PASS。
+
+### 诚实边界
+- Replay 屏**无历史步动画**（当前局反馈全抑制）——复盘若需"某步的上一步高亮"是未来功能，
+  当前 Replay 自记 last_move，静态历史显示是正确默认。
+- 修复 A 是渲染层语义修正（Replay 屏不画反馈），修复 B 是状态干净性（防返回兑现）；
+  二者独立（A 解决视觉错乱，B 解决逻辑残留）。
+- 设备无接入（adb devices 空），本轮无真机验证；模拟器结论不外推真机。

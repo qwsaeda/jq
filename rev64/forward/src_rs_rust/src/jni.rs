@@ -465,6 +465,11 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
         crate::asset::clear_move_anim();
         clear_fx_atoms(); // ★ ROUND_52d：复盘恢复清 G_FX_* 事件打点（光圈/翻棋残留同类）
         with_game(|g| {
+            // ★ ROUND_52d：离开复盘清缓冲输入残留——复盘期间玩家未走子但 selected/pending
+            //   可能从进入前残留（进入 Replay 未清），返回 Game 后 OnTimer 会兑现旧格（悔棋
+            //   缓冲残留同类：错误走子）。复盘 = 换棋盘查看，旧缓冲/选中一律作废。
+            g.ui.set_selected(None);
+            g.ui.set_pending(None);
             let ok = if let Some(live) = g.live_state.take() {
                 g.state = live; true
             } else {
