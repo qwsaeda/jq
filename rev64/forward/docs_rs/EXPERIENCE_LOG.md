@@ -40,6 +40,26 @@ emu 负载噪声非代码回归（git diff 证实改动仅游戏逻辑，未触�
 **测试**：215 lib + 集成全绿（含新增突变判据）；clippy 0 警；android 交叉编译 0 错 0 警；
 arm64 so 14 符号。
 
+## D1 代码质量域审计（2026-12-04，ROUND_52d 续后续子项）
+
+**闭环事实**：D1 三子项（死代码/注释漂移/魔法数字）扫查结果——
+- **死代码**（全仓零引用 pub fn，脚本 = 定义名 vs 全出现次数交集，occ≤1）：移除 2 处
+  `ui.rs open_ingame_menu`（☰ 进屏生产走 `set_screen(Screen::IngameMenu)` 直接，jni.rs:1618/1758/
+  1812/1852 + ui.rs:529，方法未接线）+ `render/gles.rs button_hit`（GL1 遗留命中判定，生产在
+  coord.rs/view_to_cell）。非缺陷：`draw_rects_rgba`/`menu_rects` 已标 `#[deprecated]`（2026-11-22）；
+  `_jni_desktop_noop`/`_render_desktop_noop` 为 cfg(not(android)) 桌面锚桩（下划线惯例）。
+- **注释漂移**（注释反引号引用名 vs 全符号表 fn/struct/const/let/参数/字段 交集，排除
+  "旧/删除/移除/替代/ROUND_XX"历史限定词）：修 5 处——ai.rs:647 `TIME_HARD_CAP`→`TIME_HARD_CAP_MS`
+  （缺 _MS）、ai.rs:1431 `position_has_safe_capture`→`piece_has_net_capture`（ROUND_51b 全局→逐子）、
+  jni.rs:30 + ai.rs:2299 `board_conservation[.rs]`→`inv_violation`（守恒看门狗已并入 jni.rs 根）、
+  rules.rs:65 `rail_edge`→`rail_edge_v`/`rail_edge_h`（裸名→成对函数）。
+- **魔法数字**：`ai_score` 5000/250/30/-300/100/1/-40 均带 ROUND_XX 注记 + ai_score 测试断言
+  精确值（2458-2463），K 表 1947-1950 为刻意递减档——**非缺陷**（已文档化+已测试，与命名常量
+  BOMB_EXPOSE_PENALTY/KILL_PIECE_BONUS 惯例一致），不硬凑重构。
+- **扫描方法固化**：死代码 = `pub fn` 定义名全仓出现次数≤1（排除 jni 导出）；注释漂移 =
+  注释反引号引用名 vs 符号表交集 + 历史限定词排除（假绿三型：局部变量/方法名/GL API/事件码名
+  误报均验证排除）。
+
 ## 仓库 / 规范固化（2026-11-05）
 
 **事实**：军棋逆向工作区已建立独立 git 仓库，规范 + 经验 + 32 位/64 位路线代码全入库。
