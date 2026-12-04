@@ -95,6 +95,26 @@ def main() -> int:
         if "set_pending(None)" not in seg:
             problems.append("复盘恢复出口缺 set_pending(None)")
 
+    # ②e 非走子棋盘变更（OnCreate/新局/重开/读档）必须清零统计 EventCounter——
+    #    新局/读档后 Info/Stats 屏显示旧局战绩（错乱）；存档不含 EventCounter，读档后
+    #    统计须从读档点重新计。jni 路径桌面不编译 → 可复现定位（计数 + 标注）。
+    with_game_reset = len(re.findall(r"g\.cnt = evt::EventCounter::new\(\);", s))
+    with_lock_reset = len(re.findall(r"\*c = evt::EventCounter::new\(\);", s))
+    total_reset = with_game_reset + with_lock_reset
+    if total_reset < 4:
+        problems.append(
+            f"非走子变更清 cnt 共 {total_reset} 处 < 4（期望 OnCreate/读档用 with_game ≥1 + "
+            f"新局/重开用 with_lock ≥2）"
+        )
+    if with_game_reset < 1:
+        problems.append("with_game 路径清 cnt 缺失（OnCreate/读档）")
+    if with_lock_reset < 2:
+        problems.append("with_lock 路径清 cnt 缺失（新局/重开）")
+    for kw in ["★ ROUND_52d：新局统计清零", "★ ROUND_52d：重开统计清零",
+               "★ ROUND_52d：读档=换棋盘，统计须清零"]:
+        if kw not in s:
+            problems.append(f"缺 {kw} 标注")
+
     # ③ MOVE_ANIM 接线（ui.rs）
     try:
         u = open(UI, encoding="utf-8").read()

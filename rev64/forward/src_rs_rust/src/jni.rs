@@ -747,6 +747,9 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
                     crate::asset::clear_move_anim(); // ★ ROUND_52d：读档换棋盘，旧走子动画失效
                     clear_fx_atoms(); // ★ ROUND_52d：读档清 G_FX_* 事件打点（光圈/翻棋残留同类）
                     G_AI_DUE_MS.store(0, std::sync::atomic::Ordering::Release); // ★ 读档清 stale AI 应着排期
+                    // ★ ROUND_52d：读档=换棋盘，统计须清零——存档不含 EventCounter，旧局统计
+                    //   残留会让 Info/Stats 屏显示读档前战绩（错乱）。统计从读档点重新计。
+                    g.cnt = evt::EventCounter::new();
                 });
                 true
             } else { false };
@@ -964,6 +967,10 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
             u.clear_undo();                      // ★ F-12：清悔棋栈 + 游标栈（防 ↩ 闪回旧局）
             g.rp = crate::save::Replay::new(st); // ★ F-12：重建复盘记录器（新局基底）
             g.live_state = None;                 // ★ F-12：清旧局实时局面快照
+            // ★ ROUND_52d：OnCreate 重建重置为新局，统计必须清零——Activity 重建（旋屏/
+            //   回前台，进程活着）时 with_game 拿已存在 Game，cnt 残留旧局统计 → Info/Stats
+            //   屏显示旧局战绩（错乱）。新局 = 统计从零计。
+            g.cnt = evt::EventCounter::new();
         });
         clear_fx_atoms(); // ★ ROUND_52d：新局清 G_FX_*（旧局光圈/翻棋/走子点 + AI 排期残留）
         with_lock(|_st, u, _c| u.set_selected(None)); // ★ F-12：Activity 重建清残留选中
@@ -1564,10 +1571,14 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
                         crate::log::setprop("jq.ingame_act", "newgame_mode1");
                     }
                     Some(0) => { // 确定 → 开局
-                        with_lock(|st, u, _c| {
+                        with_lock(|st, u, c| {
                             let mode = st.mode;
                             u.difficulty_select(u.level, mode, st);
                             u.vs_ai = false;
+                            // ★ ROUND_52d：新局统计清零——difficulty_select 内 reset_for_new_game
+                            //   清 undo/选中/缓冲/MOVE_ANIM，但 cnt（EventCounter）在 Game 内，
+                            //   ui 层拿不到；此处 with_lock 第三参 c 直接清零（新局=统计从零计）。
+                            *c = evt::EventCounter::new();
                         });
                         with_lock(|_st, u, _c| u.set_selected(None)); // ★ P1: 新局清残留选中
                         reset_replay(); // ★ F2 新局重建复盘记录器
@@ -1605,7 +1616,12 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
                 let hit = ui::ingame_hit(bx as i32, by as i32);
                 match hit {
                     Some(0) => { // 重新开始
-                        with_lock(|st, u, _c| { u.restart(st); }); reset_replay(); // restart 内 set_screen(Game) 已清选中
+                        with_lock(|st, u, c| {
+                            u.restart(st);
+                            // ★ ROUND_52d：重开统计清零——restart 内 reset_for_new_game 清
+                            //   undo/选中/缓冲/MOVE_ANIM，但 cnt 在 Game 内；重开=新局，统计从零计。
+                            *c = evt::EventCounter::new();
+                        }); reset_replay(); // restart 内 set_screen(Game) 已清选中
                         clear_fx_atoms(); // ★ ROUND_52d：重开清 G_FX_* 事件打点（旧局光圈/翻棋残留）
                         crate::log::setprop("jq.ingame_act", "restart");
                     }

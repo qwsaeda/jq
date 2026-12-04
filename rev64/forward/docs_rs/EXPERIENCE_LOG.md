@@ -10013,3 +10013,39 @@ selected/pending 残留 → OnTimer 兑现旧格（悔棋缓冲残留同类：�
 - 修复 A 是渲染层语义修正（Replay 屏不画反馈），修复 B 是状态干净性（防返回兑现）；
   二者独立（A 解决视觉错乱，B 解决逻辑残留）。
 - 设备无接入（adb devices 空），本轮无真机验证；模拟器结论不外推真机。
+
+## ★ ROUND_52d（2026-12-04）统计（EventCounter）残留缺口修复（新局/重开/读档/OnCreate 不清）
+
+### 缺口（非走子棋盘变更残留同类）
+`EventCounter`（by_code[7]+total）记录本局事件统计，在 Info/Stats 屏展示（走子/吃子/炸弹/死子/翻棋计数，
+asset.rs 真实 EventCounter 画数值）。但 4 个非走子棋盘变更入口**不清 cnt**：
+- OnCreate（Activity 重建/新局）：with_game 拿已存在 Game，重置 state 为新局（random_flip_layout），
+  cnt 残留旧局统计 → Info/Stats 显示旧局战绩（错乱）。
+- 新局（difficulty_select 入口）：reset_for_new_game 清 undo/选中/缓冲/MOVE_ANIM，但 cnt 在 Game 内
+  （ui 层拿不到），未清。
+- 重开（restart 入口）：同新局，cnt 未清。
+- 读档（loadsave 钩子）：存档**不含** EventCounter（serialize_state 无 cnt），旧局统计残留
+  → Info/Stats 显示读档前战绩（错乱）。
+
+### 修复
+4 处加统计清零（新局=统计从零计；读档=存档无统计源，从读档点重新计）：
+- **OnCreate**：`g.cnt = evt::EventCounter::new();`（with_game，F-12 重置段）。
+- **读档**：`g.cnt = evt::EventCounter::new();`（with_game，loadsave 段）。
+- **新局**：`*c = evt::EventCounter::new();`（with_lock 第三参 c，difficulty_select 段）。
+- **重开**：`*c = evt::EventCounter::new();`（with_lock，restart 段）。
+
+### 判据（jni 路径桌面不编译 → 可复现定位门禁）
+fx_clear_gate_check.py 新增 **②e**：非走子变更清 cnt 总 ≥4 处 + with_game 路径 ≥1（OnCreate/读档）
++ with_lock 路径 ≥2（新局/重开）+ 3 处标注。突变删重开清 cnt → 门禁 FAIL（实锤）。
+
+### 验证链（全 PASS）
+- **281 测试全绿**（无新增，jni 路径经门禁覆盖）。
+- clippy 0 警 / android 0 错 0 警 / arm64 so 14 符号。
+- fx_clear_gate_check（含新增 ②e）/ ui_offline_check 6/6 / spec_trace / reverse_purity /
+  build_phases --verify-only 全 PASS。
+
+### 诚实边界
+- 读档后统计从读档点重新计（存档无 EventCounter，无法恢复存档局累计——如实标注，不伪装）。
+- live_state 残留经分析**无功能影响**（仅在 Replay 往返用，进 Replay 前必 save_live_state 覆盖）；
+  未改（避免过度工程）。
+- 设备无接入（adb devices 空），本轮无真机验证；模拟器结论不外推真机。
