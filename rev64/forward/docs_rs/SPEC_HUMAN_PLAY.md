@@ -553,7 +553,7 @@
 | §5 翻棋（暗棋） | `rules::flip_0xff_fix_side` / `flip_flag_allowed_in_dark`（暗棋翻子语义：★ ROUND_40 任意暗子可翻、按暗藏色定归属） |
 | §5.1 明暗棋差异 | `ai::pst_mine_progress_drives_evaluation`（挖雷项仅暗棋）/ `rules::flip_flag_allowed_in_dark` |
 | §5.2 可翻分层 | `rules::flip_0xff_fix_side` / `flip_flag_allowed_in_dark` / `touch_select_dark_chess_first_flip` |
-| §5.3 开局初始化 | `gametest::flip_layout_all_unknown` / `ui::difficulty_flip_inits_dark_board` / `state::random_flip_layout_reproducible` / `state::random_flip_layout_differs_across_seeds` / `state::random_flip_layout_legal` / `state::dark_flip_first_reveals_preassigned_color` / `state::dark_can_flip_any_unrevealed`（明棋全揭示/红+0xc；★ ROUND_45e 暗棋随机布局：同种子可复现/异种子不同/50 子构成/行营空/翻出预分配色/任意未翻可翻） |
+| §5.3 开局初始化 | `gametest::flip_layout_all_unknown` / `ui::difficulty_flip_inits_dark_board` / `state::random_flip_layout_reproducible` / `state::random_flip_layout_differs_across_seeds` / `state::random_flip_layout_legal` / `state::dark_flip_first_reveals_preassigned_color` / `state::dark_can_flip_any_unrevealed`（明棋全揭示/红+0xc；★ ROUND_45e 暗棋随机布局：同种子可复现/异种子不同/50 子构成/行营空/翻出预分配色；★ ROUND_52d 续：**半区固定色**（蓝半区蓝子/红半区红子，rank 各自洗牌）+ **每方翻自己的子**（can_flip 限当前回合方半区；对方半区未翻子不可翻），替代旧"全盘随机子跨半区 + 任意未翻可翻"） |
 | §5.4 布局限制 | `rules::layout_restrictions_follow_original_text`（炸弹/地雷/军旗三条） |
 | §6 悔棋 | `state::undo_roundtrip` / `save::undo_replay_cursor_sync` |
 | §7 复盘 | `save::replay_rewind_mingqi` / `dark_game_replay_with_flip_step` / `real_move_sequence_record_rewind` |

@@ -45,7 +45,7 @@
 | 走子 | 铁路（十字 + 双方底线 row0/11）直线任意格；普通格一步 | `is_rail`（board.c） |
 | 翻棋 | 点未翻己方子 → 翻开（暗棋玩法）；明棋全子 revealed=1 | ruleflip「轮流翻棋」 |
 | 暗棋未翻目标 | rulelay/ruleflip 业务规则 | 规则条款 实证 移除注释），evverify 暗棋基准已同步 |
-| 暗棋开局 | 暗棋开局=jq_dark_setup 镜像满盘 60 子（30 子 ×2 蓝红镜像，全 0xFF 未定色），非 50 子随机； 子随机路径仅桌面参考不接线 | rulelay/ruleflip 业务规则 |
+| 暗棋开局 | 暗棋开局=**半区固定色**（★ ROUND_52d 续：蓝半区 row0-5 只放蓝子、红半区 row6-11 只放红子，rank 各自洗牌；行营 10 空，非行营 50 格含 4 大本营），每方 25 子；未翻子 side=半区色、revealed=0。**每方翻自己的子**（can_flip 限当前回合方半区）——ruleflip「轮流翻棋每方翻自己的子」。旧"jq_dark_setup 镜像满盘 60 子/全 0xFF 未定色"系 C 参考实现（src_rs）细节，非业务规则（R26-Q4 判读已随 ROUND_52d 续修正为半区定色）；"子随机路径仅桌面参考不接线" | rulelay/ruleflip 业务规则 |
 | 规则开关跨线程 | ui_rule_cfg_get 整函数走 g_ui_lock（5 开关聚合读防竞态），规则层读 UI 开关无裸读 | B01-072 落地（ui_state.c 锁化） |
 | 终局原子性 | EV_FLAG 扛旗分支先快照 src，jq_on_flag_capture 成功后再写格+turn/计数；开关关闭路径先写格再 stalemate_after；双终局叠加（EV_BOMB 撞旗先 OVER）时攻子入位不回滚 | B01-064 重构落地（rules.c） |
 | 行营 | 安全岛：己方子可自由走出（行营非陷阱）；敌方不可吃行营内子；行营非铁路不可穿行 | rulelay「行营安全岛」，is_camp（board.c） |

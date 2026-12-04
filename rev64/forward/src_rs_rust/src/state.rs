@@ -496,20 +496,25 @@ mod tests {
     }
     #[test]
     fn dark_can_flip_any_unrevealed() {
-        // ROUND_40：任意未翻子可翻（含对方半区）——随机布局蓝子可能在红半区
+        // ★ ROUND_52d 续：半区固定色 + 每方翻自己的子——can_flip 限当前回合方半区。
+        //   旧"任意未翻可翻（含对方半区）"已废：半区固定色下无跨半区子（蓝半区恒蓝子），
+        //   对方半区未翻子不可翻（ruleflip「轮流翻棋每方翻自己的子」）。旧测试的跨半区
+        //   分支在半区固定色下恒 None → if let 永跳过 = **空转假绿**（判据恒真），本轮修：
+        //   ① 蓝方回合，蓝半区至少一个未翻子可翻
+        //   ② 蓝方回合，红半区未翻子**不可翻**（每方翻自己的子——新语义核心断言）
+        //   ③ 半区固定色不变量：蓝半区无红子、红半区无蓝子（无跨半区子）
         let st = State::random_flip_layout(9);
-        let any_flippable = (0..N_CELLS).any(|i| !st.cells[i].is_empty()
+        let own = (0..N_CELLS).any(|i| !st.cells[i].is_empty()
             && crate::rules::can_flip(&st, i));
-        assert!(any_flippable, "暗棋开局至少一个未翻子可翻");
-        // 具体：跨半区未翻子可翻（若随机布局有蓝子在红半区或红子在蓝半区）
-        let cross = (0..N_CELLS).find(|&i| {
+        assert!(own, "暗棋开局（蓝方回合）至少一个蓝半区未翻子可翻");
+        let enemy = (0..N_CELLS).any(|i| i / 5 >= 6 && !st.cells[i].is_empty()
+            && crate::rules::can_flip(&st, i));
+        assert!(!enemy, "蓝方回合不可翻红半区未翻子（每方翻自己的子）");
+        let cross = (0..N_CELLS).any(|i| {
             let c = &st.cells[i];
             !c.is_empty()
                 && ((c.side == SIDE_BLUE && i / 5 >= 6) || (c.side == SIDE_RED && i / 5 < 6))
         });
-        if let Some(i) = cross {
-            assert!(crate::rules::can_flip(&st, i),
-                    "跨半区未翻子（预分配色非半区）仍可翻：cell {}", i);
-        }
+        assert!(!cross, "半区固定色：蓝半区不得有红子、红半区不得有蓝子");
     }
 }
