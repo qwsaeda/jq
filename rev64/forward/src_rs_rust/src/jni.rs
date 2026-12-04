@@ -750,6 +750,11 @@ fn inv_check(before: &State, after: &State, who: &str, act: &str) {
                     // ★ ROUND_52d：读档=换棋盘，统计须清零——存档不含 EventCounter，旧局统计
                     //   残留会让 Info/Stats 屏显示读档前战绩（错乱）。统计从读档点重新计。
                     g.cnt = evt::EventCounter::new();
+                    // ★ ROUND_52d：读档后 AI 参与态须与存档局面一致——存档含 ai_side（State 层）
+                    //   但 vs_ai 在 ui 层（不在 State/存档），读档残留旧 ui 值。若读档前
+                    //   vs_ai=false（两人局）而存档 ai_side=RED（人机局）→ ai_enabled=false →
+                    //   AI 不介入人机局（玩家要自己走红方，错乱）。同步：vs_ai = (ai_side 已定色)。
+                    g.ui.vs_ai = g.state.ai_side != crate::state::SIDE_UNKNOWN;
                 });
                 true
             } else { false };

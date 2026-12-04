@@ -10049,3 +10049,34 @@ fx_clear_gate_check.py 新增 **②e**：非走子变更清 cnt 总 ≥4 处 + w
 - live_state 残留经分析**无功能影响**（仅在 Replay 往返用，进 Replay 前必 save_live_state 覆盖）；
   未改（避免过度工程）。
 - 设备无接入（adb devices 空），本轮无真机验证；模拟器结论不外推真机。
+
+## ★ ROUND_52d（2026-12-04）读档 AI 参与态不同步缺口修复（vs_ai 残留旧 ui 值）
+
+### 缺口（非走子棋盘变更残留同类，第 3 类：读档会话态）
+读档钩子（jq.loadsave=1）恢复 `g.state = ls`（State 层，含 `ai_side`），但 **vs_ai 在 ui 层**
+（不在 State/存档）→ 读档残留旧 ui 值。若读档前 `vs_ai=false`（两人局）而存档 `ai_side=RED`
+（人机局）→ `ai_enabled = vs_ai && ai_turn` 恒 false → **AI 不介入人机局**（玩家要自己走红方，
+错乱）。反向（vs_ai=true 读两人档）由 `ai_turn` 的 `ai_side==UNKNOWN` 早退兜住（安全）。
+
+### 修复
+读档段补 **`g.ui.vs_ai = g.state.ai_side != crate::state::SIDE_UNKNOWN;`**——读档后 AI 参与态
+与存档局面一致（人机档 ai_side 已定色 → vs_ai=true；两人档 ai_side=UNKNOWN → vs_ai=false）。
+
+### 判据（jni 路径桌面不编译 → 可复现定位门禁）
+fx_clear_gate_check.py 新增 **②f**：读档段（cnt 清零后至 loadsave_res）必须含 vs_ai 与 ai_side
+同步。突变删该行 → 门禁 FAIL（实锤）。
+
+### 验证链（全 PASS）
+- **281 测试全绿**（无新增，jni 路径经门禁覆盖）。
+- clippy 0 警 / android 0 错 0 警 / arm64 so 14 符号。
+- fx_clear_gate_check（含新增 ②f）/ ui_offline_check 6/6 / spec_trace / reverse_purity /
+  build_phases --verify-only 全 PASS。
+
+### 诚实边界
+- 存档不含 vs_ai/level（State 层无这些字段）——读档同步 vs_ai 由 ai_side 推导（语义等价），
+  但 **AI 难度 level 不恢复**（残留当前 ui 值）；正式读档 UI 未做（jq.loadsave 为开发钩子），
+  正式用户路径无影响，如实标注。
+- 本轮一并核查其余非走子变更会话态：NewGame（menu_two_player→vs_ai=false）/难度弹窗
+  （menu_human→vs_ai=true）/重开（restart 保留 vs_ai，ai_side 由 init_from_layout_30 按 mode 重建）
+  ——均正确无缺口；screen_snap 由 begin_popup 栈底覆写 + set_screen 后下次弹窗覆写，无残留。
+- 设备无接入（adb devices 空），本轮无真机验证；模拟器结论不外推真机。

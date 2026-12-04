@@ -115,6 +115,19 @@ def main() -> int:
         if kw not in s:
             problems.append(f"缺 {kw} 标注")
 
+    # ②f 读档后 AI 参与态须与存档局面一致——存档含 ai_side（State 层）但 vs_ai 在 ui 层，
+    #    读档残留旧 ui 值 → 两人局读人机档 → ai_enabled=false → AI 不介入（错乱）。
+    #    读档段必须同步 vs_ai = (ai_side 已定色)。
+    load_seg2 = re.search(
+        r"g\.cnt = evt::EventCounter::new\(\);.*?jq\.loadsave_res", s, re.S
+    )
+    if not load_seg2:
+        problems.append("读档段（cnt 清零后至 loadsave_res）未定位")
+    else:
+        seg = load_seg2.group(0)
+        if "g.ui.vs_ai = g.state.ai_side != crate::state::SIDE_UNKNOWN;" not in seg:
+            problems.append("读档段缺 vs_ai 与 ai_side 同步")
+
     # ③ MOVE_ANIM 接线（ui.rs）
     try:
         u = open(UI, encoding="utf-8").read()
