@@ -40,6 +40,24 @@ emu 负载噪声非代码回归（git diff 证实改动仅游戏逻辑，未触�
 **测试**：215 lib + 集成全绿（含新增突变判据）；clippy 0 警；android 交叉编译 0 错 0 警；
 arm64 so 14 符号。
 
+## D6 交付物/包管理域审计（2026-12-04，ROUND_52d 续后续子项）
+
+**闭环事实**：D6 判据（三件套/签名/minSdk 矩阵/gitignore vs 构建依赖/双源漂移/verify 假绿/
+包名口径/产物入库）审计——
+- **MANIFEST/INDEX 双源漂移**（真发现）：`dist/MANIFEST.md` 记录 APK md5 `6a1d9e26...`/so
+  `ff165ec5...`，但实际 APK `17946b2a...`/so `df83356e...`（ROUND_52d 续重建后未同步基准）。
+  修：`sync_rust_hash_baseline.py` 回写 MANIFEST + INDEX_FORWARD → `hash_baseline_consistency_check.py`
+  三处一致（实算=MANIFEST=INDEX=17946b2a）✓。
+- **APK 打包正确**（phase_rs_rust）：包名 com.qwsaeda.junqirs / 新军棋 / arm64-v8a / minSdk 19 /
+  targetSdk 35 / v1+v2+v3 签名（v4 false 正常）/ .so+.arsc+.png 全 STORE（compress=0）——三件套
+  满足（装必败点无）。
+- **phase0-3 矩阵正确**（zip 内容实测）：phase0 armeabi-only / phase1 armeabi+arm64-v8a（双 ABI）/
+  phase2 armeabi-v7a+arm64-v8a / phase3 arm64-only（去广告终态）——aapt native-code 只显示末项
+  有误导性，以 unzip lib/ 为准。
+- **gitignore vs 产物**：*.apk/dist/ 排除（二进制意图内），`!dist/MANIFEST.md` 入库为交付基准 ✓。
+- 非缺陷：phase_rs_rust 的 minSdk 19 + arm64-v8a-only（arm64 需 API 21+，19 为保守下限，可装于
+  21+ 有 arm64 设备）。
+
 ## D4 渲染/GL 域审计（2026-12-04，ROUND_52d 续后续子项）
 
 **闭环事实**：D4 判据（GL 状态泄漏/顶点索引/0x502/viewport/NDC/纹理行对齐/shader 生命周期/
