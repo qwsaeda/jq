@@ -40,6 +40,18 @@ emu 负载噪声非代码回归（git diff 证实改动仅游戏逻辑，未触�
 **测试**：215 lib + 集成全绿（含新增突变判据）；clippy 0 警；android 交叉编译 0 错 0 警；
 arm64 so 14 符号。
 
+## D8 git 卫生域审计（2026-12-04，ROUND_52d 续后续子项）
+
+**闭环事实**：D8 判据（应入未入/commit 失真/红线违规/大文件历史/分支/gitignore 效果/
+脏状态/杂物/dist 跟踪/原子性）审计——
+- **无新缺陷**：工作区干净（无未跟踪杂物）；main 与 origin/main 同步；gitignore 全效
+  （无"已跟踪但应忽略"文件）；各域审计独立 commit（原子性）+ 描述性 message（无失真）；
+  红线无违规（forward/reverse purity 门禁 PASS）。
+- **观察（非缺陷）**：`.git` 98M——历史含 `rev64/reverse/src_jni_translated/jqt_vtbl.c`
+  大 blob（~9.8MB × 多版本），系逆向资料删除的**历史残留**；AGENTS.md 明示"历史可从 git
+  恢复"（考古意图保留），非意外大文件；如后续要瘦身可 `git filter-repo` 重写（需用户裁决，
+  不擅自做——会破坏考古）。
+
 ## D6 交付物/包管理域审计（2026-12-04，ROUND_52d 续后续子项）
 
 **闭环事实**：D6 判据（三件套/签名/minSdk 矩阵/gitignore vs 构建依赖/双源漂移/verify 假绿/
