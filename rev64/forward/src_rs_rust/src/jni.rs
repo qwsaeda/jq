@@ -27,7 +27,7 @@ fn ai_due_reached(now: u64, due: u64) -> bool {
 /// ★ ROUND_99 D5-01：棋子守恒看门狗的【纯判定】（提到 crate 根，桌面可测）。
 ///   返回越界类型或 None。原实现把判定埋在 android-only 模块内，桌面 setprop 是
 ///   no-op → 看门狗自身假 FAIL（-2 合法同归被误报）在桌面零判据。
-///   阈值：-2 是炸弹同归/同级互杀的合法上界（board_conservation.rs 已逐动作证明），
+///   阈值：-2 是炸弹同归/同级互杀的合法上界（`inv_violation` 已逐动作证明），
 ///   超过 -2 仍是真数据丢失，必检出。
 #[cfg(any(target_os = "android", test))] // 桌面非测试构建无调用者 → dead_code 门禁
 #[inline]

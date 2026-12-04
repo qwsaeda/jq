@@ -62,7 +62,7 @@ fn rail_path_engineer(st: &State, fr: i32, fc: i32, tr: i32, tc: i32) -> bool {
 
 /// ★ ROUND_51e（MOVE_ANIM_SDD §3 M1）：工兵铁路 BFS **路径**（含 from/to 的格序列）。
 ///
-/// 语义与既有可达性判定**逐点一致**（4 邻接顺序、`rail_edge` 真实铁路边、目标格免 walkable
+/// 语义与既有可达性判定**逐点一致**（4 邻接顺序、`rail_edge_v`/`rail_edge_h` 真实铁路边、目标格免 walkable
 /// 可吃子、起点免 walkable、容量上限 64），只多记录前驱以便回溯路径。
 fn rail_path_engineer_path(st: &State, fr: i32, fc: i32, tr: i32, tc: i32) -> Option<Vec<usize>> {
     // 目标格自身须可走（可通行 or 可吃子）；滑行终点须为空格（规格 §3：工兵滑行不吃子）
