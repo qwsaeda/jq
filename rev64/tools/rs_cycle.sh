@@ -9,6 +9,10 @@
 #   bash rev64/tools/rs_cycle.sh --dev IP:PORT
 # 判据: 编译无 error + 13 项全 PASS（12/12 + [8.6] 渗透轮）+ 装机前渗透快检 PASS + so 哈希对账一致 + 启动进程存活
 set -u
+# ★ D2 审计（2026-12-04）：补 pipefail——全周期 orchestrator 无 pipefail，任何 grep|head
+#   管道（日志显示）在 grep 无匹配时静默返回 0（head 掩码），显示层假输出。加 pipefail
+#   不影响手动 RC 检查流程（无 set -e），但保证管道退出码真实（CODE_STYLE §9 假绿一型根治）。
+set -o pipefail
 RS=/disk/workspaces/jq/rev64/forward/src_rs
 TOOLS=/disk/workspaces/jq/rev64/tools
 DEV=${DEV:-10.0.182.146:5555}

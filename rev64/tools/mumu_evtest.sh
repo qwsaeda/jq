@@ -12,7 +12,7 @@
 #       （触摸 MuMu flaky 不达 native，走 OnCreate 自动触发路径；事件链路/规则引擎/音效真实）
 # 判据: 日志出现 "flagtest：... ev=3 Junqi.Flag" / "minetest：... ev=5 Junqi.Move" + 进程存活
 set -u
-DEV=${DEV:-10.0.182.146:5555}
+DEV=${DEV:-10.0.182.152:5555}
 # ★ ROUND_71 D10-01 P1 根治：原文全文硬编码旧【逆向】包名（37 处）→ 该脚本被
 #   mumu_regress.sh / mumu_fulltest.sh 调用，正向链路跑的是正向 app → 探的是
 #   错的 app，判据恒假红。修：包名/组件提为可配置变量，默认正向包名；

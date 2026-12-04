@@ -4,7 +4,7 @@
 # 一条命令完成：连接 → 装 APK → 启动 → 采集 logcat → 截图 → 关键日志摘要 → 判定
 # 用法：
 #   bash rev64/tools/mumu_verify.sh [apk路径] [设备地址]
-#   默认 apk = /tmp/opencode/p32_v178e5.apk，设备 = 10.0.182.146:5555
+#   默认 apk = /tmp/opencode/p32_v178e5.apk，设备 = 10.0.182.152:5555
 #
 # 判定逻辑（诚实边界）：
 #   - dlopen 失败 → FAIL（UnsatisfiedLinkError / failed to link）
@@ -12,7 +12,7 @@
 #   - 额外看纹理管线日志（F_9e204/F_9e0f0）→ 判定纹理是否真上传
 set -u
 APK=${1:-/tmp/opencode/p32_v178e5.apk}
-DEV=${2:-10.0.182.146:5555}
+DEV=${2:-10.0.182.152:5555}
 # ★ PKG 必须从 APK 自动推导（§〇d 修正：旧版硬编码 com.cnvcs.junqi → 验错包！
 #   翻译体 APK 是 com.cnvcs.junqi32/1.78，原版 com.cnvcs.junqi/1.52 同设备共存）
 AAPT=$(ls /disk/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots/*/fs/opt/android/build-tools/*/aapt 2>/dev/null | head -1)

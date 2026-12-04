@@ -8,7 +8,9 @@
 #   `||` 永不触发（实测）。必须先取 ROOT 检查 git 返回码，再 cd。
 ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "✗ pre-commit: 无法定位仓库根（git rev-parse 失败），哈希门禁被绕过" >&2; exit 1; }
 cd "$ROOT" || { echo "✗ pre-commit: 无法进入仓库根 $ROOT" >&2; exit 1; }
-STAGED=$(git diff --cached --name-only)
+# ★ D2 审计（2026-12-04）：`git diff --cached` 失败（索引损坏/权限）→ STAGED 空 → grep 不中
+#   → 门禁静默跳过（与 ROUND_25 D8-01 同类"定位失败绕过"）。修：git diff 失败必须阻断。
+STAGED=$(git diff --cached --name-only 2>/dev/null) || { echo "✗ pre-commit: git diff --cached 失败（索引不可读），哈希门禁被绕过" >&2; exit 1; }
 if echo "$STAGED" | grep -qE 'dist/MANIFEST.md|INDEX_FORWARD.md|dist/phase_rs_rust.apk'; then
   python3 rev64/tools/hash_baseline_consistency_check.py >/tmp/precommit_hash_check.log 2>&1
   rc=$?

@@ -7,7 +7,7 @@
 #   bash rev64/tools/mumu_fulltest.sh --dev IP:PORT
 # 判据: 全项 PASS 才 exit 0（走子 EAT 事件 + FLAG ev=3 + MINE ev=5 + 重开 stage=PLAY + 和棋 + 认输 + 困毙 + close/pop 音效）
 set -u
-DEV=${DEV:-10.0.182.146:5555}
+DEV=${DEV:-10.0.182.152:5555}
 TOOLS=/disk/workspaces/jq/rev64/tools
 SKIP_WALK=0
 while [[ $# -gt 0 ]]; do

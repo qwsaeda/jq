@@ -56,8 +56,14 @@ echo "  截图: /tmp/e2e_mingqi.png（明棋棋子显示人工核对）"
 # ④ 重进不崩
 echo "[3] 重进不崩"
 $A shell "am force-stop $PKG; sleep 1; am start -n $PKG/com.qwsaeda.App" >/dev/null 2>&1
-sleep 4
-PID=$($A shell pidof $PKG 2>/dev/null | tr -d '\r' | head -1)
+# ★ D2 审计（2026-12-04）：固定 sleep 4 → 轮询 pidof——app 冷启动（houdini 转译）慢，
+#   固定 sleep 抓不到 pid = flaky FAIL（CODE_STYLE §11 固定 sleep→轮询）。
+PID=""
+for i in 1 2 3 4 5 6 7 8 9 10; do
+  PID=$($A shell pidof $PKG 2>/dev/null | tr -d '\r' | head -1)
+  [ -n "$PID" ] && break
+  sleep 1
+done
 [ -n "$PID" ] && pass "重进 pid=$PID" || fail "重进无 pid"
 
 echo "=== E2E 判定: $([ $FAIL -eq 0 ] && echo PASS || echo FAIL) ==="

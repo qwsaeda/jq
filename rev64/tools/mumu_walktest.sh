@@ -10,11 +10,11 @@
 #   --seq "f,t f,t ..."  批量走子序列（每对一步：选 f → 走 t）
 #   --expect EVENT   验证最后一步事件（EAT/BOMB/MOVE/FLAG，大小写不敏感）
 #   --check-turn   验证 turn 交替持续（"turn 切回蓝方" ≥ SEQ 步数，红 AI 应着闭环）
-#   --dev IP:PORT   默认 10.0.182.146:5555
+#   --dev IP:PORT   默认 10.0.182.152:5555
 # 坐标: 调 walk_coords.py（cell→tap 公式固化）
 # 判据: 每步"选中 from + 走 to"日志出现（多轮重试，触摸 flaky 环境限制）
 set -u
-DEV=${DEV:-10.0.182.146:5555}
+DEV=${DEV:-10.0.182.152:5555}
 TOOLS=/disk/workspaces/jq/rev64/tools
 RESTART=0
 EXPECT=""

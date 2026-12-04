@@ -40,6 +40,26 @@ emu 负载噪声非代码回归（git diff 证实改动仅游戏逻辑，未触�
 **测试**：215 lib + 集成全绿（含新增突变判据）；clippy 0 警；android 交叉编译 0 错 0 警；
 arm64 so 14 符号。
 
+## D2 工具链门禁域审计（2026-12-04，ROUND_52d 续后续子项）
+
+**闭环事实**：D2 判据（静默失败/幂等/门禁 bypass/弱锚/固定 sleep/硬编码/路径假设/循环依赖）
+扫查结果——
+- **陈旧硬编码设备 IP**（5 脚本默认 `10.0.182.146`，历史 IP 已死——`adb -s .146 get-state`
+  "device not found"，权威设备 = `.152`）：修 `mumu_evtest/mumu_fulltest/mumu_regress/mumu_verify/
+  mumu_walktest` 默认 DEV → `10.0.182.152:5555`（含注释）。原默认指向死设备 = 门禁打到错误目标。
+- **固定 sleep → 轮询**（`e2e_touch_check.sh` 步骤④ 重进 pidof）：旧 `sleep 4` 抓 pid
+  （houdini 冷启动慢 → flaky FAIL）；修 pidof 轮询 10×1s。设备实证：重进 pid 双跑 PASS。
+- **门禁 bypass 硬化**（`pre_commit_hash_guard.sh`）：`git diff --cached` 失败（索引损坏/权限）
+  → STAGED 空 → grep 不中 → 门禁静默跳过（与 ROUND_25 D8-01"定位失败绕过"同类）；修
+  `git diff --cached || exit 1`（失败必须阻断）。
+- **pipefail 补**（`rs_cycle.sh`）：全周期 orchestrator 无 pipefail → 任何 grep|head 管道在
+  grep 无匹配时静默返回 0（head 掩码）；补 `set -o pipefail`（无 set -e，不影响手动 RC 流程）。
+- 非缺陷确认：`build_phases.sh` 2 处 `|| true` 为 grep -c 返回 1 的防御（0 计数后置判 FAIL，非吞错）；
+  `rust_all.sh` 门禁已硬化（假绿根因已修，注释记录 RC+排 FAILED+ok≥1 三条件一致）；
+  `pre_commit_hash_guard.sh` line 9 git rev-parse 失败已 exit 1（ROUND_25 修过）。
+- **E2E 首跑 flake 确认**（非本轮引入）：e2e 首跑步骤①② FAIL（坐标 NONE/☰ 无响应）系
+  houdini 冷启动 10s waitp 偶超时（脚本注释 28-29 已文档化）；重跑 PASS 实锤非回归。
+
 ## D1 代码质量域审计（2026-12-04，ROUND_52d 续后续子项）
 
 **闭环事实**：D1 三子项（死代码/注释漂移/魔法数字）扫查结果——
