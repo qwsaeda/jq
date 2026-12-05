@@ -2149,6 +2149,7 @@ fn worker_bfs_dist(st: &State, side: crate::state::Side, flag: (i32, i32)) -> i3
     }
 }
 
+
 /// 着法排序键（升序 = 高分先搜，alpha-beta 剪枝效率关键）。
 fn order_key(st: &State, mv: &Move) -> i32 {
     if mv.is_flip {
