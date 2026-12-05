@@ -1365,6 +1365,18 @@ fn evaluate(st: &State) -> i32 {
             if piece_threatener(st, i, me).is_some() {
                 if my_rank <= 3 {
                     s -= threat_penalty(my_rank);
+                } else if worker_protection_active(st, me)
+                    && my_rank == i32::from(RANK_WORKER.0)
+                {
+                    // ★ ROUND_60（战术层：工兵保障·阶段区分，2026-12-05，用户"提升 AI 终局转化"）：
+                    //   工兵威胁重罚**仅在挖满 3 雷后（胜法阶段）**生效——暗棋工兵是唯一胜法载体，
+                    //   挖满雷后工兵被威胁 = 胜法丧失（和棋）。挖雷前（<3）不罚：工兵须保持进攻
+                    //   挖雷（重罚会让工兵躲威胁不挖雷 → 不赢，实测"全阶段重罚"胜18→11 负优化）。
+                    //   诊断依据（seed5 过程中，winner=None）：挖满雷时工兵 cell8 曼哈顿 2（本应扛旗），
+                    //   AI 让工兵退到 cell13 曼哈顿 3（路径被敌工兵互杀+己方地雷堵死）打转 100 步——
+                    //   工兵退离旗是"被威胁躲避"（工兵 rank9>3 弱子不罚，旧规则）。
+                    //   值低于强子威胁罚（司令≈480）以免过度保守。（设计参数，ROUND_60 实测回归。）
+                    s -= WORKER_THREAT_PENALTY;
                 }
             } else if let Some(att) = piece_threatener(st, i, opp) {
                 let att_rank = i32::from(rank_of(&st.cells[att]));
@@ -1841,6 +1853,22 @@ const CAMP_BONUS: i32 = 60;
 ///   时 AI 优先逃，而不是推进/送死）。依据原文「行营、大本营是个安全岛」（安全岛免疫）。
 ///   设计参数（原文未定义威胁珍惜度；> 一次推进/接敌最大分，< 必胜 MATE 半程）。
 const THREAT_BASE: i32 = 80;
+/// ★ ROUND_60（战术层：工兵保障·阶段区分，2026-12-05）：**挖满雷后工兵威胁罚**。
+///   仅 mode==FLIP && cfg4 && mines_cleared>=3（胜法阶段）生效——挖满雷后工兵被威胁
+///   = 胜法丧失（和棋）；挖雷前不罚（工兵须保持进攻挖雷，全阶段重罚胜18→11 负优化）。
+///   值低于强子威胁罚（司令 material+80≈480）以免工兵过度保守，高于工兵材料（60）
+///   以体现"胜法丧失"量级。（设计参数，原文未定义，ROUND_60 实测回归确定。）
+const WORKER_THREAT_PENALTY: i32 = 200;
+
+/// ★ ROUND_60（战术层：工兵保障·阶段区分，2026-12-05）：**工兵保护是否生效**（可测纯函数）。
+///   生效条件（三条**同时**）：暗棋（mode==FLIP）+ cfg4（工兵专属胜法开）+ 我方已挖满 3 雷
+///   （胜法阶段）。挖雷前（<3）不生效——工兵须保持进攻挖雷（全阶段重罚胜18→11 负优化）。
+///   抽为 pub 纯函数供单测锁定阶段语义（突变删 `>=3` 条件 → 判据 FAIL）。
+pub fn worker_protection_active(st: &State, me: crate::state::Side) -> bool {
+    st.mode == crate::state::MODE_FLIP
+        && st.cfg[4] == 1
+        && st.mines_cleared[me as usize] >= 3
+}
 /// 我方被威胁子 → 罚 `material(my_rank) + THREAT_BASE`（强子被威胁罚重，弱子罚轻——弱子
 ///   可作炮灰牺牲，强子必须保）。敌子被威胁 → 等量奖（敌子将被吃=好）。
 fn threat_penalty(rank: i32) -> i32 {
@@ -2670,6 +2698,33 @@ mod tests {
             plain_lay,
             "布局玩法下挖雷进度不参与评估（原文：任何棋子都能扛军旗）"
         );
+    }
+
+    // ★ ROUND_60（战术层：工兵保障·阶段区分）判据：**工兵保护生效条件**（不变量，非写死分值）。
+    //   突变删 `>=3` 条件 → ②断言 FAIL（非恒真/不空转）；删 cfg4/mode 门控 → ④③ FAIL。
+    #[test]
+    fn worker_protection_active_phase_gate() {
+        // ① 暗棋 + cfg4 + 挖满 3 雷 → 生效（胜法阶段，工兵=唯一胜法载体须保）
+        let mut s = State::new();
+        s.mode = MODE_FLIP;
+        s.cfg = [1, 1, 1, 1, 1];
+        s.mines_cleared = [3, 0];
+        assert!(worker_protection_active(&s, SIDE_BLUE),
+            "暗棋 cfg4 挖满 3 雷 = 胜法阶段，工兵保护应生效");
+        // ② 挖雷前（2 颗）→ 不生效（工兵须保持进攻挖雷；全阶段重罚胜18→11 负优化）
+        s.mines_cleared = [2, 0];
+        assert!(!worker_protection_active(&s, SIDE_BLUE),
+            "挖雷前（<3）工兵保护不应生效（工兵须保持进攻挖雷，全阶段重罚是负优化）");
+        // ③ 布局玩法 → 不生效（原文：任何棋子都能扛军旗，工兵非特殊）
+        s.mines_cleared = [3, 0];
+        s.mode = MODE_LAY;
+        assert!(!worker_protection_active(&s, SIDE_BLUE),
+            "布局玩法下工兵非特殊胜法载体（任何子可扛旗）");
+        // ④ cfg4 关 → 不生效（无工兵专属胜法）
+        s.mode = MODE_FLIP;
+        s.cfg = [1, 1, 1, 1, 0];
+        assert!(!worker_protection_active(&s, SIDE_BLUE),
+            "cfg4 关 = 无工兵专属胜法（cfg4 门控是原文条款）");
     }
 
     // ★ ROUND_49：工兵到旗的 BFS 路径距离（取代曼哈顿）。曼哈顿在"工兵被己方子堵死"时
