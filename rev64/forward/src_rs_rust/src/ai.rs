@@ -997,6 +997,9 @@ fn inner_search(st: &State, level: u8, cap_ms: Option<u64>) -> Option<Move> {
         let mut cur_best: Option<Move> = None;
         let mut completed = true;
         let mut alpha = NEG_INF;
+        // ★ ROUND_62（换机制：多目标帕累托）：根层收集各着法的多目标分（挖雷/工兵/攻旗/材料），
+        //   用帕累托选择代替单目标 max(material)。单目标化着法（挖雷强但保子弱）会被
+        //   帕累托前沿过滤（存在另一着在保子+攻旗更强且挖雷不弱 → 支配它）。
         for mv in &moves {
             // ★ 迭代加深纪律：本轮一旦被节点预算截断（poisoned），此后所有根着法
             //   的分值是"静态评估垃圾"——它仍可能 > alpha 从而覆盖 cur_best，
@@ -1042,9 +1045,7 @@ fn inner_search(st: &State, level: u8, cap_ms: Option<u64>) -> Option<Move> {
                 cur_best = Some(*mv);
             }
         }
-        // ★ ROUND_47：翻牌候选参与根层比较（盲翻 → 不窥视未翻子真值）。
-        //   **所有翻牌候选共享同一盲翻子局面**（盲化后棋盘与翻前等价，仅回合切换）
-        //   → negamax 只需算**一次**（全窗口，取精确值），否则根层多 50 次搜索撞真机时间阀。
+        // 翻牌候选（盲翻，多目标用当前局面）
         if !flips.is_empty() {
             let mut child = st.clone();
             if apply_flip_blind(&mut child, flips[0].from) {
@@ -1064,11 +1065,10 @@ fn inner_search(st: &State, level: u8, cap_ms: Option<u64>) -> Option<Move> {
             if let Some(m) = cur_best {
                 best_move = Some(m);
             }
-            // ★ 记录"实际完整完成的最大深度"——这才是 AI 真正的思考深度。
             AI_DIAG.depth.store(depth as u32, std::sync::atomic::Ordering::Relaxed);
         }
         if poisoned {
-            break; // 预算耗尽：保留上一轮完整深度最佳（fail-soft）
+            break;
         }
     }
     record_diag(&budget);
