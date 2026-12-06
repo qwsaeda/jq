@@ -15,8 +15,13 @@ const AI_REPLY_DELAY_MS: u64 = 500;
 ///   玩家【翻棋】后 AI 应着延迟从 500ms 提到 **1000ms**——翻子揭示需要更长的观察窗
 ///   （玩家要看清翻出来是 rank 几 + 定色，再等 AI 动）；走子仍 500ms（动作明确无需长停）。
 ///   1000ms ≈ 10 tick（OnTimer 每 100ms），停顿自然不拖沓。
+/// ★ 2026-12-06 用户"翻棋都很慢，重新设计"（ROUND_70）：1000ms 是**纯观察窗**（非动画/
+///   决策——AI 决策实测 0-1ms、翻棋动画 320ms 均不慢，唯一慢 = 固定延迟）。1000ms 内
+///   动画 320ms 早已播完，剩下 680ms 纯干等 → 翻棋阶段 ~20 步 = 20 秒纯等待。
+///   **重新设计**：翻棋节奏 = 动画揭示(320) + 最小观察窗(280) = **600ms**（用户 2026-12-06
+///   裁决，比 1s 提速 40%）。600ms ≈ 6 tick，玩家看清翻出子后 AI 立即应着，不拖沓。
 #[cfg(any(target_os = "android", test))]
-const AI_FLIP_REPLY_DELAY_MS: u64 = 1000;
+const AI_FLIP_REPLY_DELAY_MS: u64 = 600;
 /// 纯判定：now 是否已到应着时间。due==0（无排期）恒 false。
 #[cfg(any(target_os = "android", test))]
 #[inline]
@@ -2134,12 +2139,18 @@ mod ai_reply_timing_tests {
         const { assert!(AI_REPLY_DELAY_MS <= 1000, "延迟过长会拖沓") };
     }
 
-    /// ★ 2026-11-26 用户"翻棋回合休息1s停顿"：翻棋延迟须明显长于走子（揭示观察窗），
-    ///   且恰为 1000ms（用户指定），不拖沓。
+    /// ★ 2026-12-06 用户"翻棋都很慢，重新设计"（ROUND_70）：1000ms 纯观察窗是翻棋慢
+    ///   唯一根因（AI 决策 0-1ms、翻棋动画 320ms 均不慢）。重新设计 = 动画揭示 + 最小
+    ///   观察窗。判据锁**新值 + 不变量**（非"恰 1000ms"）：
+    ///   - 延迟 ≥ 翻棋动画窗口 320ms（保证玩家看清翻出 rank + 定色）；
+    ///   - 延迟 ≤ 700ms（用户 2026-12-06 裁决 600ms，≤700 保证不拖沓，上限余量 100ms）；
+    ///   - 延迟 > 走子 500ms（翻棋揭示观察窗须比动作明确的走子略长，保留语义区分）。
+    ///   ★ 突变可杀伤：改回 1000ms → 超 700ms 上限 FAIL；改到 400ms → 低于动画窗口 FAIL。
     #[test]
     fn flip_reply_delay_is_one_second_perception() {
         // const 块内不能调 assert_eq!（非 const assert_failed），用 assert! 手比。
-        const { assert!(AI_FLIP_REPLY_DELAY_MS == 1000, "用户指定翻棋停顿 1s") };
+        const { assert!(AI_FLIP_REPLY_DELAY_MS >= 320, "翻棋延迟须 ≥ 动画窗口（看清翻出子）") };
+        const { assert!(AI_FLIP_REPLY_DELAY_MS <= 700, "翻棋延迟过长会拖沓（用户裁决 600ms）") };
         const { assert!(AI_FLIP_REPLY_DELAY_MS > AI_REPLY_DELAY_MS, "翻棋观察窗须 > 走子延迟") };
     }
 
