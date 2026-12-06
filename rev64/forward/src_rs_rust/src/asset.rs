@@ -644,6 +644,20 @@ pub(crate) trait DrawTarget {
     );
 }
 
+/// ★ 消重复（重构）：光圈 4 边填充——FX_CAPTURE/FX_MUTUAL_FROM/FX_FLIP/FX_AI_FLIP 4 处同模式
+///   （4× t.fill 画矩形边框，仅 glow/pad/e 参数不同）。提取公共函数（纯等价重写，零行为改动）。
+///   调用点保留 e/glow/pad 计算（动画节奏不同），仅 4 边填充提取。
+#[inline]
+pub(crate) fn draw_glow_border(
+    t: &mut impl DrawTarget,
+    ex0: usize, ey0: usize, ew: usize, eh: usize, e: usize, glow: [u8; 4],
+) {
+    t.fill(ex0, ey0, ew, e, glow);
+    
+    t.fill(ex0, ey0, e, eh, glow);
+    t.fill(ex0 + ew - e, ey0, e, eh, glow);
+}
+
 mod imp {
     use super::{Tex, DrawTarget};
     use std::io::Cursor;
@@ -1154,10 +1168,7 @@ mod imp {
                                 let pad = 6usize;
                                 let ex0 = dx0.saturating_sub(pad); let ey0 = dy0.saturating_sub(pad);
                                 let ew = pw + pad * 2; let eh = ph + pad * 2;
-                                t.fill(ex0, ey0, ew, e, glow);
-                                t.fill(ex0, ey0 + eh - e, ew, e, glow);
-                                t.fill(ex0, ey0, e, eh, glow);
-                                t.fill(ex0 + ew - e, ey0, e, eh, glow);
+                                super::draw_glow_border(t, ex0, ey0, ew, eh, e, glow);
                                 // ★ 2026-11-26 被吃子揭示（治"无故棋子消失"观感）：把被吃子【正面】
                                 //   画出渐缩——暗棋下被吃的背面子不再"凭空消失"，玩家能看到自己
                                 //   吃掉的是 rank 几（旧版背面直接消失 → 不知发生啥 = 误读为 bug）。
@@ -1187,10 +1198,7 @@ mod imp {
                                 let pad = 6usize;
                                 let ex0 = dx0.saturating_sub(pad); let ey0 = dy0.saturating_sub(pad);
                                 let ew = pw + pad * 2; let eh = ph + pad * 2;
-                                t.fill(ex0, ey0, ew, e, glow);
-                                t.fill(ex0, ey0 + eh - e, ew, e, glow);
-                                t.fill(ex0, ey0, e, eh, glow);
-                                t.fill(ex0 + ew - e, ey0, e, eh, glow);
+                                super::draw_glow_border(t, ex0, ey0, ew, eh, e, glow);
                             }
                         }
                         // 玩家翻棋过渡（★ ROUND_70 续 200ms）：白闪渐隐（= 我方翻子）。
@@ -1203,10 +1211,7 @@ mod imp {
                                 let pad = 8usize;
                                 let ex0 = dx0.saturating_sub(pad); let ey0 = dy0.saturating_sub(pad);
                                 let ew = pw + pad * 2; let eh = ph + pad * 2;
-                                t.fill(ex0, ey0, ew, e, glow);
-                                t.fill(ex0, ey0 + eh - e, ew, e, glow);
-                                t.fill(ex0, ey0, e, eh, glow);
-                                t.fill(ex0 + ew - e, ey0, e, eh, glow);
+                                super::draw_glow_border(t, ex0, ey0, ew, eh, e, glow);
                             }
                         }
                         // ★ AI 应着翻棋（★ ROUND_70 续 200ms）：橙色脉冲外框（= 对方翻子，与玩家白框区分）。
@@ -1219,10 +1224,7 @@ mod imp {
                                 let pad = 10usize;
                                 let ex0 = dx0.saturating_sub(pad); let ey0 = dy0.saturating_sub(pad);
                                 let ew = pw + pad * 2; let eh = ph + pad * 2;
-                                t.fill(ex0, ey0, ew, e, glow);
-                                t.fill(ex0, ey0 + eh - e, ew, e, glow);
-                                t.fill(ex0, ey0, e, eh, glow);
-                                t.fill(ex0 + ew - e, ey0, e, eh, glow);
+                                super::draw_glow_border(t, ex0, ey0, ew, eh, e, glow);
                             }
                         }
                         // 选中高亮（空格无需画选中框，但棋子需要）
@@ -1697,6 +1699,44 @@ mod menu_text_tests {
             assert!(MENU_TEXT_Y[i] + MENU_TEXT_H <= MENU_TEXT_IMG_H, "槽{} Y 越界", i);
         }
         assert_eq!(&img[..4], &[0x89, b'P', b'N', b'G']);
+    }
+}
+
+/// ★ 重构消重复判据（SDD 纪律：判据突变可杀伤，防空转）：draw_glow_border 等价 4×fill
+///   画矩形 4 边光圈（顶/底/左/右）。突变可杀伤：删任一 fill → 对应边像素缺失 → FAIL。
+///   用 CPU 合成器（imp::CpuTarget）渲 1 张含光圈的帧，断言 4 边各有非背景像素。
+#[cfg(test)]
+mod draw_glow_border_tests {
+    use super::*;
+    /// 4 边光圈判据：draw_glow_border 在 (ex0,ey0,ew,eh) 画 e 厚度边框 → 顶/底/左/右 4 边
+    ///   各应有非背景像素（突变删某 fill → 该边全背景 → 计数 0 → FAIL）。
+    #[test]
+    fn glow_border_four_sides_have_pixels() {
+        let _l = super::TEST_FX_LOCK.lock().unwrap();
+        // CPU 合成器 450×800（RGB + alpha，初始全 0 = 背景）
+        let w = 450usize; let h = 800usize;
+        let mut buf = super::imp::CpuTarget::new(w, h);
+        let (ex0, ey0, ew, eh, e) = (40usize, 50usize, 100usize, 80usize, 6usize);
+        let glow: [u8; 4] = [255, 180, 60, 200];
+        super::draw_glow_border(&mut buf, ex0, ey0, ew, eh, e, glow);
+        let rgba = buf.into_rgba(); // w*h*4，像素 (x,y) 索引 y*w*4 + x*4
+        // alpha 通道（每像素第 4 字节）> 100 = 光圈像素（背景全 0）
+        let alpha_at = |x: usize, y: usize| -> u8 {
+            if x >= w || y >= h { return 0; }
+            rgba[y * w * 4 + x * 4 + 3]
+        };
+        // 顶边（y=ey0）：ex0+2..ex0+ew-2 区间内某像素 alpha>100
+        let top_hit = (ex0 + 2..ex0 + ew - 2).any(|x| alpha_at(x, ey0) > 100);
+        // 底边（y=ey0+eh-e）
+        let bot_hit = (ex0 + 2..ex0 + ew - 2).any(|x| alpha_at(x, ey0 + eh - e) > 100);
+        // 左边（x=ex0）：ey0+2..ey0+eh-2 区间内某像素
+        let left_hit = (ey0 + 2..ey0 + eh - 2).any(|y| alpha_at(ex0, y) > 100);
+        // 右边（x=ex0+ew-e）
+        let right_hit = (ey0 + 2..ey0 + eh - 2).any(|y| alpha_at(ex0 + ew - e, y) > 100);
+        assert!(top_hit, "顶边应有光圈像素（突变删 t.fill(ex0,ey0,ew,e) → 顶边全背景 FAIL）");
+        assert!(bot_hit, "底边应有光圈像素（突变删 t.fill(ex0, ey0+eh-e) → FAIL）");
+        assert!(left_hit, "左边应有光圈像素（突变删 t.fill(ex0,ey0,e,eh) → FAIL）");
+        assert!(right_hit, "右边应有光圈像素（突变删 t.fill(ex0+ew-e,ey0,e,eh) → FAIL）");
     }
 }
 
