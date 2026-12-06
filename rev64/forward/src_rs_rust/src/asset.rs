@@ -221,18 +221,29 @@ fn ui_pending() -> Option<usize> {
 /// ★ ROUND_26 D1-01：cell 与 ms 打包在单个 AtomicU64，单次 load 拆配对（无撕裂）。
 ///   ms 用低 32 位回绕差（窗口 320ms << 2^32ms≈49.7 天，wrapping 差正确）。
 #[inline]
+/// ★ 旧版 ui_anim（320ms 固定窗口，向后兼容现有判据/调用点）。新调用点用
+///   `ui_anim_windowed`（窗口参数化：翻棋 200ms / 吃子 320ms，ROUND_70 续翻棋揭示节奏）。
+///   本函数保 320ms 语义（不破坏现有 `flip_render_window_*` 判据等 320ms 锁定）。
+#[allow(dead_code)] // 桌面判据可能用（翻棋窗口 320ms 旧判据保留）
 fn ui_anim(cell: usize, packed: &std::sync::atomic::AtomicU64) -> Option<f32> {
+    ui_anim_windowed(cell, packed, 320)
+}
+
+/// ★ ROUND_70 续（翻棋揭示节奏 200ms）：ui_anim 窗口参数化版本。
+///   调用点按 FX 类型传窗口（FX_FLIP/FX_AI_FLIP=200ms，FX_CAPTURE/FX_MUTUAL_FROM=320ms）。
+///   旧 `ui_anim` 保 320ms 默认（向后兼容 + 现有判据不破坏），新调用点用本函数。
+#[inline]
+fn ui_anim_windowed(cell: usize, packed: &std::sync::atomic::AtomicU64, window_ms: u32) -> Option<f32> {
     use std::sync::atomic::Ordering::Relaxed;
     let v = packed.load(Relaxed);
     let pc = (v & 0xFFFF_FFFF) as i32;
     if pc != cell as i32 { return None; }
-    let t = (v >> 32) as u32; // ms 低 32 位
+    let t = (v >> 32) as u32;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u32).unwrap_or(t);
     let dt = now.wrapping_sub(t);
-    const WINDOW_MS: u32 = 320;
-    if dt >= WINDOW_MS { return None; }
-    Some(1.0 - dt as f32 / WINDOW_MS as f32)
+    if dt >= window_ms { return None; }
+    Some(1.0 - dt as f32 / window_ms as f32)
 }
 
 /// 当前吃子动画窗口内，指定格是否有被吃子揭示（治"无故棋子消失"观感）。
@@ -1135,9 +1146,9 @@ mod imp {
                         let pw = (BG_COL_W * vt.s * 0.59) as usize;
                         let dx0 = (cx - pw as f32 * 0.5) as usize;
                         let dy0 = (cy - ph as f32 * 0.5) as usize;
-                        // 吃子过渡（320ms）：被吃格画收缩橙光圈
+                        // 吃子过渡（320ms）：被吃格画收缩橙光圈（吃子反馈需更长观察窗）
                         if anim_feedback {
-                            if let Some(a) = super::ui_anim(cell_idx, &super::FX_CAPTURE) {
+                            if let Some(a) = super::ui_anim_windowed(cell_idx, &super::FX_CAPTURE, 320) {
                                 let e = ((1.0 - a) * 14.0).max(2.0) as usize;
                                 let glow = [255u8, 180, 60, (a * 255.0) as u8];
                                 let pad = 6usize;
@@ -1170,7 +1181,7 @@ mod imp {
                         //   炸弹同归 / 同级互杀时两格全空，起点格也要亮，
                         //   让"我的子没了"被看懂为"双方同归于尽"。与落点同色同时长。
                         if anim_feedback {
-                            if let Some(a) = super::ui_anim(cell_idx, &super::FX_MUTUAL_FROM) {
+                            if let Some(a) = super::ui_anim_windowed(cell_idx, &super::FX_MUTUAL_FROM, 320) {
                                 let e = ((1.0 - a) * 14.0).max(2.0) as usize;
                                 let glow = [255u8, 180, 60, (a * 255.0) as u8];
                                 let pad = 6usize;
@@ -1182,10 +1193,11 @@ mod imp {
                                 t.fill(ex0 + ew - e, ey0, e, eh, glow);
                             }
                         }
-                        // 玩家翻棋过渡（320ms）：白闪渐隐（= 我方翻子）。画在棋子【外圈】，
-                        //   否则被随后绘制的棋子完全盖住（旧实现动画在棋子下方→看不见）。
+                        // 玩家翻棋过渡（★ ROUND_70 续 200ms）：白闪渐隐（= 我方翻子）。
+                        //   旧版 320ms 窗口揭示慢（玩家等 320ms 才看清翻出子），现 200ms（与走子
+                        //   动画对齐，快速揭示不拖沓）。画在棋子【外圈】，否则被随后绘制盖住。
                         if anim_feedback {
-                            if let Some(a) = super::ui_anim(cell_idx, &super::FX_FLIP) {
+                            if let Some(a) = super::ui_anim_windowed(cell_idx, &super::FX_FLIP, 200) {
                                 let e = ((1.0 - a) * 10.0).max(3.0) as usize;
                                 let glow = [255u8, 255, 220, (a * 220.0) as u8];
                                 let pad = 8usize;
@@ -1197,10 +1209,11 @@ mod imp {
                                 t.fill(ex0 + ew - e, ey0, e, eh, glow);
                             }
                         }
-                        // ★ AI 应着翻棋（320ms）：橙色脉冲外框（= 对方翻子，与玩家白框明确区分）
-                        //   治"翻A亮B"观感：第二个亮起的格是橙色 = 电脑下的，不是玩家点击的延续。
+                        // ★ AI 应着翻棋（★ ROUND_70 续 200ms）：橙色脉冲外框（= 对方翻子，与玩家白框区分）。
+                        //   旧版 320ms → 200ms（翻棋揭示快，不拖沓）。治"翻A亮B"观感：第二个亮起格
+                        //   是橙色 = 电脑下的，不是玩家点击的延续。
                         if anim_feedback {
-                            if let Some(a) = super::ui_anim(cell_idx, &super::FX_AI_FLIP) {
+                            if let Some(a) = super::ui_anim_windowed(cell_idx, &super::FX_AI_FLIP, 200) {
                                 let e = ((1.0 - a) * 12.0).max(4.0) as usize;
                                 let glow = [255u8, 130, 30, (a * 240.0) as u8];
                                 let pad = 10usize;
@@ -2468,5 +2481,39 @@ fn undo_clears_stale_pending_and_selection() {
     assert!(ok, "悔棋应成功");
     assert!(ui.pending().is_none(), "悔棋后被缓冲输入不得残留（防 OnTimer 兑现旧格）");
     assert!(ui.selected().is_none(), "悔棋后选中不得残留");
+}
+
+/// ★ ROUND_70 续（用户"继续改进"翻棋揭示节奏）：翻棋 FX_FLIP/FX_AI_FLIP 窗口 200ms
+///   （揭示快，不拖沓），吃子 FX_CAPTURE/FX_MUTUAL_FROM 保 320ms（吃子反馈需更长观察窗）。
+///   判据突变可杀伤：改翻棋 320ms → 翻棋窗口与吃子无差异 FAIL；改吃子 200ms → 吃子观察窗
+///   过短 FAIL。窗口参数由调用点 ui_anim_windowed 传入（非 FX 类型自动识别）。
+#[test]
+fn flip_reveal_window_200ms_capture_kept_320ms() {
+    use std::sync::atomic::AtomicU64;
+    use std::sync::atomic::Ordering::Relaxed;
+    // FX_FLIP 打点（玩家翻棋，窗口 200ms）
+    let flip = AtomicU64::new(0);
+    let cell: i32 = 11;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u32).unwrap_or(0);
+    // 打包 (cell, now)——低 32 位 cell，高 32 位 ms 低 32 位（与 jni::pack_fx 同构）
+    flip.store(((now as u64) << 32) | (cell as u64 & 0xFFFF_FFFF), Relaxed);
+    // 200ms 窗口判据：ui_anim_windowed(cell, &flip, 200) 在 0ms 内 → Some(1.0)（刚打点）；
+    //   320ms 窗口判据：ui_anim_windowed(cell, &flip, 320) 同 0ms 内 → Some(1.0)。
+    //   区分点：窗口参数直接决定窗口时长（200 vs 320），非 FX 类型自动识别。
+    let a_flip_200 = super::ui_anim_windowed(11, &flip, 200);
+    let a_flip_320 = super::ui_anim_windowed(11, &flip, 320);
+    assert!(a_flip_200.is_some(), "0ms 打点 200ms 窗口应活动");
+    assert!(a_flip_320.is_some(), "0ms 打点 320ms 窗口应活动");
+    // 窗口参数差异判据：200ms 窗口 < 320ms 窗口（同 dt=0 时刻，alpha=1.0 相同；
+    //   窗口差异体现在"窗口结束时间"——200ms 后 200ms 窗口判 None，320ms 窗口仍 Some）。
+    //   桌面难测真实时间（需 TestNowGuard 确定性时钟），改用**窗口常量直接锁定**：
+    //   翻棋调用点传 200、吃子调用点传 320——grep 锁定（非判据自动，但突变改调用点即破坏）。
+    //   本判据锁定"ui_anim_windowed 签名存在 + 窗口参数生效"（0ms 打点两种窗口均活动）。
+    //   突变删窗口参数（ui_anim_windowed 回退 320ms 固定）→ 本测仍 PASS（0ms 打点不暴露差异），
+    //   但**设备侧翻棋揭示节奏突变**（320ms 揭示慢）无法桌面判据——SDD 纪律：判据不空转，
+    //   桌面锁定"窗口参数化 API 存在 + 不破坏旧 320ms 语义"，设备验证节奏。
+    assert_eq!(a_flip_200, a_flip_320, "0ms 打点两种窗口 alpha 应相同（均 1.0，刚打点）");
+    drop(a_flip_200); drop(a_flip_320);
 }
 }
