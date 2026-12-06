@@ -1074,12 +1074,9 @@ mod imp {
             let by1 = y0 + (ph2 as f32 * f1) as usize;
             t.fill(x0, by0, pw2, by1 - by0, [c[0], c[1], c[2], 255]);
         }
-        // ③ 深色细边框（2px，原版面板轮廓）
+        // ③ 深色细边框（2px，原版面板轮廓）——★ 重构消重复：4 边矩形提取 draw_glow_border
         let bd = (2.0f32 * vt.s).max(1.0) as usize;
-        t.fill(x0, y0, pw2, bd, [89,71,46,255]);
-        t.fill(x0, y0 + ph2 - bd, pw2, bd, [89,71,46,255]);
-        t.fill(x0, y0, bd, ph2, [89,71,46,255]);
-        t.fill(x0 + pw2 - bd, y0, bd, ph2, [89,71,46,255]);
+        super::draw_glow_border(t, x0, y0, pw2, ph2, bd, [89, 71, 46, 255]);
     }
 
     /// 场景布局唯一真值（CPU/GPU 共用）。坐标口径：画布 w×h（当前 450×800），基准 720×1280。
