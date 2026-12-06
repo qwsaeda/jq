@@ -136,7 +136,7 @@ mod tests {
     fn gpu_prewarm_covers_all_tex_variants() {
         // ★ 防静默降级（CODE_STYLE §9）：asset::Tex 每加一个变体，gpu.rs 的 ALL_TEX 必须同步预热，
         //   否则该纹理的 quad 在 build_vertices 取不到尺寸 → GPU 帧失败 → 静默回落 CPU。
-        let asset = include_str!("../asset.rs");
+        let asset = include_str!("../asset/mod.rs");
         let gpu = include_str!("gpu.rs");
         let enum_body = asset
             .split("pub(crate) enum Tex {")
