@@ -31,6 +31,10 @@ fn ai_due_reached(now: u64, due: u64) -> bool {
 #[cfg(target_os = "android")]
 mod android_impl;
 #[cfg(target_os = "android")]
+mod state_impl; // 全局锁/状态域
+#[cfg(target_os = "android")]
+mod fx; // JNI 事件反馈打点域
+#[cfg(target_os = "android")]
 mod test_hooks; // 设备测试钩子域（从 android_impl.rs 拆出）
 #[cfg(target_os = "android")]
 use android_impl::*; // re-export android_impl 内部项（JNI 导出等，桌面不编译）

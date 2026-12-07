@@ -2,6 +2,8 @@
 //! OnUpdate 每帧扫描 jq.* 属性触发测试钩子（存档/复盘/结束/AI 强度等），写结果属性。
 //! 依赖 android_impl 的 with_lock/with_game/fx_*/G_* 私有项（re-export 为 pub(crate)）。
 use crate::jni::android_impl::*; // glob 取全部 pub(crate) 项（依赖 20+）
+use crate::jni::fx::*; // FX 打点域（从 android_impl 拆出）
+use crate::jni::state_impl::*; // 全局锁/状态域
 use crate::{ai, evt, rules, ui};
 use crate::state::{Cell, Ev, Rank, RANK_EMPTY, RANK_TOP, SIDE_BLUE, SIDE_RED, SIDE_UNKNOWN, Stage, State, Winner, MODE_FLIP};
 use crate::jni::inv_violation;
