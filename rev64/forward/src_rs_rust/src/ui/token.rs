@@ -18,12 +18,19 @@ pub mod palette {
     /// 全屏模态遮罩压暗分母（dim(num,den) → RGB×num/den；65 = 压暗到 35%）
     pub const MODAL_DIM_DIV: u8 = 65;
 
-    /// 音量滑轨轨道（灰）
+    /// 音量滑轨轨道（凹槽内壁深，beveled groove；原版 slider.cfg 不可得 → 正向自绘，UI_DESIGN_SDD §4）
     pub const TRACK_GRAY: [u8; 3] = [90, 90, 90];
     /// 音量滑轨滑块手柄（亮）
     pub const KNOB_LIGHT: [u8; 3] = [235, 235, 245];
     /// 滑块手柄上沿高光
     pub const KNOB_EDGE: [u8; 3] = [160, 160, 170];
+    /// 凹槽上下沿高光（bevel，内凹感）
+    pub const TRACK_HL_TOP: [u8; 3] = [235, 220, 190];
+    pub const TRACK_HL_BOT: [u8; 3] = [140, 118, 86];
+    /// 滑块蓝渐变（顶/中/底，对齐 BtnNormal 按钮光泽；原版滑块同光泽风）
+    pub const KNOB_BLUE_TOP: [u8; 3] = [58, 126, 177];
+    pub const KNOB_BLUE_MID: [u8; 3] = [19, 117, 190];
+    pub const KNOB_BLUE_BOT: [u8; 3] = [7, 106, 179];
 
     /// 对局信息数值框底色（深色）
     pub const INFO_BOX_BG: [u8; 3] = [30, 30, 30];

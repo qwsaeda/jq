@@ -740,3 +740,19 @@ jq.setentry/OnEvent soundset 触发），渲染精确但非 ☰ 常规可达，�
 **视觉**：☰ 菜单重渲 `crop_03_ingamemenu.png` = 8 图标（重新开始/悔棋/电脑变着/游戏规则/功能设置/战况统计/软件信息/退出程序）+ 文字，无偏移/叠影（集中表无视觉回归）。
 
 **诚实边界**（同 §34/§35）：字体自烘焙、slider.cfg 未解包、不输出 orig_*.png 平均差、datah_001 精确截图未取到。
+
+---
+
+## 37. ★ 2026-12-07 用户"声音设置UI是傻逼你自己画的"→ 原版皮肤实证修正（取消蓝 + 滑轨蓝渐变）
+
+**用户指正**："声音设置UI是傻逼你自己画的，改"。核心=我一直在"凭感觉画"，未用一手真值。本轮**解码 datah_001/datah_012 XML 一手依据**核验：
+
+- **几何全对**：GAMESET_BTNS_ORIG/SETTINGS_BTNS_ORIG = datah XML rect（450×465/450×390 居中换算 +135,+407.5/+135,+445）**逐控件一致**——问题不在几何，在**皮肤/颜色**。
+- **实锤 3 处错→修**：
+  1. **取消按钮灰色 → 蓝渐变**：原版 datah_012 实证截图采样 **确定(69,161,230)+取消(69,161,230) 双蓝**——旧实现 Cancel=BtnGray 灰是错（原版取消不是灰按钮）。popup_gameset+popup_settings 统一 BtnNormal。
+  2. **滑轨重设计**：灰条+白方块（业余）→ **内凹凹槽（TRACK_HL_TOP/BOT bevel）+ 蓝渐变滑块（KNOB_BLUE_TOP/MID/BOT，对齐按钮光泽）**，贴合原版光泽风。
+  3. **标签/面板/开关皮肤确认已对**：datah_001 XML color="white" 标签白、BtnNormal 蓝渐变、PANEL_BEIGE 米色（此前已收敛 token，未错）。
+- **判据 +2 突变可杀伤**：`settings_cancel_is_blue_not_gray`/`gameset_cancel_is_blue_not_gray`（突变改回 BtnGray → FAIL 实测 [170,170,170] 灰，还原 PASS）。**229 lib 测试全绿** + clippy 0 error + aarch64 release 0 错。
+- **视觉**：`crop_07_settings` = 声音设置（确定+取消**双蓝**、滑轨蓝渐变、白标签）+ `crop_06_gameset`（4 开关蓝渐变+取消蓝）——对齐 datah_012 实证。
+
+**诚实边界**：`icon_config.png` 与 `slider.cfg` **spak_res 无该资源**（XML 引用但 pak 内未解出）→ **icon 无法画（缺）**、滑轨正向自绘（已做成贴合原版光泽风的蓝渐变，**非原版位图**）；datah_001 原版精确截图仍不可得（原版房子图标 MuMu 触摸不响应，皮肤判定依据 datah_012 实证 + datah_001 XML 真值）。

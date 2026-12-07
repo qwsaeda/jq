@@ -1011,7 +1011,7 @@ mod popup_toggle_slider_tests {
         let rgba = buf.into_rgba();
         // Volume 滑轨 SETTINGS_BTNS_ORIG[2] = 255,677-562,725；轨道中心 y≈701（track_h=14 居中）。
         let p = crate::ui::token::palette::TRACK_GRAY;
-        let k = crate::ui::token::palette::KNOB_LIGHT;
+        let k = crate::ui::token::palette::KNOB_BLUE_MID;
         // 轨道：滑轨左段（滑块前）应有 TRACK_GRAY；突变改轨道色魔数 → 此处不命中 → FAIL
         let mut track_hit = false;
         for x in 260..420usize {
@@ -1019,13 +1019,50 @@ mod popup_toggle_slider_tests {
             if rgba[i] == p[0] && rgba[i + 1] == p[1] && rgba[i + 2] == p[2] { track_hit = true; break; }
         }
         assert!(track_hit, "音量滑轨轨道应为 Palette::TRACK_GRAY({:?})（突变改轨道色 → 不命中）", p);
-        // 滑块：右端（volume 默认 100 → 滑块在右端）应有 KNOB_LIGHT
+        // 滑块：右端（volume 默认 100 → 滑块在右端）应有 KNOB_BLUE_MID（蓝渐变，对齐按钮光泽）
         let mut knob_hit = false;
         for x in 520..560usize {
             let i = (701 * w + x) * 4;
             if rgba[i] == k[0] && rgba[i + 1] == k[1] && rgba[i + 2] == k[2] { knob_hit = true; break; }
         }
-        assert!(knob_hit, "音量滑块应为 Palette::KNOB_LIGHT({:?})（突变改滑块色 → 不命中）", k);
+        assert!(knob_hit, "音量滑块应为 Palette::KNOB_BLUE_MID({:?})（突变改滑块色 → 不命中）", k);
+    }
+
+    #[test]
+    fn settings_cancel_is_blue_not_gray() {
+        let _l = crate::asset::TEST_FX_LOCK.lock().unwrap();
+        crate::asset::FX_SOUND_ON.store(1, std::sync::atomic::Ordering::Relaxed);
+        crate::asset::FX_BTN_SOUND_ON.store(1, std::sync::atomic::Ordering::Relaxed);
+        crate::asset::FX_VOLUME.store(100, std::sync::atomic::Ordering::Relaxed);
+        let (w, h) = (720usize, 1280usize);
+        let mut buf = CpuTarget::new(w, h);
+        let vt = ViewTransform::new(w as i32, h as i32);
+        popup_settings(&mut buf, w, h, &vt);
+        let rgba = buf.into_rgba();
+        // SETTINGS_BTNS_ORIG[4] = 取消 375,750-555,810；中心 (465,780)。取左缘内侧 (400,780)。
+        // ★ 原版 datah_012 实证：确定**和取消都蓝渐变**（采样双蓝）→ 取消不得是灰。
+        let i = (780 * w + 400) * 4;
+        let px = &rgba[i..i + 4];
+        assert!(is_blue_btn(px),
+            "settings 取消按钮应为蓝渐变（原版 datah_012 实证双蓝），实测 {:?}（突变改回 BtnGray → FAIL）",
+            &px[..3]);
+    }
+
+    #[test]
+    fn gameset_cancel_is_blue_not_gray() {
+        let _l = crate::asset::TEST_FX_LOCK.lock().unwrap();
+        let (w, h) = (720usize, 1280usize);
+        let mut buf = CpuTarget::new(w, h);
+        let vt = ViewTransform::new(w as i32, h as i32);
+        let cfg = [1u8, 1, 1, 1, 1];
+        popup_gameset(&mut buf, w, h, &vt, &cfg);
+        let rgba = buf.into_rgba();
+        // GAMESET_BTNS_ORIG[5] = 取消 375,793-555,853；中心 (465,823)。取左缘内侧 (400,823)。
+        let i = (823 * w + 400) * 4;
+        let px = &rgba[i..i + 4];
+        assert!(is_blue_btn(px),
+            "gameset 取消按钮应为蓝渐变（原版 datah_012 实证双蓝），实测 {:?}（突变改回 BtnGray → FAIL）",
+            &px[..3]);
     }
 
     #[test]

@@ -29,23 +29,34 @@ pub(crate) fn draw_toggle<T: DrawTarget>(t: &mut T, vt: &ViewTransform,
     }
 }
 
-/// ★ UI_DESIGN_SDD §1.3 Slider 组件原语（单一实现）。音量滑轨：轨道 TRACK_GRAY +
-///   滑块 KNOB_LIGHT（上沿 KNOB_EDGE 高光）；滑块 x 按 vol_pct(0..100) 定位；无文字
-///   （原版 Slider 无 text）。颜色收敛 token::palette（UI_DESIGN_SDD §1.2）。
+/// ★ UI_DESIGN_SDD §1.3 Slider 组件原语（单一实现）。音量滑轨：
+///   轨道 = 内凹凹槽（TRACK_GRAY 内壁 + 上下沿高光 TRACK_HL_TOP/TRACK_HL_BOT bevel）；
+///   滑块 = 蓝渐变竖条（KNOB_BLUE_TOP/MID/BOT，对齐 BtnNormal 光泽，原版滑块同光泽风）。
+///   滑块 x 按 vol_pct(0..100) 定位；无文字（原版 Slider 无 text）。颜色收敛 token::palette。
+///   ★ 原版 slider.cfg 不可得（spak_res 无该资源）→ 正向自绘，诚实边界见 UI_DESIGN_SDD §4。
 pub(crate) fn draw_slider<T: DrawTarget>(t: &mut T, vt: &ViewTransform,
                                           x0: f32, y0: f32, x1: f32, y1: f32, vol_pct: u8) {
     use crate::ui::token::palette as P;
     let (a, b, cw, ch) = base_rect(vt, x0, y0, x1 - x0, y1 - y0);
+    // 凹槽：高 14 居中；内壁 TRACK_GRAY，上下 2px 高光 bevel（上亮/下暗 → 内凹）
     let track_h = 14usize;
     let ty = b + ch.saturating_sub(track_h) / 2;
     t.fill(a, ty, cw, track_h, [P::TRACK_GRAY[0], P::TRACK_GRAY[1], P::TRACK_GRAY[2], 255]);
+    t.fill(a, ty, cw, 2, [P::TRACK_HL_TOP[0], P::TRACK_HL_TOP[1], P::TRACK_HL_TOP[2], 255]);
+    t.fill(a, ty + track_h - 2, cw, 2, [P::TRACK_HL_BOT[0], P::TRACK_HL_BOT[1], P::TRACK_HL_BOT[2], 255]);
+    // 滑块：蓝渐变竖条（宽 28，高 ch.min(40)），上/中/下三段渐变
     let vol = (vol_pct.min(100)) as f32 / 100.0;
     let knob_w = 28usize;
     let kx = a + ((cw.saturating_sub(knob_w)) as f32 * vol) as usize;
     let kh = ch.min(40usize);
     let ky = b + (ch.saturating_sub(kh)) / 2;
-    t.fill(kx, ky, knob_w, kh, [P::KNOB_LIGHT[0], P::KNOB_LIGHT[1], P::KNOB_LIGHT[2], 255]);
-    t.fill(kx, ky, knob_w, 3, [P::KNOB_EDGE[0], P::KNOB_EDGE[1], P::KNOB_EDGE[2], 255]);
+    let th = kh / 3;
+    t.fill(kx, ky, knob_w, th, [P::KNOB_BLUE_TOP[0], P::KNOB_BLUE_TOP[1], P::KNOB_BLUE_TOP[2], 255]);
+    t.fill(kx, ky + th, knob_w, th.max(1), [P::KNOB_BLUE_MID[0], P::KNOB_BLUE_MID[1], P::KNOB_BLUE_MID[2], 255]);
+    t.fill(kx, ky + th * 2, knob_w, kh - th * 2, [P::KNOB_BLUE_BOT[0], P::KNOB_BLUE_BOT[1], P::KNOB_BLUE_BOT[2], 255]);
+    // 滑块左/右 1px 深边（立体感）
+    t.fill(kx, ky, 1, kh, [20, 60, 110, 255]);
+    t.fill(kx + knob_w - 1, ky, 1, kh, [20, 60, 110, 255]);
 }
 
 pub(crate) fn popup_gameset<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &ViewTransform,
@@ -59,12 +70,11 @@ pub(crate) fn popup_gameset<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &V
             for (i, &(x0,y0,x1,y1)) in crate::ui::GAMESET_BTNS_ORIG.iter().enumerate() {
                 if i < 4 {
                     draw_toggle(t, vt, x0 as f32, y0 as f32, x1 as f32, y1 as f32, cfg[i] == 1);
-                } else if i == 4 {
+                } else {
+                    // ★ 原版 datah_012 实证：Ok **和 Cancel 都是蓝渐变**（采样 (69,161,230) 双蓝）。
+                    //   旧实现 Cancel=BtnGray 灰是错（原版取消不是灰按钮）→ 统一 BtnNormal。
                     let (a,b,cw,ch) = base_rect(&vt, x0 as f32, y0 as f32, (x1-x0) as f32, (y1-y0) as f32);
                     blit_9slice(t, Tex::BtnNormal, a,b,cw,ch, 8,16,8,16, [255,255,255,255]);
-                } else {
-                    let (a,b,cw,ch) = base_rect(&vt, x0 as f32, y0 as f32, (x1-x0) as f32, (y1-y0) as f32);
-                    blit_9slice(t, Tex::BtnGray, a,b,cw,ch, 8,16,8,16, [255,255,255,255]);
                 }
             }
             // 图集 220×414 = 9 行×46（烘焙真值）；行距走标准常量 46（不再按图集高度反推）
@@ -107,14 +117,13 @@ pub(crate) fn popup_settings<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &
                     0 => draw_toggle(t, &vt, x0 as f32, y0 as f32, x1 as f32, y1 as f32, super::ui_sound_on()),
                     1 => draw_toggle(t, &vt, x0 as f32, y0 as f32, x1 as f32, y1 as f32, super::ui_btn_sound_on()),
                     2 => draw_slider(t, &vt, x0 as f32, y0 as f32, x1 as f32, y1 as f32, super::ui_volume()),
-                    3 => {
+                    3 | 4 => {
+                        // ★ 原版 datah_012 实证：确定 **和取消都蓝渐变**（采样 (69,161,230) 双蓝）。
+                        //   旧实现 Cancel=BtnGray 灰是错 → 统一 BtnNormal。
                         let (a,b,cw,ch) = base_rect(&vt, x0 as f32, y0 as f32, (x1-x0) as f32, (y1-y0) as f32);
                         blit_9slice(t, Tex::BtnNormal, a,b,cw,ch, 8,16,8,16, [255,255,255,255]);
                     }
-                    _ => {
-                        let (a,b,cw,ch) = base_rect(&vt, x0 as f32, y0 as f32, (x1-x0) as f32, (y1-y0) as f32);
-                        blit_9slice(t, Tex::BtnGray, a,b,cw,ch, 8,16,8,16, [255,255,255,255]);
-                    }
+                    _ => {}
                 }
             }
             // 确定/取消：原版共用图集行 3=确定 / 行 4=取消（实测 bbox 75×36 / 74×37）
