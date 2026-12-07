@@ -70,6 +70,9 @@ gate_G0(){
   done
   # ★ ROUND_17 P1-1：挂正向纯净度门禁（G0 是需求/设计冻结，正适合检查"文档/代码不依赖逆向"）
   python3 $TOOLS/forward_purity_check.py || { echo "正向纯净度 FAIL（逆向资料不得影响正向开发）"; ok=1; }
+  # ★ 2026-12-07：挂 UI 出处溯源门禁（用户"所有UI都要有出处和证明"）。
+  #   防"无出处元素"回流：每个弹窗/皮肤/图集必须在 UI_SOURCE_TRACE.md 有出处或诚实边界。
+  python3 $TOOLS/ui_source_check.py || { echo "UI 出处溯源 FAIL（有无出处元素，见 UI_SOURCE_TRACE.md）"; ok=1; }
   # ★ 2026-11-26：挂全仓逆向纯净度门禁（结构层：逆向产物/工具回流 + 悬空引用）。
   #   forward_purity 只扫正向代码/文档，对 tools/ 根脚本/顶层逆向报告/已删工具的死调用不可见。
   python3 $TOOLS/reverse_purity_check.py || { echo "全仓逆向纯净度 FAIL（逆向资料回流或悬空引用）"; ok=1; }

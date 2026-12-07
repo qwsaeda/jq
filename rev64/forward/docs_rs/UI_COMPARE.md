@@ -771,3 +771,31 @@ jq.setentry/OnEvent soundset 触发），渲染精确但非 ☰ 常规可达，�
 **视觉**：声音设置滑轨 = **原版蓝胶囊轨道 + 白圆滑块**（`crop_07_settings_v3.png`），不再是自绘灰条。
 
 **诚实边界**（UI_SOURCE_TRACE §4）：`icon_config.png`（弹窗左上角图标）spak_res 无资源 + datah/datax 图标集逐一目视无齿轮图标→**无法画**；Info 框数字 7 段自绘（原版系统字体不可得）；弹窗面板米色渐变自绘（色值采样原版 (207,180,133)）；字体自烘焙（data_font_all.ttf 非 APK 内）。
+
+---
+
+## 39. ★ 2026-12-07 用户"你自己画的UI全删除"→ 4 类无出处自绘元素全部移除
+
+**用户指正**："你自己画的UI全删除"。经确认范围 = UI_SOURCE_TRACE §4 的 4 类无原版出处自绘元素（用户选定"全删 4 项"）。
+
+**删除清单**（原出处状态 → 删除内容）：
+
+| 元素 | 原状态（S5 自绘） | 删除内容 |
+|---|---|---|
+| 弹窗面板米色渐变 | dlg.cfg(datah_215) 有 9patch 内边距，但 dlg.png 纹理未解出 → 引擎自绘渐变 | `popup_shell` 渐变三段 + 深色边框移除；**保留全屏模态遮罩**（alpha 0.35） |
+| Info 7 段数字 | 原版为运行时系统字体 TransTextBox，Rust 无字体渲染 | `draw_number` + `SEG_DIGITS` 函数整体移除；Info 框背景块一并删 |
+| 复盘回放控制条 | 无对应 datah XML 独立弹窗（纯自绘） | `popup_replay` 函数体清空 |
+| 字体字形（全部 UI 文字） | 自烘焙图集（data_font_all.ttf 非 APK 内资源）；仅 XML 文本内容有出处，字形无出处 | `dlg_label`/`dlg_label_tex`/`text_rows` 三函数整体移除 + popups.rs 全部文字调用清零 |
+| ☰ 菜单深色面板底 | `t.dim` 半透明黑自绘 | 移除（☰ 图标位图保留） |
+
+**保留清单**（有原版出处，不许删）：按钮 datah_207/209/208、开关 btn.cfg(datah_205)+datah_207/209、滑轨 datah_241/242/244、☰ 8 图标 imen_icons_atlas、☰/↩ 图标 imen_hamburger_atlas、主菜单 datax_294 + 按钮/房子位图。
+
+**删除后 UI 效果**：弹窗无背景（透明，叠在棋盘上）、无文字（标题/标签/按钮文字/☰ 菜单文字全不画）、对局信息无数值、复盘无控制条。仅剩**原版位图皮肤**（按钮/开关/滑轨/图标）。
+
+**判据**：新增 `asset::tests::self_drawn_ui_removed_tests` 4 条防回流判据（`popup_shell_draws_no_beige_panel` 像素断言 / `popup_replay_draws_nothing` 渲染零像素 / `no_self_drawn_draw_calls_or_tokens_in_popups` 静态禁入口 / `ingamemenu_keeps_original_icon_bitmaps` 防过度删除）+ 改写 `ingamemenu_has_no_self_drawn_overlay`（原 `dim_is_black_alpha_overlay` 反相断言）。**突变验证**：加回米色渐变→FAIL（命中 (207,180,132) 于 (135,482)）/ 加回控制条→FAIL / 加回 REPLAY_STRIP_BG 令牌→FAIL。
+
+**判据移除**（元素没了，判据不空转）：`popup_newgame_row_tests::newgame_text_rows_have_distinct_and_owned_glyphs`、`popup_design_tokens_tests::popups_no_literal_dlg_row`（无调用点后恒真=空转）。
+
+**门禁**：`ui_source_check.py` 新增 Check F（popups.rs/mod.rs 静态禁自绘绘制入口与自绘令牌回流）+ Check G（矩阵 §4 必须登记 4 类已删元素）；突变全 FAIL 实测。
+
+**结果**：231 lib 测试全绿（227 存量 + 4 新增）+ clippy 0 error + aarch64 release 0 错。

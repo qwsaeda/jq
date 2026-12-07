@@ -67,60 +67,9 @@ mod draw_glow_border_tests {
 ///   不再依赖"图集高度 ÷ 绘制行数"的算术。
 ///   判据（突变可杀伤）：行距被改成非 46（如 64）→ Title 行与 玩法: 行取到**同一图集行**的相邻切片，
 ///   两条行的字形轮廓完全相同 → 判据①FAIL；且值文本会串进标签行带 → 判据②FAIL。
-#[cfg(test)]
-mod popup_newgame_row_tests {
-    use crate::asset::*;
-    use crate::render::coord::ViewTransform;
-
-    /// 一行的字形轮廓：每列是否有**文字**像素。判据=近白（标签/值 白字）或近黑（Title 黑字），
-    ///   且明确排除面板米色底 (207,180,132) 与原版蓝按钮皮肤——按钮落在文字行带内但不是字。
-    fn is_glyph(a: &[u8]) -> bool {
-        a[3] >= 120 && ((a[0] >= 225 && a[1] >= 225 && a[2] >= 225)
-            || (a[0] <= 95 && a[1] <= 95 && a[2] <= 95))
-    }
-
-    fn profile(rgba: &[u8], w: usize, x0: usize, x1: usize, y0: usize, y1: usize) -> Vec<bool> {
-        (x0..x1).map(|x| {
-            (y0..y1.min(rgba.len() / (4 * w))).any(|y| is_glyph(&rgba[(y * w + x) * 4..(y * w + x) * 4 + 4]))
-        }).collect()
-    }
-
-    #[test]
-    fn newgame_text_rows_have_distinct_and_owned_glyphs() {
-        let _l = crate::asset::TEST_FX_LOCK.lock().unwrap();
-        let (w, h) = (720usize, 1280usize);
-        let mut buf = CpuTarget::new(w, h);
-        let vt = ViewTransform::new(w as i32, h as i32);
-        popup_newgame(&mut buf, w, h, &vt); // 经 mod.rs `use popups::*` 的 pub(crate) 再导出
-        let rgba = buf.into_rgba();
-
-        // 面板 135,482-585,797（datah_062 450×315 居中偏移）；文字行中心 y=508/563/638/580/655
-        // ① 逐行必须**各自有**字形（行距错 → 某行取到空带/混合带 → 轮廓空）
-        let rows = [(508usize, 16usize), (563, 16), (638, 16), (580, 18), (655, 18)];
-        let profs: Vec<Vec<bool>> = rows.iter().map(|&(cy, dy)| {
-            let p = profile(&rgba, w, 140, 580, cy - dy, cy + dy);
-            assert!(p.iter().any(|&b| b), "文字行 y={} 带内应有字形像素（行距错误→取到空带）", cy);
-            p
-        }).collect();
-        // ② 判据①：Title（图集行 0）与 玩法: 标签（图集行 1）是**不同字**，轮廓必须不同。
-        //   行距错算 64 → 两行取到 atlas[0..92) 与 atlas[64..158) 的相邻切片，字形轮廓高度重合
-        //   → 汉明距离塌缩 → FAIL（这就是 04_newgame 图上"字叠字全糊"的机械判据）。
-        let hamming = profs[0].iter().zip(profs[1].iter()).filter(|(a, b)| a != b).count();
-        assert!(
-            hamming >= 40,
-            "Title'新局' 与标签'玩法:' 字形轮廓汉明距离={}（应 ≥40，两行是不同图集行）——\
-             突变把行距从 46 改成 64 → 两行取到同一图集行的相邻切片 → 距离塌缩 → FAIL",
-            hamming,
-        );
-        // ③ 判据②：标签行（图集行 1，中心 x=230，宽 130）的右侧值区不应有标签字形；
-        //   行距错算会把"布局明棋"值文本串进标签行带 → FAIL。
-        let label_only = profile(&rgba, w, 340, 420, 547, 579);
-        assert!(
-            !label_only.iter().any(|&b| b),
-            "标签行 y=563 的右侧值区(340..420)应无标签字形（行距错算→值文本串入标签行带）",
-        );
-    }
-}
+/// ★ 判据 popup_newgame_row_tests 已按用户 2026-12-07 指令删除（"你自己画的UI全删除"）：
+///   原判据测 NewGame 弹窗的**文字行字形轮廓**（自烘焙字形，无原版出处）。
+///   文字绘制已整体移除 → 判据失去测对象。原版皮肤位图（BtnNormal 等）保留且有出处。
 
 #[cfg(test)]
 mod menu_compose_tests {
@@ -974,8 +923,12 @@ mod popup_toggle_slider_tests {
         Some(xs.last().unwrap() - xs.first().unwrap() + 1)
     }
 
+    /// ★ 2026-12-07 用户"你自己画的UI全删除"：开关状态字「开/关」（自烘焙字形）已移除。
+    ///   原判据 settings_toggle_shows_zh_state_not_english（测状态字字形）失去测对象。
+    ///   保留皮肤判据：开关按状态选原版 btn.cfg 皮肤（开=BtnNormal 蓝 / 关=BtnGray 灰），
+    ///   突变改回恒灰/恒蓝/自绘绿块 → FAIL。
     #[test]
-    fn settings_toggle_shows_zh_state_not_english() {
+    fn settings_toggle_skin_reflects_state() {
         let _l = crate::asset::TEST_FX_LOCK.lock().unwrap();
         // ★ 全量并发下 FX_*（sound_on/volume）可能被其他测试改写 → 锁内显式设已知状态，判据确定。
         crate::asset::FX_SOUND_ON.store(1, std::sync::atomic::Ordering::Relaxed);
@@ -987,14 +940,8 @@ mod popup_toggle_slider_tests {
         popup_settings(&mut buf, w, h, &vt);
         let rgba = buf.into_rgba();
         // Sound 开关 SETTINGS_BTNS_ORIG[0] = 355,520-555,580，中心 y=550。
-        // ① 中心必须有白色状态字（中文"开/关"）；② 字宽 < 40 = 单字中文，
-        //   非英文 Sound（宽≈80）——突变把 draw_toggle 改回 dlg_label(Sound,106,29) → 宽塌缩/超限 → FAIL。
-        let gw = glyph_width(&rgba, w, 550, 360, 550);
-        assert!(gw.is_some(), "Sound 开关中心 y=550 应有开/关状态字（白字）");
-        let gw = gw.unwrap();
-        assert!(gw < 40, "Sound 开关状态字应为中文单字（宽 {}<40），非英文 Sound（宽≈80）", gw);
-        // ③ 开关按钮皮肤按状态：当前 sound_on（默认开）→ 蓝渐变（b>r）；突变恒灰/绿块 → FAIL
-        let cx = 400usize; // 按钮左缘内侧（避开中心字）
+        // 开关按钮皮肤按状态：当前 sound_on（默认开）→ 蓝渐变（b>r）；突变恒灰/绿块 → FAIL
+        let cx = 400usize; // 按钮左缘内侧
         let i = (550 * w + cx) * 4;
         assert!(is_blue_btn(&rgba[i..i + 4]), "Sound 开关（默认开）皮肤应蓝渐变（b>r）");
     }
@@ -1036,7 +983,7 @@ mod popup_toggle_slider_tests {
             }
             if knob_hit { break; }
         }
-        assert!(knob_hit, "音量滑块应为原版白圆（浅灰白像素，中心 205 系）（突变改回自绘 → 不命中）");
+        assert!(knob_hit, "音量滑块应为原版白圆 (slider_thumb 中心 {:?}，实测浅灰白像素)（突变改回自绘 → 不命中）", th);
     }
 
     #[test]
@@ -1123,19 +1070,9 @@ mod popup_design_tokens_tests {
         assert_eq!(R::INGAME_MENU_8.len(), 8, "☰ 菜单 8 项");
     }
 
-    #[test]
-    fn popups_no_literal_dlg_row() {
-        // UI_DESIGN_SDD §2.2：按钮文字行号必须走 DLG 集中表，禁裸写 dlg_label(t, <数字>。
-        // 突变（有人裸写行号散落）→ 本判据 FAIL（防回退到"散落魔数"状态）。
-        let src = include_str!("popups.rs");
-        let has_literal = src.lines().any(|l| {
-            let t = l.trim();
-            t.starts_with("dlg_label(t, ")
-                && t[13..].chars().next().map_or(false, |c| c.is_ascii_digit())
-        });
-        assert!(!has_literal,
-            "popups.rs 按钮文字行号必须走 DLG 集中表，禁裸写 dlg_label(t, <数字>（UI_DESIGN_SDD §2.2 防散落回退）");
-    }
+    /// 判据 popups_no_literal_dlg_row 已按用户 2026-12-07 指令删除（"你自己画的UI全删除"）：
+    ///   原判据静态检查 popups.rs 禁裸写 dlg_label(t, <数字>。文字绘制（dlg_label 系列）
+    ///   已整体移除 → 无裸写风险，判据失去测对象（防回流由 ui_source_check 门禁承担）。
 
     #[test]
     fn ingame_menu_icon_geometry_self_consistent() {
@@ -1160,3 +1097,90 @@ mod popup_design_tokens_tests {
     }
 }
 
+
+// ★ 2026-12-07 用户"你自己画的UI全删除"判据：4 项无出处自绘元素已移除（UI_SOURCE_TRACE §4）。
+//   本模块防回流（突变可杀伤）——若有人把自绘元素加回来 → FAIL。
+#[cfg(test)]
+mod self_drawn_ui_removed_tests {
+    use crate::asset::*;
+    use crate::render::coord::ViewTransform;
+
+    /// ① 弹窗面板米色渐变（引擎自绘，dlg.png 纹理未解出）已移除。
+    ///   突变：popup_shell 加回 PANEL_BEIGE 三段渐变 → 面板区出现米色像素 → FAIL。
+    #[test]
+    fn popup_shell_draws_no_beige_panel() {
+        let _l = crate::asset::TEST_FX_LOCK.lock().unwrap();
+        let (w, h) = (720usize, 1280usize);
+        let mut buf = CpuTarget::new(w, h);
+        let vt = ViewTransform::new(w as i32, h as i32);
+        // 面板 rect 取 NewGame 原值（135,482,450,315），覆盖全画布区域
+        popup_shell(&mut buf, w, h, 135.0, 482.0, 450.0, 315.0, &vt);
+        let rgba = buf.into_rgba();
+        use crate::ui::token::palette as P;
+        let beige = [P::PANEL_BEIGE_TOP, P::PANEL_BEIGE_MID, P::PANEL_BEIGE_BOT];
+        let mut hit = None;
+        for y in 482..797usize {
+            for x in 135..585usize {
+                let i = (y * w + x) * 4;
+                for &c in &beige {
+                    if rgba[i] == c[0] && rgba[i + 1] == c[1] && rgba[i + 2] == c[2] {
+                        hit = Some((x, y, c)); break;
+                    }
+                }
+                if hit.is_some() { break; }
+            }
+            if hit.is_some() { break; }
+        }
+        if let Some((x, y, c)) = hit {
+            panic!("弹窗面板米色渐变应已删除（突变加回 → 命中米色 {:?} 于 ({},{})）", c, x, y);
+        }
+    }
+
+    /// ② 复盘回放控制条（无对应 datah XML，纯自绘）已移除——popup_replay 不得写任何像素。
+    ///   突变：加回控制条底色/色块 → buf 非全 0 → FAIL。
+    #[test]
+    fn popup_replay_draws_nothing() {
+        let _l = crate::asset::TEST_FX_LOCK.lock().unwrap();
+        let (w, h) = (720usize, 1280usize);
+        let mut buf = CpuTarget::new(w, h);
+        let vt = ViewTransform::new(w as i32, h as i32);
+        popup_replay(&mut buf, &vt, None);
+        let rgba = buf.into_rgba();
+        let written = rgba.iter().any(|&b| b != 0);
+        assert!(!written, "复盘回放控制条应已删除（突变加回 → 渲染出像素）");
+    }
+
+    /// ③ 字体字形 + ④ 7 段数字的**绘制入口已删**（mod.rs dlg_label/dlg_label_tex/text_rows/draw_number
+    ///   函数整体移除，编译期即强制）。静态检查 popups.rs 无自绘绘制调用、无自绘令牌回流：
+    ///   突变（加回任一行）→ FAIL。
+    #[test]
+    fn no_self_drawn_draw_calls_or_tokens_in_popups() {
+        let src = include_str!("popups.rs");
+        let banned = ["text_rows(", "dlg_label(", "dlg_label_tex(", "draw_number(",
+                      "REPLAY_STRIP_BG", "INFO_BOX_BG", "draw_glow_border"];
+        for pat in banned {
+            assert!(!src.contains(pat),
+                "popups.rs 出现自绘绘制入口/自绘令牌 `{}`——按用户 2026-12-07 指令已删，不得回流", pat);
+        }
+        // mod.rs 中 4 个自绘函数本体也不得回流
+        let mod_src = include_str!("mod.rs");
+        for pat in ["fn dlg_label", "fn dlg_label_tex", "fn draw_number", "fn text_rows"] {
+            assert!(!mod_src.contains(pat),
+                "mod.rs 出现自绘函数定义 `{}`——已删，不得回流", pat);
+        }
+    }
+
+    /// 保留判据（防过度删除）：有原版出处的 ☰ 图标位图（imen_icons_atlas）必须仍在渲染。
+    ///   突变：把图标位图也删掉 → 面板区无像素 → FAIL。
+    #[test]
+    fn ingamemenu_keeps_original_icon_bitmaps() {
+        let _l = crate::asset::TEST_FX_LOCK.lock().unwrap();
+        let (w, h) = (720usize, 1280usize);
+        let mut buf = CpuTarget::new(w, h);
+        let vt = ViewTransform::new(w as i32, h as i32);
+        popup_ingamemenu(&mut buf, w, h, &vt);
+        let rgba = buf.into_rgba();
+        let nonempty = rgba.iter().step_by(4).any(|&b| b > 0);
+        assert!(nonempty, "☰ 菜单原版图标位图应仍在（防过度删除：有出处元素不许删）");
+    }
+}

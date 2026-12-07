@@ -14,6 +14,7 @@
 | `adversarial_audit_pipeline.sh` | 对抗审计回路编排（任务书 → 子代理执行 → 台账 → 父会话核验 → 修复回路） | `bash rev64/tools/adversarial_audit_pipeline.sh` |
 | `reverse_purity_check.py` | **全仓逆向纯净度门禁**（禁逆向产物/工具/文档回流；豁免历史台账与本门禁自身） | `python3 rev64/tools/reverse_purity_check.py` |
 | `forward_purity_check.py` | 正向代码/文档纯净度（无逆向依据 / 无空实现；溯源提及不阻断） | `python3 rev64/tools/forward_purity_check.py` |
+| `ui_source_check.py` | **UI 出处溯源门禁**（2026-12-07 用户"所有UI都要有出处和证明"）：弹窗/皮肤/图集必须在 UI_SOURCE_TRACE.md 有出处或诚实边界，资源引用必须真实存在 | `python3 rev64/tools/ui_source_check.py` |
 | `ui_control_audit.py` | 原版 datah 控件清单 vs 正向实现逐项对账（差异 0） | `python3 rev64/tools/ui_control_audit.py` |
 | `hash_baseline_consistency_check.py` | 交付哈希三处一致（实算 = MANIFEST = INDEX + phase3） | `python3 rev64/tools/hash_baseline_consistency_check.py` |
 | `pre_commit_hash_guard.sh` | pre-commit 哈希基准门禁（防 git add 早于 G4 同步） | 由 `install_hooks.sh` 安装 |

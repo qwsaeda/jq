@@ -59,7 +59,7 @@ Crate `junqi_rs` v1.0.0，cdylib+rlib；Android 依赖 jni0.21/wgpu30(gles)/poll
 | 类别 | 工具 |
 |---|---|
 | Rust 总入口/门禁 | `rust_all.sh`(一键全量) / `game_dev_pipeline.sh`(G0-G7 总入口) / `rebuild_rust_apk.sh` / `real_device.sh` / `patch_rust_app_guards.sh` |
-| **纯正向门禁** | `forward_purity_check.py`(代码/文档层) / **`reverse_purity_check.py`(全仓结构层：禁逆向产物·工具·依赖回流 + 禁悬空引用)** / `ui_control_audit.py` |
+| **纯正向门禁** | `forward_purity_check.py`(代码/文档层) / **`reverse_purity_check.py`(全仓结构层：禁逆向产物·工具·依赖回流 + 禁悬空引用)** / `ui_control_audit.py` / **`ui_source_check.py`(UI 出处溯源：2026-12-07 用户"所有UI都要有出处和证明"，防无出处元素回流)** |
 | 真值对齐 | `gen_ai_score_bridge_test.py` / `layout_align_check.py` / `geometry_const_check.py` / `event_code_map_check.py` / `magic_number_audit.py` |
 | UI/像素判据 | `ui_static_cmp.py` / `ui_truth_verify.py` / `ui_pixel_diff.py` / `ui_icon_pos_check.py`(像素位置) / `ui_offline_check.py` / `ui_color_check.py` / `render_pixel_check.py` |
 | 蓝图生成 | 21 个 `make_*_atlas.py`（UI 文字图集烘焙）|
@@ -68,7 +68,7 @@ Crate `junqi_rs` v1.0.0，cdylib+rlib；Android 依赖 jni0.21/wgpu30(gles)/poll
 | **工具清单** | `rev64/tools/TOOLS.md`（唯一权威清单，逆向专用工具已删）|
 
 ## 6. 交付物 `dist/`
-- `phase_rs_rust.apk`（27MB，md5 `05fec1f3…`，包名 com.qwsaeda.junqirs，arm64 so `92249e7e…`，v1+v2+v3）
+- `phase_rs_rust.apk`（27MB，md5 `5b30e2ea…`，包名 com.qwsaeda.junqirs，arm64 so `4e50913b…`，v1+v2+v3）
 - phase0-3.apk（四阶段）、`MANIFEST.md`（57 行，哈希基准 + 真机五判据）
 
 ## 规模汇总

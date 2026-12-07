@@ -7,7 +7,8 @@ mod move_anim;
 #[allow(unused_imports)]
 pub use fx::*; // FX 域（UiFx/set_ui_fx/FX_* 原子量渲染管线共享）
 pub use move_anim::*; // 走子动画域 + DrawTarget + draw_glow_border（build_scene 调）
-use crate::asset::popups::*; // 弹窗覆盖层（保序调用，ROUND_重构）
+#[allow(unused_imports)]
+use crate::asset::popups::*; // 弹窗覆盖层（保序调用，ROUND_重构）——lib 构建 popup_* 仅 tests 经此再导出，故 allow
 mod atlas; // 图集解码域（texture_rgba/decode_png/CpuTarget，从 mod imp 拆出）
 mod popups; // 弹窗覆盖层绘制域（从 mod imp 拆出）
 // ★ 正向开发规范（CODE_STYLE §13 / SPEC_HUMAN_PLAY §1）：
@@ -33,20 +34,9 @@ pub const MENU_BASE_W: f32 = 720.0;
 pub const MENU_BASE_H: f32 = 1280.0;
 
 
-/// ★ 7 段数字段位表（a顶/b右上/c右下/d底/e左下/f左上/g中）——用于对局信息 Info 框
-///   显示真实统计计数（原版共用图集只含 0/1/2/3，画不了任意计数）。
-const SEG_DIGITS: [[bool; 7]; 10] = [
-    [true, true, true, true, true, true, false], // 0
-    [false, true, true, false, false, false, false], // 1
-    [true, true, false, true, true, false, true], // 2
-    [true, true, true, true, false, false, true], // 3
-    [false, true, true, false, false, true, true], // 4
-    [true, false, true, true, false, true, true], // 5
-    [true, false, true, true, true, true, true], // 6
-    [true, true, true, false, false, false, false], // 7
-    [true, true, true, true, true, true, true],  // 8
-    [true, true, true, true, false, true, true], // 9
-];
+/// ★ 7 段数字段位表（SEG_DIGITS）已按用户 2026-12-07 指令删除：
+///   "你自己画的UI全删除"——对局信息 Info 数值的 7 段数字是**无原版出处自绘**
+///   （原版 Info 为运行时系统字体 TransTextBox，Rust 侧无字体渲染能力），按指令移除。
 
 /// 场景用到的纹理资源（CPU/GPU 共用的逻辑名；GPU 据此上传对应 PNG 解码结果）
 #[allow(dead_code)] // PieceBack/White 仅 GPU 路径构造（android-only）
@@ -168,90 +158,14 @@ mod imp {
     ///   （u1 = (字形宽+1)/图集宽），再等比缩放到目标字高——避免整行 460px 被压成竖条。
     ///   `wpx`/`hpx` = 该行字形像素宽高（由原版图集实测得出）。
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn dlg_label<T: DrawTarget>(t: &mut T, row: usize, wpx: usize, hpx: usize,
-                                cx: f32, cy: f32, target_h: f32, vt: &ViewTransform) {
-        dlg_label_tex(t, Tex::DlgBatchText, 28, row, 0, wpx, hpx, cx, cy, target_h, vt);
-    }
+    /// ★ 按钮/标题/标签文字图集字形（dlg_label/dlg_label_tex/text_rows）已按用户 2026-12-07
+    ///   指令删除："你自己画的UI全删除"——字体字形为**自烘焙图集**（data_font_all.ttf 非 APK
+    ///   内资源，无原版位图出处，UI_SOURCE_TRACE §4.6 诚实边界），按指令移除所有文字绘制。
+    ///   原版皮肤位图（BtnNormal/BtnGray/slider 等，有 datah 出处）**保留**。
 
-    /// 从指定图集的指定行取单字（按真实行高 rh=tex_h/rows_total），用于跨图集复用原版字形
-    /// （如声音设置开关状态「开/关」取 gameset_text_atlas 行 5/6，不在此图集另烘焙）。
-    /// sx=字形在图集内的起始 x（forward 图集字形贴左 =0；gameset 图集字形居中 ≈91）。
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn dlg_label_tex<T: DrawTarget>(t: &mut T, tex: Tex, rows_total: usize, row: usize,
-                                    sx: u32, wpx: usize, hpx: usize, cx: f32, cy: f32,
-                                    target_h: f32, vt: &ViewTransform) {
-        let Some((_, tw, th)) = super::atlas::texture_rgba(tex) else { return };
-        let (tw, th) = (*tw as usize, *th as usize);
-        if wpx == 0 || hpx == 0 || tw == 0 || th == 0 || rows_total == 0 { return; }
-        let rh = th / rows_total;
-        let sy0 = row * rh;
-        if sy0 + rh > th || sx as usize + wpx > tw { return; }
-        let scale = target_h / hpx as f32;
-        let dw = wpx as f32 * scale;
-        let (dx, dy, dw2, dh2) = base_rect(vt, cx - dw * 0.5, cy - target_h * 0.5, dw, target_h);
-        t.blit(tex, sx, sy0 as u32, wpx as u32, rh as u32, dx, dy, dw2, dh2, [255, 255, 255, 255]);
-    }
+    /// ★ 程序化 7 段数字已按用户 2026-12-07 指令删除（见上；原版 Info 为系统字体 TransTextBox，
+    ///   Rust 侧无字体渲染能力，7 段自绘无原版出处）。原 draw_number 函数已移除。
 
-    /// ★ 程序化 7 段数字（用于对局信息 Info 框显示真实统计数值）。
-    ///   原版 Info 是 TransTextBox（运行时文本，系统字体渲染）；Rust 侧无字体渲染能力，
-    ///   原版共用文字图集只含数字 0/1/2/3（不足以画任意计数）→ 用 7 段数字自绘，
-    ///   **数字值来自真实 EventCounter**（非假数据）。
-    ///   段序：a 顶 / b 右上 / c 右下 / d 底 / e 左下 / f 左上 / g 中
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn draw_number<T: DrawTarget>(t: &mut T, n: u64, x: usize, y: usize, w: usize, h: usize,
-                                   canvas_w: usize, color: [u8; 4]) {
-        if n > 9_999_999 { return; }
-        let mut digits = Vec::new();
-        let mut v = n;
-        loop { digits.push((v % 10) as usize); v /= 10; if v == 0 { break; } }
-        digits.reverse();
-        let dw = (w * 3 / 4).max(4); // 每位数字宽
-        let th = (h / 8).max(2);     // 段厚
-        for (i, d) in digits.iter().enumerate() {
-            let dx = x + i * (dw + th);
-            if dx + dw > canvas_w { break; }
-            let seg = super::SEG_DIGITS[*d];
-            let (ax, ay, aw, ah) = (dx, y, dw, h);
-            if seg[0] { t.fill(ax, ay, aw, th, color); }                       // a 顶
-            if seg[1] { t.fill(ax + aw - th, ay + th, th, ah / 2, color); }     // b 右上
-            if seg[2] { t.fill(ax + aw - th, ay + ah / 2, th, ah / 2 - th, color); } // c 右下
-            if seg[3] { t.fill(ax, ay + ah - th, aw, th, color); }             // d 底
-            if seg[4] { t.fill(ax, ay + ah / 2, th, ah / 2 - th, color); }     // e 左下
-            if seg[5] { t.fill(ax, ay + th, th, ah / 2 - th, color); }         // f 左上
-            if seg[6] { t.fill(ax, ay + ah / 2 - th / 2, aw, th, color); }    // g 中
-        }
-    }
-
-    /// ★ 图集文字行**标准行距**（46px，正向烘焙真值）：本仓 make_*_atlas.py 全部文本图集按
-    ///   每行固定 46px 竖排烘焙（newgame 220×322=7行 / difficulty 276=6行 / exit 230=5行 /
-    ///   gameinfo 368=8行 / gameset 414=9行 / ng104 460=10行 …），故行距是**烘焙常量**，
-    ///   与"本次实际画了几行"无关。
-    /// ★ 用户 2026-12-07 指正"04_newgame 这个截图UI就是自己画的"实锤根因：旧 text_rows 用
-    ///   `tex_h / (max_row+1)` 反推行距——只要图集行数 > 实际绘制的行号上限（如 newgame 图集
-    ///   7 行但只画 0..4），行距就从 46 错算成 64，行1 起 sy0 错位取到"上一行下半+下一行上半"
-    ///   → 标签与值文本逐行叠影（画面全糊，看起来像自创 UI）。Diff/Exit/GameInfo 三处当年靠
-    ///   "屏外哑行"把 max_row 撑到图集行数才躲过此坑（脆弱、逐处易漏）；本轮改为常量行距，
-    ///   哑行成为纯装饰，行距不再依赖图集高度算术。
-    const ATLAS_ROW_STRIDE: usize = 46;
-
-    /// 竖排文本图集（每行一行，按行号取）逐行贴到画布中心 (cx,cy)，贴图尺寸 (dw,dh)。
-    /// rows: (图集行号, 中心x, 中心y, 宽, 高)；中心语义统一（F-01）。
-    /// `rh`: 行距（像素）。None = 用标准行距 [ATLAS_ROW_STRIDE]（46，烘焙真值）；
-    ///   个别图集行距不同（如 sound 图集 40）须显式传入。
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn text_rows<T: DrawTarget>(t: &mut T, tex: Tex,
-                                 rows: &[(usize, f32, f32, f32, f32)], vt: &ViewTransform,
-                                 rh: Option<usize>) {
-        let (tex_w, tex_h) = match super::atlas::texture_rgba(tex) { Some((_, w, h)) => (*w as usize, *h as usize), None => return };
-        let rh = rh.unwrap_or(ATLAS_ROW_STRIDE).max(1);
-        for &(idx, cx, cy, dw, dh) in rows {
-            let sy0 = idx * rh;
-            if sy0 >= tex_h { continue; }
-            let (dx, dy, dw2, dh2) = base_rect(vt, cx - dw * 0.5, cy - dh * 0.5, dw, dh);
-            t.blit(tex, 0, sy0 as u32, tex_w as u32, rh.min(tex_h - sy0) as u32,
-                   dx, dy, dw2, dh2, [255, 255, 255, 255]);
-        }
-    }
 
     /// 主菜单画面：★ 完全正向自主设计（2026-11-23 用户定案）——不依赖来源存疑的 orig_*.png，
     ///   改用【从原始 APK 现场解包字节验证过的原版资源】组装：
@@ -288,31 +202,17 @@ mod imp {
         }
     }
 
-    /// ★ 原版弹窗皮肤（C rs_popup_shell:4024-4110 真值）：全屏黑遮罩 alpha0.35
-    ///   + 米色渐变面板（datax_188 采样：顶228,212,183 / 中207,180,132 / 底176,151,113）
-    ///   + 深色细边框。原版弹窗是浅底黑字（datah_012 Title color=black 佐证），
-    ///
-    /// 旧的纯深灰面板 [45,45,45] 是瞎渲染，本 helper 统一替换。
+    /// ★ 弹窗外壳。原版面板米色渐变 + 深色边框（②③）已按用户 2026-12-07 指令删除：
+    ///   "你自己画的UI全删除"——面板渐变是**引擎自绘**（dlg.png 纹理未解出为独立 PNG，
+    ///   UI_SOURCE_TRACE §4.5 诚实边界），按指令移除。仅保留①全屏模态遮罩（黑 alpha 0.35），
+    ///   弹窗现在无面板背景（透明，直接叠在棋盘上）。
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn popup_shell<T: DrawTarget>(t: &mut T, w: usize, h: usize,
                                   px: f32, py: f32, pw: f32, ph: f32, vt: &ViewTransform) {
         // ① 全屏模态遮罩（黑 alpha 0.35）——★ UI_DESIGN_SDD §1.2 令牌（Palette::MODAL_DIM_DIV）
+        //   （保留：模态交互遮罩，非"画的面板皮肤"；②面板渐变+③边框已删）
         t.dim(0, 0, w, h, 255 * crate::ui::token::palette::MODAL_DIM_DIV as u32 / 100, 255);
-        // ② 米色渐变面板三段（0-15% 顶 / 15-85% 中 / 85-100% 底）— 几何经 vt 统一变换
-        //   ★ UI_DESIGN_SDD §1.2 令牌（Palette::PANEL_BEIGE_TOP/MID/BOT），不再写裸色魔数
-        let (x0, y0, pw2, ph2) = base_rect(vt, px, py, pw, ph);
-        use crate::ui::token::palette as P;
-        let bands: [(f32, f32, [u8;3]); 3] = [
-            (0.0, 0.15, P::PANEL_BEIGE_TOP), (0.15, 0.85, P::PANEL_BEIGE_MID), (0.85, 1.0, P::PANEL_BEIGE_BOT),
-        ];
-        for &(f0, f1, c) in &bands {
-            let by0 = y0 + (ph2 as f32 * f0) as usize;
-            let by1 = y0 + (ph2 as f32 * f1) as usize;
-            t.fill(x0, by0, pw2, by1 - by0, [c[0], c[1], c[2], 255]);
-        }
-        // ③ 深色细边框（2px，原版面板轮廓）——★ 重构消重复：4 边矩形提取 draw_glow_border
-        let bd = (crate::ui::token::metrics::PANEL_BORDER_W * vt.s).max(1.0) as usize;
-        super::draw_glow_border(t, x0, y0, pw2, ph2, bd, [P::PANEL_BORDER[0], P::PANEL_BORDER[1], P::PANEL_BORDER[2], 255]);
+        let _ = (px, py, pw, ph, vt); // 面板几何参数保留（弹窗定位仍由调用方语义决定）
     }
 
 
@@ -661,8 +561,8 @@ mod imp {
 #[allow(unused_imports)] // GPU 渲染模块（android-only）与桌面测试共用
 pub(crate) use atlas::texture_rgba;
 pub(crate) use atlas::CpuTarget; // CPU 合成器（桌面离线 UI 门禁用，不出 crate）
-pub(crate) use imp::{draw_dot, draw_ring, blit_9slice, base_rect,
-    dlg_label, dlg_label_tex, draw_number, text_rows, popup_shell,
+pub(crate) use imp::{blit_9slice, base_rect,
+    popup_shell,
 }; // 绘制原语（popups.rs 跨域用）
 pub use imp::build_scene; // 临时截图工具用（用完删，恢复 pub(crate)）
 pub use imp::compose_board_rgba;

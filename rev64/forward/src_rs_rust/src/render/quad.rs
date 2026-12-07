@@ -157,13 +157,17 @@ mod tests {
         }
     }
 
+    /// ★ 2026-12-07 用户"你自己画的UI全删除"：☰ 菜单深色面板底（t.dim 自绘）已移除。
+    ///   原判据 dim_is_black_alpha_overlay（锁"必须有半透明黑遮罩"）改为锁**无**——
+    ///   防自绘遮罩/面板底回流（突变加回 t.dim → FAIL）。
+    ///   注：弹窗 popup_shell 的全屏模态遮罩（alpha 0.35）保留，与 ☰ 面板底不同源。
     #[test]
-    fn dim_is_black_alpha_overlay() {
+    fn ingamemenu_has_no_self_drawn_overlay() {
         let layout = [3u8,7,6,5,8, 10,0,9,0,1, 2,10,0,9,5,
                       4,0,6,0,7, 8,3,4,9,11, 11,12,11,8,7];
         let st = crate::gametest::init_from_layout_30(&layout, crate::state::MODE_LAY);
         let q = scene_quads(450, 800, Some(&st), crate::ui::Screen::IngameMenu, None);
         let d = q.iter().find(|x| x.tint[0] == 0.0 && x.tint[3] > 0.0 && x.tint[3] < 1.0);
-        assert!(d.is_some(), "☰ 菜单必须有半透明黑遮罩（对应 CPU dim）");
+        assert!(d.is_none(), "☰ 菜单不得有自绘半透明黑面板底（t.dim 已按用户指令移除，防回流）");
     }
 }
