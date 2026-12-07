@@ -2,15 +2,11 @@
 //! run_ai_reply（锁外 AI 决策 + 重锁验证）+ apply_player_cell（翻棋/走子唯一分发点）
 //! + drain_pending_player_cell（AI 回合缓冲输入兑现）。
 //! 依赖 android_impl/fx 的 pub(crate) 项（glob use），JNI 入口（OnTimer/OnTouch）跨域调。
-use crate::jni::android_impl::*;
 use crate::jni::state_impl::*;
 use crate::jni::helpers::*; // G_MOVES/play_sfx_with_env（JNI 辅助域） // with_game（全局锁域）
 use crate::jni::android_impl::inv_check; // 棋子守恒看门狗
 use crate::jni::fx::*;
-use crate::{ai, evt, rules, ui};
-use crate::state::{Ev, State};
-use jni::objects::{JClass, JString};
-use jni::sys::{jboolean, jint};
+use crate::{ai, rules};
     pub(crate) fn run_ai_reply(force: bool) -> (Option<crate::state::Ev>, bool) {
         let prep = with_game(|g| {
             let st = &g.state; let u = &g.ui;

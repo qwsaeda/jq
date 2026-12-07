@@ -3,6 +3,7 @@
 //! 各测试模块 use crate::ui::*（全路径取 ui 模块 pub 项：Ui/Rect/Screen/btn_hit/按钮几何常量）。
 //! ★ 不用 use super::*——tests.rs 内嵌套 mod 的 super=ui::tests（非 ui），取不到 Ui/Screen。
 #[cfg(test)]
+#[allow(clippy::module_inception)] // tests.rs 内嵌 mod tests（super=ui::tests），结构保留
 mod tests {
     use crate::ui::*;
     use crate::state::{MODE_FLIP, MODE_LAY, SIDE_BLUE, State};

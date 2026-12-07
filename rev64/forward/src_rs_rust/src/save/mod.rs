@@ -7,9 +7,8 @@
 //! 读写 + 原子写 tmp+rename）属 jni/磁盘边界，留后续 NDK 阶段接 std::fs，此处只
 //! 实现"校验 + 重建"纯函数（规格 §8 域校验 + §7 重放契约）。
 
-use crate::board::N_CELLS;
 use crate::state::{
-    Cell, RANK_EMPTY, RANK_TOP, Rank, Side, SIDE_BLUE, SIDE_RED, SIDE_UNKNOWN, State,
+    RANK_EMPTY, RANK_TOP, Rank, SIDE_BLUE, SIDE_RED, SIDE_UNKNOWN, State,
 };
 
 // ★ 重构（拆 Replay/序列化域）：replay.rs（Replay 复盘）+ serialize.rs（State 序列化）。
@@ -17,6 +16,10 @@ mod replay;
 mod serialize;
 pub use replay::Replay; // pub API（复盘）
 pub use serialize::{deserialize_state, serialize_state}; // pub API（存档）
+// ★ 2026-12-07：cargo fix 删顶层 use 后 save/tests.rs（use crate::save::*）
+//   失去 Cell/Side。测试目标专用 import 恢复。
+#[cfg(test)]
+pub(crate) use crate::state::{Cell, Side};
 
 /// 复盘容量（对齐 C N_REPLAY=512：和棋前 1000 步，512 条够复盘）
 pub const N_REPLAY: usize = 512;

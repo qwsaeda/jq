@@ -21,6 +21,9 @@
      popups.rs/mod.rs 静态禁 dlg_label/text_rows/draw_number 入口与自绘令牌
   G. 矩阵 §4 必须登记已删除的 4 类自绘元素（字体/7段数字/复盘条/面板渐变）
      —— 防止"元素删了、登记也悄悄删了"
+  H. icon_config 弹窗图标：原版控件 rect 宽高全 0（引擎不渲染）
+     —— 全部 44 处 <Window name="Icon" image="icon_config.png"> 的 rect 宽=高=0；
+        突变（某处非 0）→ FAIL（原版应有可见图标，与 XML 真值矛盾）
 
 用法: python3 rev64/tools/ui_source_check.py
 退出码: 0=溯源一致 / 2=有元素无出处或假出处或自绘回流
@@ -141,6 +144,27 @@ for key, name in (("字体字形", "自绘字体字形"), ("7 段数字", "Info 
                   ("复盘回放控制条", "复盘控制条"), ("面板米色渐变", "弹窗面板渐变")):
     if key not in mx:
         fail(f"G: 矩阵 §4 未登记已删除的自绘元素「{name}」（{key} 未出现，登记不得静默删）")
+
+# ── H. icon_config 弹窗图标：原版控件 rect 宽高全 0（引擎不渲染）─────────
+# ★ 2026-12-07 决定性溯源：datah/datax/datam 全部 44 处 <Window name="Icon"
+#   image="icon_config.png"> 的 rect 宽高均为 0（如 datah_001 rect=5,4,0,0）→ 原版
+#   弹窗左上角 Icon 是 0×0 Picture，引擎不渲染 → 正向不画 icon_config = 与原版一致
+#   （不是"资源缺失"，是原版就不显示）。机读断言：凡引用 icon_config 的 Icon 控件，
+#   rect 宽=高=0；突变（某处宽/高非 0）→ FAIL。
+ICON_ZERO = True
+for f in glob.glob(os.path.join(SPAK, "*.bin")):
+    raw = open(f, "rb").read()
+    if b"icon_config.png" not in raw:
+        continue
+    txt = raw.decode("latin1", errors="replace")
+    for m in re.finditer(r'<Window name="Icon"[^>]*rect="(\d+),(\d+),(\d+),(\d+)"[^>]*image="icon_config.png"', txt):
+        x, y, w, h = map(int, m.groups())
+        if w != 0 or h != 0:
+            fail(f"H: {os.path.basename(f)} icon_config Icon rect=({x},{y},{w},{h}) 非 0×0"
+                 f"（原版引擎不渲染 0×0 Picture——非 0 尺寸意味着应有可见图标，与 XML 真值矛盾）")
+            ICON_ZERO = False
+if ICON_ZERO:
+    pass  # 全部 0×0，一致
 
 # ── 汇总 ──────────────────────────────────────────────────────────────
 if errors:

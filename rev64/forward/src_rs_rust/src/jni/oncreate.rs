@@ -1,14 +1,10 @@
 //! jni::oncreate — OnCreate 初始化域（从 jni/android_impl.rs 拆出，ROUND_重构）。
 //! Activity 初始化 / GLView 绑定 / 渲染线程启动（jni 0.21 安全封装）。
-use crate::jni::android_impl::*;
 use crate::jni::state_impl::*;
 use crate::jni::fx::*;
 use crate::jni::helpers::*;
-use crate::log::{info, setprop};
-use crate::state::State;
 use crate::evt;
 use jni::objects::JClass;
-use jni::sys::jobject;
     #[allow(non_snake_case)]
     pub(crate) fn Java_com_qwsaeda_App_OnCreate_inner(
         env: *mut jni::sys::JNIEnv,

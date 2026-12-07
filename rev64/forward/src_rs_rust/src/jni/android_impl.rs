@@ -1,13 +1,11 @@
 //! jni::android_impl — JNI 壳 android-only 实现（从 jni/mod.rs 拆出，ROUND_重构）。
 //! 14 个 Java_com_qwsaeda_App_* 导出 + 全局锁 + AI 应着 + 触摸分发 + 测试钩子。
 //! 仅 android target 编译（#[cfg(target_os="android")]），桌面走 noop 路径。
-#[cfg(target_os = "android")]
-    use std::sync::Mutex;
-    use crate::state::{Cell, State};
+    use crate::state::State;
 use crate::jni::fx::*; // FX 打点域（glob 取全部 pub(crate) 项）
 use crate::jni::state_impl::*; // 全局锁/状态域（glob 取 pub(crate) 项）
 use crate::jni::helpers::*; // JNI 辅助域（glob 取 pub(crate) 全局引用/函数）
-    use crate::{ai, evt, rules, ui};
+    use crate::{evt, ui};
     use jni::objects::JClass;
 
     // ★ ROUND_15 D1-N1：JNI 导出 panic 兜底——extern "C" 函数 panic 会 abort 整个进程

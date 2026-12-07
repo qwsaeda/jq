@@ -1,12 +1,12 @@
 //! rules::action — 动作执行域（从 rules/mod.rs 拆出，ROUND_重构）。
 //! try_move（走子执行 + 结算）+ can_select/can_flip/flip（翻棋）+ side_stalemated/侧 has_normal
-//! + on_draw/on_flag_capture/on_stalemate（终局判定）+ winner_from_side。
+//! on_draw/on_flag_capture/on_stalemate（终局判定）+ winner_from_side。
 //! 依赖 legality 域（move_legal/validate_layout）+ rail 域（move_path）+ board/state。
 //! pub API 保 rules::try_move/can_flip/flip/on_draw 等不变（mod.rs glob re-export）。
-use crate::board::{cell_col, cell_index, cell_row, is_base, is_camp, N_CELLS};
-use crate::state::{rank_of, side_valid, Cell, Ev, Rank, RANK_BOMB, RANK_EMPTY, RANK_FLAG, RANK_MINE, RANK_TOP, RANK_WORKER, Side, SIDE_BLUE, SIDE_RED, SIDE_UNKNOWN, Stage, State, Winner, MODE_FLIP};
-use crate::rules::legality::{move_legal, validate_layout}; // legality 域（try_move/can_flip 调）
-use crate::rules::rail::move_path; // rail 域
+use crate::board::{cell_col, cell_row, is_base, N_CELLS};
+use crate::state::{rank_of, side_valid, Cell, Ev, Rank, RANK_BOMB, RANK_FLAG, RANK_MINE, RANK_TOP, RANK_WORKER, Side, SIDE_BLUE, SIDE_RED, SIDE_UNKNOWN, Stage, State, Winner, MODE_FLIP};
+use crate::rules::legality::move_legal; // legality 域（try_move/can_flip 调）
+ // rail 域
 use crate::rules::MoveError; // MoveError 定义在 rules 根（mod.rs）
 pub fn try_move(st: &mut State, from: usize, to: usize) -> Result<Ev, MoveError> {
     if from == to || from >= N_CELLS || to >= N_CELLS {

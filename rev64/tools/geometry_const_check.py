@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""geometry_const_check.py — ui.rs 几何常量 vs datah XML 真值自动核对（防常量漂移）
+"""geometry_const_check.py — UI 几何常量 vs datah XML 真值自动核对（防常量漂移）
 
 从原版 datah_*.bin 的 XML 提取面板 rect + 控件 rect，算 720 基准真值，
-与 src_rs_rust/src/ui.rs 的 *_BTNS_ORIG / *_PANEL 常量逐项比对（容差 ≤1px 取整误差）。
-让"UI 几何对齐"从人工核对变成可复跑判据。
+与 src_rs_rust/src/ui/mod.rs + ui/btn_hit.rs 的 *_BTNS_ORIG / *_PANEL 常量逐项比对
+（容差 ≤1px 取整误差）。让"UI 几何对齐"从人工核对变成可复跑判据。
 用法：python3 rev64/tools/geometry_const_check.py
 """
 import glob
@@ -13,7 +13,12 @@ import sys
 
 ROOT = "/disk/workspaces/jq"
 SPAK = f"{ROOT}/rev64/dist/spak_res"
-UI_RS = f"{ROOT}/rev64/forward/src_rs_rust/src/ui.rs"
+# ★ 2026-12-07：UI 常量已从旧 src/ui.rs 拆入模块树——数组常量在 ui/mod.rs，
+#   EXIT_BTN Rect 常量在 ui/btn_hit.rs。多文件搜索保证全部常量可定位。
+UI_RS_FILES = [
+    f"{ROOT}/rev64/forward/src_rs_rust/src/ui/mod.rs",
+    f"{ROOT}/rev64/forward/src_rs_rust/src/ui/btn_hit.rs",
+]
 TOL = 1  # 居中偏移 .5 取整误差
 
 
@@ -45,16 +50,17 @@ def controls(t):
 
 
 def rs_const(name):
-    """从 ui.rs 提取 pub const NAME = [...] 或 Rect{...}"""
-    s = open(UI_RS).read()
-    m = re.search(r'pub const ' + name + r'\s*:[^=]*=\s*\[(.*?)\];', s, re.S)
-    if m:
-        # 只匹配纯数字元组 (d,d,d,d)，跳过注释里的括号
-        return [tuple(int(x) for x in g.split(',')) for g in re.findall(r'\(\s*([\d\s,]+)\s*\)', m.group(1))]
-    m = re.search(r'pub const ' + name + r'\s*:[^=]*=\s*Rect\s*\{\s*x:\s*(\d+),\s*y:\s*(\d+),\s*w:\s*(\d+),\s*h:\s*(\d+)', s)
-    if m:
-        x, y, w, h = map(int, m.groups())
-        return [(x, y, x + w, y + h)]
+    """从 ui 模块提取 pub const NAME = [...] 或 Rect{...}（ui/mod.rs + ui/btn_hit.rs）"""
+    for ui_rs in UI_RS_FILES:
+        s = open(ui_rs).read()
+        m = re.search(r'pub const ' + name + r'\s*:[^=]*=\s*\[(.*?)\];', s, re.S)
+        if m:
+            # 只匹配纯数字元组 (d,d,d,d)，跳过注释里的括号
+            return [tuple(int(x) for x in g.split(',')) for g in re.findall(r'\(\s*([\d\s,]+)\s*\)', m.group(1))]
+        m = re.search(r'pub const ' + name + r'\s*:[^=]*=\s*Rect\s*\{\s*x:\s*(\d+),\s*y:\s*(\d+),\s*w:\s*(\d+),\s*h:\s*(\d+)', s)
+        if m:
+            x, y, w, h = map(int, m.groups())
+            return [(x, y, x + w, y + h)]
     return None
 
 

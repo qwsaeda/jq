@@ -139,7 +139,7 @@ mod tests {
         let asset = include_str!("../asset/mod.rs");
         let gpu = include_str!("gpu.rs");
         let enum_body = asset
-            .split("pub(crate) enum Tex {")
+            .split("enum Tex {") // 可见性无关（pub / pub(crate) 均可），防枚举声明前缀改动误伤
             .nth(1)
             .and_then(|s| s.split('}').next())
             .expect("Tex 枚举存在");

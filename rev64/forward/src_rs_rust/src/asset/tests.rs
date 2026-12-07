@@ -26,7 +26,6 @@ mod menu_text_tests {
 ///   用 CPU 合成器（imp::CpuTarget）渲 1 张含光圈的帧，断言 4 边各有非背景像素。
 #[cfg(test)]
 mod draw_glow_border_tests {
-    use crate::asset::*;
     /// 4 边光圈判据：draw_glow_border 在 (ex0,ey0,ew,eh) 画 e 厚度边框 → 顶/底/左/右 4 边
     ///   各应有非背景像素（突变删某 fill → 该边全背景 → 计数 0 → FAIL）。
     #[test]
@@ -59,17 +58,17 @@ mod draw_glow_border_tests {
     }
 }
 
-/// ★ 用户 2026-12-07 指正"04_newgame 这个截图UI就是自己画的，原版没有05_difficulty"实锤后的判据。
-///   根因（与 Diff/Exit/GameInfo 同一缺陷族）：text_rows 曾用 `tex_h / (max_row+1)` 反推图集行距，
-///   NewGameText 图集 220×322 = 7 行×46 但只画行 0..4 → 行距错算成 322/5=64（真值 46）→ 行1 起 sy0 错位，
-///   取到"上一行下半 + 下一行上半"→ 玩法:/明暗棋: 标签与 布局明棋/翻棋暗棋 值文本逐行叠影
-///   （画面全糊，看着像自创 UI）。修法：行距改走常量 [ATLAS_ROW_STRIDE]=46（烘焙真值），
-///   不再依赖"图集高度 ÷ 绘制行数"的算术。
-///   判据（突变可杀伤）：行距被改成非 46（如 64）→ Title 行与 玩法: 行取到**同一图集行**的相邻切片，
-///   两条行的字形轮廓完全相同 → 判据①FAIL；且值文本会串进标签行带 → 判据②FAIL。
-/// ★ 判据 popup_newgame_row_tests 已按用户 2026-12-07 指令删除（"你自己画的UI全删除"）：
-///   原判据测 NewGame 弹窗的**文字行字形轮廓**（自烘焙字形，无原版出处）。
-///   文字绘制已整体移除 → 判据失去测对象。原版皮肤位图（BtnNormal 等）保留且有出处。
+// ★ 用户 2026-12-07 指正"04_newgame 这个截图UI就是自己画的，原版没有05_difficulty"实锤后的判据。
+//   根因（与 Diff/Exit/GameInfo 同一缺陷族）：text_rows 曾用 `tex_h / (max_row+1)` 反推图集行距，
+//   NewGameText 图集 220×322 = 7 行×46 但只画行 0..4 → 行距错算成 322/5=64（真值 46）→ 行1 起 sy0 错位，
+//   取到"上一行下半 + 下一行上半"→ 玩法:/明暗棋: 标签与 布局明棋/翻棋暗棋 值文本逐行叠影
+//   （画面全糊，看着像自创 UI）。修法：行距改走常量 [ATLAS_ROW_STRIDE]=46（烘焙真值），
+//   不再依赖"图集高度 ÷ 绘制行数"的算术。
+//   判据（突变可杀伤）：行距被改成非 46（如 64）→ Title 行与 玩法: 行取到**同一图集行**的相邻切片，
+//   两条行的字形轮廓完全相同 → 判据①FAIL；且值文本会串进标签行带 → 判据②FAIL。
+// ★ 判据 popup_newgame_row_tests 已按用户 2026-12-07 指令删除（"你自己画的UI全删除"）：
+//   原判据测 NewGame 弹窗的**文字行字形轮廓**（自烘焙字形，无原版出处）。
+//   文字绘制已整体移除 → 判据失去测对象。原版皮肤位图（BtnNormal 等）保留且有出处。
 
 #[cfg(test)]
 mod menu_compose_tests {
@@ -885,7 +884,6 @@ fn flip_reveal_window_200ms_capture_kept_320ms() {
     //   但**设备侧翻棋揭示节奏突变**（320ms 揭示慢）无法桌面判据——SDD 纪律：判据不空转，
     //   桌面锁定"窗口参数化 API 存在 + 不破坏旧 320ms 语义"，设备验证节奏。
     assert_eq!(a_flip_200, a_flip_320, "0ms 打点两种窗口 alpha 应相同（均 1.0，刚打点）");
-    drop(a_flip_200); drop(a_flip_320);
 }
 }
 
@@ -894,13 +892,6 @@ fn flip_reveal_window_200ms_capture_kept_320ms() {
 mod popup_toggle_slider_tests {
     use crate::asset::*;
     use crate::render::coord::ViewTransform;
-
-    fn is_white_glyph(a: &[u8]) -> bool {
-        // 状态字（开/关 白 α200 混合到蓝/灰按钮）→ 近白偏亮：r,g,b 都高且 r 与 b 差小。
-        // 排除蓝按钮皮肤（b 高 r 低，r≈90-110）与面板米色（r>g>b）。
-        a[3] >= 180 && a[0] >= 170 && a[1] >= 170 && a[2] >= 170
-            && (a[0] as i32 - a[2] as i32).abs() <= 60
-    }
 
     fn is_blue_btn(a: &[u8]) -> bool {
         // BtnNormal 蓝渐变：b 明显 > r（蓝）；排除灰按钮（r≈g≈b）与面板米色（r>g>b）
@@ -911,16 +902,6 @@ mod popup_toggle_slider_tests {
         // BtnGray 灰渐变：r≈g≈b（±12），排除蓝按钮
         a[3] >= 200 && (a[0] as i32 - a[2] as i32).abs() <= 12
             && (a[0] as i32 - a[1] as i32).abs() <= 12
-    }
-
-    /// 中心行字形 bbox 宽（白色像素 x 范围）：中文"开"≈17px，英文 Sound≈80px。
-    fn glyph_width(rgba: &[u8], w: usize, cy: usize, x0: usize, x1: usize) -> Option<usize> {
-        let xs: Vec<usize> = (x0..x1).filter(|&x| {
-            let i = (cy * w + x) * 4;
-            is_white_glyph(&rgba[i..i + 4])
-        }).collect();
-        if xs.is_empty() { return None; }
-        Some(xs.last().unwrap() - xs.first().unwrap() + 1)
     }
 
     /// ★ 2026-12-07 用户"你自己画的UI全删除"：开关状态字「开/关」（自烘焙字形）已移除。
@@ -1075,6 +1056,7 @@ mod popup_design_tokens_tests {
     ///   已整体移除 → 无裸写风险，判据失去测对象（防回流由 ui_source_check 门禁承担）。
 
     #[test]
+    #[allow(clippy::assertions_on_constants)] // 图标几何切片为编译期 const，不变量断言即本意（突变可杀伤）
     fn ingame_menu_icon_geometry_self_consistent() {
         // UI_DESIGN_SDD §2.3：☰ 图标切片规范（列/行中心、尺寸、面板覆盖、文字在图标下）。
         // 突变（改错列中心/尺寸）→ 图标偏移/出面板 → 本判据 FAIL。

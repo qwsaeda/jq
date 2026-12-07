@@ -72,6 +72,7 @@ mod ai_reply_timing_tests {
     ///   - 延迟 ≥ 翻棋动画窗口 320ms（保证玩家看清翻出 rank + 定色）；
     ///   - 延迟 ≤ 700ms（用户 2026-12-06 裁决 600ms，≤700 保证不拖沓，上限余量 100ms）；
     ///   - 延迟 > 走子 500ms（翻棋揭示观察窗须比动作明确的走子略长，保留语义区分）。
+    ///
     ///   ★ 突变可杀伤：改回 1000ms → 超 700ms 上限 FAIL；改到 400ms → 低于动画窗口 FAIL。
     #[test]
     fn flip_reply_delay_is_one_second_perception() {

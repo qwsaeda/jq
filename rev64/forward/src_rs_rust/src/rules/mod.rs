@@ -24,13 +24,20 @@ mod legality;
 mod action;
 #[allow(unused_imports)]
 pub use action::{can_flip, can_select_for_touch, flip, on_draw, on_stalemate, side_has_normal, side_stalemated, try_move}; // pub API
-pub(crate) use action::{move_legal_for_stalemate, on_flag_capture, stalemate_after, winner_from_side}; // 内部（测试 + 跨模块）
+ // 内部（测试 + 跨模块）
 #[allow(unused_imports)]
 pub use legality::{can_move, can_move_any, death_detail}; // pub API（外部调）
-pub(crate) use legality::{move_legal, validate_layout}; // 内部（try_move/测试调）
+ // 内部（try_move/测试调）
 #[allow(unused_imports)]
 pub use rail::move_path; // pub API（外部 junqi_rs::rules::move_path 调）
-pub(crate) use rail::{reconstruct_rail_path, rail_path_engineer, rail_path_engineer_path, rail_path_straight, rail_path_straight_path, walkable}; // 内部（走子域 + 测试跨模块）
+ // 内部（走子域 + 测试跨模块）
+// ★ 2026-12-07：cargo fix 删顶层非测试 use 后，rules/tests.rs（use super::*）
+//   失去 move_legal/stalemate_after/validate_layout。测试目标专用 import 恢复
+//   （#[cfg(test)] 保证非测试目标 0 未使用警告）。
+#[cfg(test)]
+pub(crate) use action::stalemate_after;
+#[cfg(test)]
+pub(crate) use legality::{move_legal, validate_layout};
 
 /// 走子失败原因（Rust 规范化：用有语义的 Error enum 替代 `Result<Ev, ()>`）。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

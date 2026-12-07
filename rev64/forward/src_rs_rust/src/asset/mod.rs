@@ -34,14 +34,14 @@ pub const MENU_BASE_W: f32 = 720.0;
 pub const MENU_BASE_H: f32 = 1280.0;
 
 
-/// ★ 7 段数字段位表（SEG_DIGITS）已按用户 2026-12-07 指令删除：
-///   "你自己画的UI全删除"——对局信息 Info 数值的 7 段数字是**无原版出处自绘**
-///   （原版 Info 为运行时系统字体 TransTextBox，Rust 侧无字体渲染能力），按指令移除。
+// ★ 7 段数字段位表（SEG_DIGITS）已按用户 2026-12-07 指令删除：
+//   "你自己画的UI全删除"——对局信息 Info 数值的 7 段数字是**无原版出处自绘**
+//   （原版 Info 为运行时系统字体 TransTextBox，Rust 侧无字体渲染能力），按指令移除。
 
 /// 场景用到的纹理资源（CPU/GPU 共用的逻辑名；GPU 据此上传对应 PNG 解码结果）
 #[allow(dead_code)] // PieceBack/White 仅 GPU 路径构造（android-only）
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum Tex {
+pub enum Tex {
     BoardBg,
     MenuBg,
     MenuBig,
@@ -149,22 +149,20 @@ mod imp {
          (w * vt.s).max(1.0) as usize, (h * vt.s).max(1.0) as usize)
     }
 
-    /// 弹窗文字：从 1 列×N 行 atlas 取指定行，按 720 基准矩形贴图（几何经 vt 统一变换）
-    /// ★ F-01 语义修正：rows 的 (cx,cy) 是 720 基准的【文字中心】，与原版 C
-    ///   文字中心语义（tx0=cx-tw*0.5）同源；内部换算成左上角
-    ///   再交给 base_rect。旧版把中心当左上角 → 文字整体右移 dw/2（Stats 标题≈110px）。
-    /// ★ 原版共用弹窗文字图集标签：
-    ///   从 dlg_batch_text 取指定行（行高 40），**按该行字形的真实像素宽**取子区
-    ///   （u1 = (字形宽+1)/图集宽），再等比缩放到目标字高——避免整行 460px 被压成竖条。
-    ///   `wpx`/`hpx` = 该行字形像素宽高（由原版图集实测得出）。
-    #[allow(clippy::too_many_arguments)]
-    /// ★ 按钮/标题/标签文字图集字形（dlg_label/dlg_label_tex/text_rows）已按用户 2026-12-07
-    ///   指令删除："你自己画的UI全删除"——字体字形为**自烘焙图集**（data_font_all.ttf 非 APK
-    ///   内资源，无原版位图出处，UI_SOURCE_TRACE §4.6 诚实边界），按指令移除所有文字绘制。
-    ///   原版皮肤位图（BtnNormal/BtnGray/slider 等，有 datah 出处）**保留**。
-
-    /// ★ 程序化 7 段数字已按用户 2026-12-07 指令删除（见上；原版 Info 为系统字体 TransTextBox，
-    ///   Rust 侧无字体渲染能力，7 段自绘无原版出处）。原 draw_number 函数已移除。
+    // 弹窗文字：从 1 列×N 行 atlas 取指定行，按 720 基准矩形贴图（几何经 vt 统一变换）
+    // ★ F-01 语义修正：rows 的 (cx,cy) 是 720 基准的【文字中心】，与原版 C
+    //   文字中心语义（tx0=cx-tw*0.5）同源；内部换算成左上角
+    //   再交给 base_rect。旧版把中心当左上角 → 文字整体右移 dw/2（Stats 标题≈110px）。
+    // ★ 原版共用弹窗文字图集标签：
+    //   从 dlg_batch_text 取指定行（行高 40），**按该行字形的真实像素宽**取子区
+    //   （u1 = (字形宽+1)/图集宽），再等比缩放到目标字高——避免整行 460px 被压成竖条。
+    //   `wpx`/`hpx` = 该行字形像素宽高（由原版图集实测得出）。
+    // ★ 按钮/标题/标签文字图集字形（dlg_label/dlg_label_tex/text_rows）已按用户 2026-12-07
+    //   指令删除："你自己画的UI全删除"——字体字形为**自烘焙图集**（data_font_all.ttf 非 APK
+    //   内资源，无原版位图出处，UI_SOURCE_TRACE §4.6 诚实边界），按指令移除所有文字绘制。
+    //   原版皮肤位图（BtnNormal/BtnGray/slider 等，有 datah 出处）**保留**。
+    // ★ 程序化 7 段数字已按用户 2026-12-07 指令删除（见上；原版 Info 为系统字体 TransTextBox，
+    //   Rust 侧无字体渲染能力，7 段自绘无原版出处）。原 draw_number 函数已移除。
 
 
     /// 主菜单画面：★ 完全正向自主设计（2026-11-23 用户定案）——不依赖来源存疑的 orig_*.png，

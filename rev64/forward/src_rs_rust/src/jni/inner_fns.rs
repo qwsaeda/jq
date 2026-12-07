@@ -1,15 +1,10 @@
 //! jni::inner_fns — 12 个短 JNI _inner 函数（从 jni/android_impl.rs 拆出，ROUND_重构）。
 //! OnDestroy/Pause/Resume/Timer/Update/Event/Input/Key/GraphCreate/GraphChange/Result/Bluetooth。
 //! 生命周期 + 事件分发 + 空实现保契约。14 个 pub extern "C" wrapper（JNI 符号本体）留 android_impl。
-use crate::jni::android_impl::*;
 use crate::jni::state_impl::*;
-use crate::jni::fx::*;
 use crate::jni::helpers::*;
-use crate::jni::gameplay::*;
-use crate::{ai, log, rules, state, ui};
-use crate::log::{info, setprop};
+use crate::ui;
 use jni::objects::JClass;
-use jni::sys::{jobject, jboolean};
     #[allow(non_snake_case)]
     pub(crate) fn Java_com_qwsaeda_App_OnDestroy_inner(env: *mut jni::sys::JNIEnv, _cls: JClass) {
         // ★ 先停渲染线程（start 会等旧线程退出），再释放 GlobalRef，避免跨 Activity 重建泄漏。
@@ -77,6 +72,7 @@ use jni::sys::{jobject, jboolean};
     ///   渲染帧停顿 = 画面卡顿。改为**锁外计算**：① 短锁取快照（state+level+vs_ai）并清 due；
     ///   ② 锁外 `ai_pick`（渲染线程自由，帧不中断）；③ 重锁验证状态未变才应用（测试钩子
     ///   可能改状态 → 丢弃并重排，防 AI 软锁）。AI 决策用 `&State`（不可变），锁外安全。
+    #[allow(non_snake_case)] // 名称镜像 JNI 导出符号 Java_com_qwsaeda_App_OnTimer
     pub(crate) fn Java_com_qwsaeda_App_OnTimer_inner(env: *mut jni::sys::JNIEnv, _cls: JClass) {
         let (ai_ev, sound_on) = super::gameplay::run_ai_reply(false);
         if sound_on { play_sfx_with_env(env, sound_on, ai_ev); }

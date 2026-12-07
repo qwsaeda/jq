@@ -1,10 +1,6 @@
 //! jni::helpers — JNI 辅助域（从 jni/android_impl.rs 拆出，ROUND_重构）。
 //! 全局 JNI 引用（VM/Activity/View/WH/MOVES）+ play_sfx/jq_show_dialog/read_jstring/
 //! pack_wh/render_size/set_render_size。pub(crate) 供 JNI 导出 + 渲染线程跨域访问。
-use crate::state::Ev;
-use crate::sfx;
-use crate::log::setprop;
-use std::sync::atomic::Ordering;
 use crate::jni::state_impl::with_lock; // play_sfx_with_env 取 volume
     pub(crate) static G_VM: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     /// ★ F1 音效链：Activity global ref（sfx::play 需要 Context.getAssets()）。

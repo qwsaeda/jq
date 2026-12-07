@@ -2,6 +2,7 @@
 //! 事件码/73 名表/音效映射（#[cfg(test)] 门控，仅测试目标编译）。
 //! use crate::evt::* 全路径（tests.rs 内嵌 mod 的 super=evt::tests）。
 #[cfg(test)]
+#[allow(clippy::module_inception)] // tests.rs 内嵌 mod tests（super=evt::tests），结构保留
 mod tests {
     use crate::evt::*;
     use crate::state::Ev;
@@ -49,7 +50,6 @@ mod tests {
 #[cfg(test)]
 mod names_73_tests {
     use crate::evt::*;
-    use crate::state::Ev;
     #[test]
     fn names_73_count_and_key() {
         assert_eq!(JQ_EVENT_NAMES_73.len(), 73, "原版 73 名表完整");

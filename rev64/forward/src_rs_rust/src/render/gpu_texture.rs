@@ -1,8 +1,7 @@
 //! render::gpu_texture — GPU 纹理域（从 render/gpu.rs 拆出，ROUND_重构）。
 //! tex_bytes（纹理 RGBA 取数）+ preprocess（棋子 alpha 遮罩/tint）+ upload_texture（wgpu 上传）。
 //! 独立性强（纯纹理处理，不依赖 GpuRenderer 状态），pub(crate) 供 GpuRenderer::new 预热调用。
-use crate::asset::{texture_rgba, Tex};
-use crate::render::coord::{in_piece_ellipse, piece_tint};
+use crate::asset::Tex;
 pub(crate) fn tex_bytes(tex: Tex) -> Option<(Vec<u8>, u32, u32)> {
         if tex == Tex::White {
             return Some((vec![255, 255, 255, 255], 1, 1));

@@ -3,7 +3,6 @@
 //! （CPU 像素合成器，实现 DrawTarget）。纯解码/合成，不依赖场景绘制。
 use crate::asset::Tex;
 use crate::asset::DrawTarget; // re-export from move_anim.rs
-use crate::render::coord::ViewTransform;
 use std::io::Cursor;
     /// 缓存解码结果（避免每帧重复解码 712KB 背景 + 棋子图集）
     static BG_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();

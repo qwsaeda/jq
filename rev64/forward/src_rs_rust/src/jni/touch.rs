@@ -1,16 +1,12 @@
 //! jni::touch — 触摸入口分发域（从 jni/android_impl.rs 拆出，ROUND_重构）。
 //! OnTouch_inner：9 屏态匹配 + 图标命中 + cell 分发（翻棋/走子唯一入口的调用点）。
 //! 导出 wrapper 在 jni/mod.rs（JNI 符号不变），仅 _inner 物理拆出。
-use crate::jni::android_impl::*;
 use crate::jni::state_impl::*;
 use crate::jni::fx::*;
-use crate::jni::gameplay::apply_player_cell;
 use crate::jni::helpers::{jq_show_dialog, render_size};
-use crate::{ai, evt, ui};
-use crate::state::{Cell, State};
-use crate::render::coord::{ICON_R, ICON_CENTERS_720};
-use crate::log::{setprop, info};
+use crate::{evt, ui};
 use jni::objects::JClass;
+    #[allow(non_snake_case)] // 名称镜像 JNI 导出符号 Java_com_qwsaeda_App_OnTouch
     pub(crate) fn Java_com_qwsaeda_App_OnTouch_inner(
         env: *mut jni::sys::JNIEnv,
         _cls: JClass,

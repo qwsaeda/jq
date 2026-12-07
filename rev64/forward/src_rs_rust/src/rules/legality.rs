@@ -4,8 +4,8 @@
 //! pub(crate) 导出供动作执行域（try_move）+ 测试跨模块调用。
 #[allow(unused_imports)]
 use crate::board::{cell_col, cell_index, cell_row, is_base, is_camp, is_rail, is_road_step, N_CELLS};
-use crate::state::{rank_of, side_valid, Cell, Ev, RANK_BOMB, RANK_EMPTY, RANK_FLAG, RANK_MINE, RANK_TOP, RANK_WORKER, Side, SIDE_BLUE, SIDE_RED, SIDE_UNKNOWN, Stage, State, Winner, MODE_FLIP};
-use crate::rules::rail::{reconstruct_rail_path, rail_path_engineer, rail_path_engineer_path, rail_path_straight, walkable}; // rail 域（move_legal 调）
+use crate::state::{rank_of, side_valid, Ev, RANK_BOMB, RANK_FLAG, RANK_MINE, RANK_WORKER, Side, State};
+use crate::rules::rail::{rail_path_engineer, rail_path_straight}; // rail 域（move_legal 调）
 pub(crate) fn move_legal(st: &State, from: usize, to: usize, turn: Option<Side>) -> bool {
     use crate::state::{Stage, Winner};
     if st.stage != Stage::Play {
@@ -221,6 +221,7 @@ pub(crate) fn move_legal(st: &State, from: usize, to: usize, turn: Option<Side>)
 /// Rust 侧暂无 SETUP 编辑 API，故此函数用于：① 钉死固定布局合法（回归）；
 /// ② 为将来补布阵编辑提供唯一真值校验入口。
 /// 返回第一个违规的错误文案（与 `strings.rs` 文案一致），合法返回 None。
+#[allow(dead_code)] // 供布局校验测试 + 将来布阵编辑 API 唯一真值入口（当前无生产调用者）
 pub fn validate_layout(st: &State) -> Option<&'static str> {
     for (i, c) in st.cells.iter().enumerate() {
         if c.is_empty() || !side_valid(c.side) {

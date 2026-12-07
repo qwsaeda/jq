@@ -338,7 +338,7 @@ pub(crate) fn fx_anim_active(fx: &UiFx, now_ms: u32) -> bool {
 /// 绘制目标抽象：CPU 像素合成器 / GPU quad 收集器都实现它。
 /// 所有坐标均为画布像素（当前 450×800），720×1280 基准坐标由 build_scene 负责换算。
 #[allow(clippy::too_many_arguments)] // 纹理矩形 blit 固有 9 参数（src/dst/UV/tint）
-pub(crate) trait DrawTarget {
+pub trait DrawTarget {
     fn blit(
         &mut self,
         tex: Tex,

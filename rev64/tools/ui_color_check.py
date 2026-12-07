@@ -26,12 +26,17 @@ CHECKS = [
     # 难度按钮：原版九宫格蓝渐变（布局/翻棋列统一用 btn.png 蓝，无自创紫）
     ("difficulty", (390, 658), is_blue,  "难度布局按钮=原版蓝渐变皮肤"),
     ("difficulty", (570, 658), is_blue,  "难度翻棋按钮=原版蓝渐变皮肤"),
-    # 面板仍是程序化米色渐变（原版 dlg.png 面板位图未定位，诚实 fallback）
-    ("difficulty", (250, 700), is_beige, "难度面板=米色渐变(fallback)"),
-    ("gameset",    (250, 700), is_beige, "游戏设置面板=米色渐变(fallback)"),
-    ("gameset",    (650, 620), is_green, "游戏设置开关=原版绿块皮肤"),
+    # ★ 2026-12-07 用户"你自己画的UI全删除"：面板米色渐变已删（UI_SOURCE_TRACE §4.5，
+    #   dlg.png 未解出为独立 PNG，引擎自绘米色无原版位图出处）。改判**无米色**（防回流，
+    #   加回渐变→FAIL）。面板区现透出棋盘（暗绿），非米色即 PASS。
+    ("difficulty", (250, 700), lambda r, g, b: not is_beige(r, g, b), "难度面板=无米色渐变(已删,防回流)"),
+    ("gameset",    (250, 700), lambda r, g, b: not is_beige(r, g, b), "游戏设置面板=无米色渐变(已删,防回流)"),
+    # ★ 2026-12-07：开关 ON=蓝渐变（btn.cfg datah_205 + datah_207），非旧 BtnColor2 绿块
+    #   （绿块=无出处旧设计，UI_SOURCE_TRACE 定案）。判据改蓝。
+    ("gameset",    (650, 620), is_blue, "游戏设置开关=原版蓝渐变皮肤(btn.cfg datah_207)"),
     ("gameset",    (255, 1028), is_blue, "游戏设置确定=原版蓝渐变皮肤"),
-    ("gameset",    (581, 1028), is_gray, "游戏设置取消=原版灰渐变皮肤"),
+    # ★ 2026-12-07：取消=蓝渐变（datah_012 双蓝实证 (69,161,230)，非灰色 BtnGray）。
+    ("gameset",    (581, 1028), is_blue, "游戏设置取消=原版蓝渐变(双蓝实证)"),
 ]
 
 

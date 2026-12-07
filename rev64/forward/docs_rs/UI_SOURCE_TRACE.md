@@ -69,10 +69,14 @@
 > （按钮 datah_207/209、开关 btn.cfg、滑轨 datah_241/242/244、☰ 图标 imen_icons、☰/↩ 图标）。
 > 防回流由 `asset::tests::self_drawn_ui_removed_tests`（4 判据）+ 编译期强制（函数本体已删）承担。
 
-### 4.1 `icon_config.png`（弹窗左上角小图标）—— 资源不可得，从未有元素可删
+### 4.1 `icon_config.png`（弹窗左上角小图标）—— ★ 已溯源：原版控件 0×0 不渲染
 - 出处：datah_001/012/038/062/050 等 XML 均 `image="icon_config.png"`（S1 引用存在）。
-- **资源不可得**：spak_res 全量无 `icon_config.png` 独立文件；datah/datax 图标集逐一目视核验**无配置齿轮图标**。
-- 结论：**无法画（缺资源）**，不伪造。若后续从原 APK 更深层解出，再接入。
+- **★ 2026-12-07 决定性溯源**：datah/datax/datam **全部 44 处** `<Window name="Icon" image="icon_config.png">` 的
+  `rect` 宽高均为 **0**（如 datah_001 `rect="5,4,0,0"`、datah_007 `rect="5,3,0,0"`）——原版引擎
+  对 0×0 Picture **不渲染**，弹窗左上角**无可见图标**。
+- 结论：**不画 icon_config = 与原版一致**（不是"资源缺失"，是原版就不显示）。正向渲染器无此元素是**正确的**。
+- 机读证明：`ui_source_check.py` **Check H**（遍历全部引用，断言 Icon rect 宽=高=0；突变某处非 0 → FAIL）。
+- 诚实边界：`icon_config.png` 独立文件仍不在 spak_res（但**无影响**——0×0 控件即使有资源也不渲染）。
 
 ### 4.2 字体字形（全部 UI 文字）—— ★ 已删除
 - 原出处状态：字形为**自烘焙图集**（data_font_all.ttf 非 APK 内资源），仅 datah XML 文本**内容**有出处，**字形无原版位图出处**。

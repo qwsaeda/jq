@@ -56,7 +56,7 @@ pub(crate) fn draw_slider<T: DrawTarget>(t: &mut T, vt: &ViewTransform,
 pub(crate) fn popup_gameset<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &ViewTransform,
                                            cfg: &[u8; 5]) {
             let p = &crate::ui::SETTINGS_PANEL;
-            popup_shell(t, w, h, p.x as f32, p.y as f32, p.w as f32, p.h as f32, &vt);
+            popup_shell(t, w, h, p.x as f32, p.y as f32, p.w as f32, p.h as f32, vt);
             // ★ UI_DESIGN_SDD §1.3：4 规则开关（和棋/大本营/吃地雷/吃军旗）用 draw_toggle 单一实现
             //   （开=蓝渐变 / 关=灰，按 cfg[i] 状态）。
             //   4=确定(蓝) 5=取消(蓝，原版 datah_012 实证双蓝)。
@@ -65,7 +65,7 @@ pub(crate) fn popup_gameset<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &V
                     draw_toggle(t, vt, x0 as f32, y0 as f32, x1 as f32, y1 as f32, cfg[i] == 1);
                 } else {
                     // ★ 原版 datah_012 实证：Ok **和 Cancel 都是蓝渐变**（采样 (69,161,230) 双蓝）。
-                    let (a,b,cw,ch) = base_rect(&vt, x0 as f32, y0 as f32, (x1-x0) as f32, (y1-y0) as f32);
+                    let (a,b,cw,ch) = base_rect(vt, x0 as f32, y0 as f32, (x1-x0) as f32, (y1-y0) as f32);
                     blit_9slice(t, Tex::BtnNormal, a,b,cw,ch, 8,16,8,16, [255,255,255,255]);
                 }
             }
@@ -75,18 +75,18 @@ pub(crate) fn popup_gameset<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &V
     /// [Settings] 弹窗覆盖层（从 build_scene 提函数，保绘制顺序，ROUND_重构）。
 pub(crate) fn popup_settings<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &ViewTransform) {
             let p = &crate::ui::SETTINGS_PANEL_ORIG;
-            popup_shell(t, w, h, p.x as f32, p.y as f32, p.w as f32, p.h as f32, &vt);
+            popup_shell(t, w, h, p.x as f32, p.y as f32, p.w as f32, p.h as f32, vt);
             // 5 控件：0=Sound 1=BtnSound 2=Volume 3=Ok 4=Cancel
             // ★ 2026-12-07：标题/标签/确定/取消文字（自烘焙字形）已删除。
             //   toggle（原版 btn.cfg 皮肤）/ slider（原版 datah_241/242/244 纹理）保留。
             for (i, &(x0,y0,x1,y1)) in crate::ui::SETTINGS_BTNS_ORIG.iter().enumerate() {
                 match i {
-                    0 => draw_toggle(t, &vt, x0 as f32, y0 as f32, x1 as f32, y1 as f32, super::ui_sound_on()),
-                    1 => draw_toggle(t, &vt, x0 as f32, y0 as f32, x1 as f32, y1 as f32, super::ui_btn_sound_on()),
-                    2 => draw_slider(t, &vt, x0 as f32, y0 as f32, x1 as f32, y1 as f32, super::ui_volume()),
+                    0 => draw_toggle(t, vt, x0 as f32, y0 as f32, x1 as f32, y1 as f32, super::ui_sound_on()),
+                    1 => draw_toggle(t, vt, x0 as f32, y0 as f32, x1 as f32, y1 as f32, super::ui_btn_sound_on()),
+                    2 => draw_slider(t, vt, x0 as f32, y0 as f32, x1 as f32, y1 as f32, super::ui_volume()),
                     3 | 4 => {
                         // ★ 原版 datah_012 实证：确定 **和取消都蓝渐变**（采样 (69,161,230) 双蓝）。
-                        let (a,b,cw,ch) = base_rect(&vt, x0 as f32, y0 as f32, (x1-x0) as f32, (y1-y0) as f32);
+                        let (a,b,cw,ch) = base_rect(vt, x0 as f32, y0 as f32, (x1-x0) as f32, (y1-y0) as f32);
                         blit_9slice(t, Tex::BtnNormal, a,b,cw,ch, 8,16,8,16, [255,255,255,255]);
                     }
                     _ => {}
@@ -105,7 +105,7 @@ pub(crate) fn popup_ingamemenu<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt:
                 for row in 0..2usize {
                     for (col, &cx) in INM::ICON_COLS_720.iter().enumerate() {
                         let cy = INM::ICON_ROWS_720[row];
-                        let (dx, dy, dw, dh) = base_rect(&vt, cx - INM::ICON_DRAW_W*0.5, cy, INM::ICON_DRAW_W, INM::ICON_DRAW_H);
+                        let (dx, dy, dw, dh) = base_rect(vt, cx - INM::ICON_DRAW_W*0.5, cy, INM::ICON_DRAW_W, INM::ICON_DRAW_H);
                         t.blit(Tex::ImenIcons, col as u32 * cw, row as u32 * ch, cw, ch, dx, dy, dw, dh,
                                [255,255,255,255]);
                     }
@@ -115,9 +115,9 @@ pub(crate) fn popup_ingamemenu<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt:
 
     /// [NewGame] 弹窗覆盖层（从 build_scene 提函数，保绘制顺序，ROUND_重构）。
 pub(crate) fn popup_newgame<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &ViewTransform) {
-            popup_shell(t, w, h, 135.0, 482.0, 450.0, 315.0, &vt);
+            popup_shell(t, w, h, 135.0, 482.0, 450.0, 315.0, vt);
             for (i, &(x0,y0,x1,y1)) in crate::ui::NEWGAME_BTNS_ORIG.iter().enumerate() {
-                let (a,b,cw,ch) = base_rect(&vt, x0 as f32, y0 as f32, (x1-x0) as f32, (y1-y0) as f32);
+                let (a,b,cw,ch) = base_rect(vt, x0 as f32, y0 as f32, (x1-x0) as f32, (y1-y0) as f32);
                 if i == 1 { blit_9slice(t, Tex::BtnGray, a,b,cw,ch, 8,16,8,16, [255,255,255,255]); }
                 else { blit_9slice(t, Tex::BtnNormal, a,b,cw,ch, 8,16,8,16, [255,255,255,255]); }
             }
@@ -127,24 +127,24 @@ pub(crate) fn popup_newgame<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &V
     /// [Difficulty] 弹窗覆盖层（从 build_scene 提函数，保绘制顺序，ROUND_重构）。
 pub(crate) fn popup_difficulty<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &ViewTransform) {
             let p = crate::ui::DIFFICULTY_PANEL;
-            popup_shell(t, w, h, p.x as f32, p.y as f32, p.w as f32, p.h as f32, &vt);
+            popup_shell(t, w, h, p.x as f32, p.y as f32, p.w as f32, p.h as f32, vt);
             // ★ 2026-12-07：区域标签/布局/翻棋文字（自烘焙字形）已删除。
             //   保留：8 个难度按钮皮肤（datah_207 原版蓝渐变 9patch）。
             for &(x0,y0,x1,y1) in crate::ui::DIFF_BTNS_ORIG.iter() {
-                let (dx, dy, dw, dh) = base_rect(&vt, x0 as f32, y0 as f32, (x1-x0) as f32, (y1-y0) as f32);
+                let (dx, dy, dw, dh) = base_rect(vt, x0 as f32, y0 as f32, (x1-x0) as f32, (y1-y0) as f32);
                 blit_9slice(t, Tex::BtnNormal, dx, dy, dw, dh, 8, 16, 8, 16, [255,255,255,255]);
             }
     }
 
     /// [ExitConfirm] 弹窗覆盖层（从 build_scene 提函数，保绘制顺序，ROUND_重构）。
 pub(crate) fn popup_exitconfirm<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &ViewTransform) {
-            popup_shell(t, w, h, 135.0, 530.0, 450.0, 220.0, &vt);
+            popup_shell(t, w, h, 135.0, 530.0, 450.0, 220.0, vt);
             // 原版皮肤：退出(确定)=蓝渐变 / 继续(取消)=灰
             for (rect, skin) in &[
                 (crate::ui::EXIT_BTN_QUIT, Tex::BtnNormal),
                 (crate::ui::EXIT_BTN_STAY, Tex::BtnGray),
             ] {
-                let (rx,ry,rw,rh) = base_rect(&vt, rect.x as f32, rect.y as f32, rect.w as f32, rect.h as f32);
+                let (rx,ry,rw,rh) = base_rect(vt, rect.x as f32, rect.y as f32, rect.w as f32, rect.h as f32);
                 blit_9slice(t, *skin, rx,ry,rw,rh, 8,16,8,16, [255,255,255,255]);
             }
             // ★ 2026-12-07：问句/确定/取消文字（自烘焙字形）已删除。
@@ -158,7 +158,7 @@ pub(crate) fn popup_game<T: DrawTarget>(t: &mut T, vt: &ViewTransform, stats: Op
                 for (i, &(cx, cy)) in crate::render::coord::ICON_CENTERS_720.iter().enumerate() {
                     let iw = crate::render::coord::ICON_DRAW_W;
                     let ih2 = crate::render::coord::ICON_DRAW_H;
-                    let (dx, dy, dw, dh) = base_rect(&vt, cx - iw*0.5, cy - ih2*0.5, iw, ih2);
+                    let (dx, dy, dw, dh) = base_rect(vt, cx - iw*0.5, cy - ih2*0.5, iw, ih2);
                     t.blit(Tex::ImenHamburger, (i * half as usize) as u32, 0, half, ih,
                            dx, dy, dw, dh, [255,255,255,255]);
                 }
@@ -179,19 +179,19 @@ pub(crate) fn popup_replay<T: DrawTarget>(t: &mut T, vt: &ViewTransform,
 
     /// [Stats] 战况统计弹窗（从 build_scene 提函数，保序）。
 pub(crate) fn popup_stats<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &ViewTransform,
-                                 stats: Option<&crate::evt::EventCounter>) {
+                                 _stats: Option<&crate::evt::EventCounter>) {
             let px = 150.0f32; let py = 450.0f32;
-            popup_shell(t, w, h, px, py, 420.0, 380.0, &vt);
+            popup_shell(t, w, h, px, py, 420.0, 380.0, vt);
             // ★ 2026-12-07 用户"你自己画的UI全删除"：
             //   ① Info 数值框背景（t.fill 半透明深色自绘）已移除；
             //   ② Info 7 段数字（draw_number 自绘，原版为系统字体 TransTextBox）已移除；
             //   ③ 4 数据标签/标题/3 按钮文字（自烘焙字形）已移除。
             //   保留：3 个按钮皮肤（datah_207 原版蓝渐变 9patch）。
-            let _ = stats;
+            //   ★ _stats 不再读取（数值已删）；参数保留签名稳定，下划线前缀=有意不用。
             for (bx0, by0, bx1, by1) in [(25.0f32,295.0f32,135.0f32,355.0f32),
                                           (155.0,295.0,265.0,355.0),
                                           (285.0,295.0,395.0,355.0)] {
-                let (a,b,cw,ch) = base_rect(&vt, px+bx0, py+by0, bx1-bx0, by1-by0);
+                let (a,b,cw,ch) = base_rect(vt, px+bx0, py+by0, bx1-bx0, by1-by0);
                 blit_9slice(t, Tex::BtnNormal, a,b,cw,ch, 8,16,8,16, [255,255,255,255]);
             }
     }

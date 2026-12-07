@@ -1,8 +1,8 @@
 //! save::replay — 复盘记录域（从 save/mod.rs 拆出，ROUND_重构）。
 //! Replay struct + impl（复盘游标/记录/回退）+ 复盘相关常量。
 use crate::board::N_CELLS;
-use super::{N_REPLAY, SAVE_MAGIC}; // mod.rs 常量（Replay 容量 + 存档头）
-use crate::state::{Cell, RANK_EMPTY, RANK_TOP, Rank, Side, SIDE_BLUE, SIDE_RED, SIDE_UNKNOWN, State};
+use super::N_REPLAY; // mod.rs 常量（Replay 容量 + 存档头）
+use crate::state::{Cell, Side, SIDE_RED, SIDE_UNKNOWN, State};
 pub struct Replay {
     /// 开局 60 格快照（rank/side/revealed）
     pub init_cells: [Cell; N_CELLS],

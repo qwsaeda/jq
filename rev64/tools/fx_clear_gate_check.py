@@ -15,20 +15,26 @@
 
 用法：python3 rev64/tools/fx_clear_gate_check.py   （退出码 0=PASS / 1=FAIL）
 """
+import glob
+import os
 import re
 import sys
 
-SRC = "rev64/forward/src_rs_rust/src/jni.rs"
-UI = "rev64/forward/src_rs_rust/src/ui.rs"
+ROOT = "/disk/workspaces/jq"
+# ★ 2026-12-07：jni 域已从旧 jni.rs 拆入 src/jni/*.rs 子模块（oncreate/touch/test_hooks 等），
+#   cnt 清零点 / loadsave_res / vs_ai 同步分散在子模块。读整个 jni 树拼接做模式搜索。
+JNI_DIR = os.path.join(ROOT, "rev64/forward/src_rs_rust/src/jni")
+# ★ 2026-12-07：UI 常量已拆入 src/ui/mod.rs（undo_with_rp/reset_for_new_game 均在）
+UI = os.path.join(ROOT, "rev64/forward/src_rs_rust/src/ui/mod.rs")
 
 
 def main() -> int:
     problems = []
-    try:
-        s = open(SRC, encoding="utf-8").read()
-    except FileNotFoundError:
-        print(f"FAIL: 找不到 {SRC}")
+    jni_files = sorted(glob.glob(os.path.join(JNI_DIR, "*.rs")))
+    if not jni_files:
+        print(f"FAIL: 找不到 {JNI_DIR}")
         return 1
+    s = "\n".join(open(f, encoding="utf-8").read() for f in jni_files)
 
     # ① clear_fx_atoms 清全部 7 原子
     m = re.search(r"pub\(crate\) fn clear_fx_atoms\(\) \{(.*?)\n    \}", s, re.S)

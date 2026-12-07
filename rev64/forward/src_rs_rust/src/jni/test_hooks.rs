@@ -1,12 +1,11 @@
 //! jni::test_hooks — 设备侧测试钩子域（从 jni/android_impl.rs 拆出，ROUND_重构）。
 //! OnUpdate 每帧扫描 jq.* 属性触发测试钩子（存档/复盘/结束/AI 强度等），写结果属性。
 //! 依赖 android_impl 的 with_lock/with_game/fx_*/G_* 私有项（re-export 为 pub(crate)）。
-use crate::jni::android_impl::*; // glob 取全部 pub(crate) 项（依赖 20+）
+ // glob 取全部 pub(crate) 项（依赖 20+）
 use crate::jni::fx::*; // FX 打点域（从 android_impl 拆出）
 use crate::jni::state_impl::*; // 全局锁/状态域
-use crate::{ai, evt, rules, ui};
-use crate::state::{Cell, Ev, Rank, RANK_EMPTY, RANK_TOP, SIDE_BLUE, SIDE_RED, SIDE_UNKNOWN, Stage, State, Winner, MODE_FLIP};
-use crate::jni::inv_violation;
+use crate::{evt, ui};
+use crate::state::Cell;
     pub(crate) fn run_test_hooks(_env: *mut jni::sys::JNIEnv) {
         // ★ ROUND_51b 性能根治（用户"画面卡顿"残余根因）：测试钩子扫描原**每帧**执行，
         //   内含 6 次 `getprop`（= `__system_property_get` 系统属性读，持 libcutils 全局锁；

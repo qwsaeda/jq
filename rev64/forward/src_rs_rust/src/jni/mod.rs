@@ -46,8 +46,7 @@ mod state_impl; // 全局锁/状态域
 mod fx; // JNI 事件反馈打点域
 #[cfg(target_os = "android")]
 mod test_hooks; // 设备测试钩子域（从 android_impl.rs 拆出）
-#[cfg(target_os = "android")]
-use android_impl::*; // re-export android_impl 内部项（JNI 导出等，桌面不编译）
+ // re-export android_impl 内部项（JNI 导出等，桌面不编译）
 
 /// ★ ROUND_99 D5-01：棋子守恒看门狗的【纯判定】（提到 crate 根，桌面可测）。
 ///   返回越界类型或 None。原实现把判定埋在 android-only 模块内，桌面 setprop 是

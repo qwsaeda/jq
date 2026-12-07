@@ -1,8 +1,8 @@
 //! save::serialize — 状态序列化域（从 save/mod.rs 拆出，ROUND_重构）。
 //! serialize_state/deserialize_state（State <-> 文本，存档用）。
-use crate::state::{Cell, Rank, RANK_EMPTY, RANK_TOP, Side, SIDE_BLUE, SIDE_RED, SIDE_UNKNOWN, Stage, State, Winner};
+use crate::state::{Cell, Rank, RANK_TOP, SIDE_RED, SIDE_UNKNOWN, State};
 use crate::board::N_CELLS;
-use super::{N_REPLAY, SAVE_MAGIC, validate_state}; // mod.rs 常量 + 验证域
+use super::{SAVE_MAGIC, validate_state}; // mod.rs 常量 + 验证域
 pub fn serialize_state(st: &State) -> String {
     // ★ ROUND_15 D1-N4：改用 state 单一真值源的 to_raw（原硬编码两处 match 易漂移）
     let stage = st.stage.to_raw();

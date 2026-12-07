@@ -2,6 +2,7 @@
 //! 域校验/复盘 round-trip/暗棋复盘/阵营侧/存档 round-trip/rsave001（5 个测试模块）。
 //! use crate::save::* 全路径（tests.rs 内嵌 mod 的 super=save::tests，非 save 模块）。
 #[cfg(test)]
+#[allow(clippy::module_inception)] // tests.rs 内嵌 mod tests（super=save::tests），结构保留
 mod tests {
     use crate::save::*;
     use crate::state::{Stage, Winner};

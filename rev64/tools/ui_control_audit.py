@@ -21,7 +21,8 @@ import glob, json, os, re, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SPAK = os.path.join(ROOT, "rev64/dist/spak_res")
-UI_RS = os.path.join(ROOT, "rev64/forward/src_rs_rust/src/ui.rs")
+# ★ 2026-12-07：UI 常量已从旧 src/ui.rs 拆入 src/ui/mod.rs（BTNS_ORIG/INGAME_BTNS 均在）。
+UI_RS = os.path.join(ROOT, "rev64/forward/src_rs_rust/src/ui/mod.rs")
 
 # 正向 Screen → 原版 datah 编号（业务对照表；依据 = datah XML 自身 rect/控件语义）
 SCREEN_DATAH = {
@@ -152,15 +153,20 @@ def main():
                 f"控件数不符：原版 {len(orig_btns)} 个 Button/Slider，我实现 {len(rects)} 个")
         # text 对账：原版带 text 的 Button，实现侧必须有对应文字来源。
         # ★ 检测 asset.rs 是否对该界面用了 dlg_label（原版共用图集）——若是则文字来源合法，不报差异。
-        asset_src = open(os.path.join(ROOT, "rev64/forward/src_rs_rust/src/asset.rs"), encoding="utf-8").read()
+        # ★ 2026-12-07 用户"你自己画的UI全删除"：全部文字绘制已移除（自烘焙字形无出处，
+        #   UI_SOURCE_TRACE §4.2）。原版带 text 的控件现无文字 = **有意设计（诚实边界）**，
+        #   不再报"缺文字来源"差异。asset 已从旧 asset.rs 拆入 asset/mod.rs。
+        asset_src = open(os.path.join(ROOT, "rev64/forward/src_rs_rust/src/asset/mod.rs"), encoding="utf-8").read()
         uses_orig_atlas = screen in ("Settings", "GameSet", "Difficulty", "NewGame") and "dlg_label" in asset_src
+        text_removed = True  # 用户 2026-12-07 指令：自烘焙字形全部移除（UI_SOURCE_TRACE §4.2）
         for c in orig_btns:
-            if c["text"] and c["name"] and not uses_orig_atlas:
+            if c["text"] and c["name"] and not uses_orig_atlas and not text_removed:
                 entry["diffs"].append(f"原版控件 {c['name']} 带文字「{c['text']}」（需用原版文字图集，非自烘焙）")
         if uses_orig_atlas:
             entry.setdefault("notes", []).append("文字用原版共用图集 dlg_label（合法）")
-        # Slider 结构对账（我画成纯色块 = 结构缺失）
-        has_slider_impl = "knob_w" in asset_src and "track_h" in asset_src
+        # Slider 结构对账：音量滑轨已升级为**原版真纹理**（draw_slider 用 SliderShaftBlue/Gray +
+        #   SliderThumb，出处 datah_241/242/244），非自绘纯色块 → 判据检测原版纹理实现。
+        has_slider_impl = "SliderShaft" in asset_src and "SliderThumb" in asset_src
         for c in orig_btns:
             if c["style"] == "Slider" and not has_slider_impl:
                 entry["diffs"].append(f"原版 {c['name']} 是 Slider（滑块），我实现为纯色块 = 结构缺失")

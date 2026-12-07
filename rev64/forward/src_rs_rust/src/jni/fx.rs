@@ -1,10 +1,7 @@
 //! jni::fx — JNI 事件反馈打点域（从 jni/android_impl.rs 拆出，ROUND_重构）。
 //! FX_* 原子量（打包 cell+ms）+ fx_* 打点 + record_move_fx/record_death_log/cell_eq。
 //! 供渲染帧（board_snapshot）+ JNI 导出 + test_hooks 跨域读，全部 pub(crate)。
-use crate::state::{rank_of, Cell, State, Rank, RANK_BOMB, RANK_EMPTY, RANK_FLAG, RANK_MINE, RANK_WORKER, SIDE_BLUE, SIDE_RED, Ev};
-use crate::board::{cell_col, cell_row, N_CELLS};
-use crate::rules;
-use crate::log;
+use crate::state::{Cell, State};
     /// ★ 吃子/翻棋动画：最近一次事件的落点格 + 时间戳（ms），供渲染帧画过渡反馈。
     ///   cell=-1 表示无；时间戳用 SystemTime 毫秒（动画窗口 320ms）。
     /// ★ ROUND_26 D1-01：cell 与 ms 原为两个独立原子分两次写/读 → 撕裂（渲染可拿"新 cell +
