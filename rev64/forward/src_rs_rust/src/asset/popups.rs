@@ -5,22 +5,72 @@ use crate::asset::{DrawTarget, Tex, blit_9slice, base_rect, dlg_label, dlg_label
 use crate::render::coord::ViewTransform;
 use crate::ui;
 use crate::evt::EventCounter;
-pub(crate) fn popup_gameset<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &ViewTransform) {
+
+/// ★ UI_DESIGN_SDD §1.3 Toggle 组件原语（单一实现，P3 组件单一实现原则）。
+///   开 = BtnNormal 蓝渐变 + 状态字"开"（gameset 图集行 5）/ 关 = BtnGray 灰 + "关"（行 6）。
+///   settings/gameset 开关共用，不各写一套（杜绝"一屏一套"）。rect 为 720 基准按钮矩形
+///   （x0,y0,x1,y1，已含偏移，中心语义）。★ 不画英文控件名（datah_012 实证）。
+///   状态字高 = token::metrics::TOGGLE_TEXT_H（22，约按钮 1/3，datah_012 实证）。
+pub(crate) fn draw_toggle<T: DrawTarget>(t: &mut T, vt: &ViewTransform,
+                                          x0: f32, y0: f32, x1: f32, y1: f32, on: bool) {
+    let (a, b, cw, ch) = base_rect(vt, x0, y0, x1 - x0, y1 - y0);
+    let skin = if on { Tex::BtnNormal } else { Tex::BtnGray };
+    blit_9slice(t, skin, a, b, cw, ch, 8, 16, 8, 16, [255, 255, 255, 255]);
+    let cx = (x0 + x1) * 0.5;
+    let cy = (y0 + y1) * 0.5;
+    if let Some(&(_, _, gth)) = super::atlas::texture_rgba(Tex::GameSetText) {
+        let kh = gth as usize / 9; // gameset 220×414 = 9 行（开/关为行 5/6）
+        let row = if on { 5 } else { 6 };
+        dlg_label_tex(t, Tex::GameSetText, 9, row, 92, 36, kh, cx, cy,
+                      crate::ui::token::metrics::TOGGLE_TEXT_H, vt);
+    }
+}
+
+/// ★ UI_DESIGN_SDD §1.3 Slider 组件原语（单一实现）。音量滑轨：轨道 TRACK_GRAY +
+///   滑块 KNOB_LIGHT（上沿 KNOB_EDGE 高光）；滑块 x 按 vol_pct(0..100) 定位；无文字
+///   （原版 Slider 无 text）。颜色收敛 token::palette（UI_DESIGN_SDD §1.2）。
+pub(crate) fn draw_slider<T: DrawTarget>(t: &mut T, vt: &ViewTransform,
+                                          x0: f32, y0: f32, x1: f32, y1: f32, vol_pct: u8) {
+    use crate::ui::token::palette as P;
+    let (a, b, cw, ch) = base_rect(vt, x0, y0, x1 - x0, y1 - y0);
+    let track_h = 14usize;
+    let ty = b + ch.saturating_sub(track_h) / 2;
+    t.fill(a, ty, cw, track_h, [P::TRACK_GRAY[0], P::TRACK_GRAY[1], P::TRACK_GRAY[2], 255]);
+    let vol = (vol_pct.min(100)) as f32 / 100.0;
+    let knob_w = 28usize;
+    let kx = a + ((cw.saturating_sub(knob_w)) as f32 * vol) as usize;
+    let kh = ch.min(40usize);
+    let ky = b + (ch.saturating_sub(kh)) / 2;
+    t.fill(kx, ky, knob_w, kh, [P::KNOB_LIGHT[0], P::KNOB_LIGHT[1], P::KNOB_LIGHT[2], 255]);
+    t.fill(kx, ky, knob_w, 3, [P::KNOB_EDGE[0], P::KNOB_EDGE[1], P::KNOB_EDGE[2], 255]);
+}
+
+pub(crate) fn popup_gameset<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &ViewTransform,
+                                           cfg: &[u8; 5]) {
             let p = &crate::ui::SETTINGS_PANEL;
             popup_shell(t, w, h, p.x as f32, p.y as f32, p.w as f32, p.h as f32, &vt);
+            // ★ UI_DESIGN_SDD §1.3：4 规则开关（和棋/大本营/吃地雷/吃军旗）用 draw_toggle 单一实现
+            //   （开=蓝渐变+开 / 关=灰+关，按 cfg[i] 状态）。旧实现 BtnColor2 绿块 + 恒"开"行5
+            //   是双错（皮肤非原版蓝渐变实证 + 不反映开关状态）→ 本 SDD 组件规范落地修复。
+            //   4=确定(蓝) 5=取消(灰)。
             for (i, &(x0,y0,x1,y1)) in crate::ui::GAMESET_BTNS_ORIG.iter().enumerate() {
-                let (a,b,cw,ch) = base_rect(&vt, x0 as f32, y0 as f32, (x1-x0) as f32, (y1-y0) as f32);
-                // ★ 原版皮肤：确定=蓝渐变 / 取消=灰 / 开关=btn_color2 绿块（替代自绘纯色）
-                if i == 5 { blit_9slice(t, Tex::BtnGray, a,b,cw,ch, 8,16,8,16, [255,255,255,255]); }
-                else if i == 4 { blit_9slice(t, Tex::BtnNormal, a,b,cw,ch, 8,16,8,16, [255,255,255,255]); }
-                else { t.blit(Tex::BtnColor2, 122,0,61,61, a,b,cw,ch, [255,255,255,255]); }
+                if i < 4 {
+                    draw_toggle(t, vt, x0 as f32, y0 as f32, x1 as f32, y1 as f32, cfg[i] == 1);
+                } else if i == 4 {
+                    let (a,b,cw,ch) = base_rect(&vt, x0 as f32, y0 as f32, (x1-x0) as f32, (y1-y0) as f32);
+                    blit_9slice(t, Tex::BtnNormal, a,b,cw,ch, 8,16,8,16, [255,255,255,255]);
+                } else {
+                    let (a,b,cw,ch) = base_rect(&vt, x0 as f32, y0 as f32, (x1-x0) as f32, (y1-y0) as f32);
+                    blit_9slice(t, Tex::BtnGray, a,b,cw,ch, 8,16,8,16, [255,255,255,255]);
+                }
             }
             // 图集 220×414 = 9 行×46（烘焙真值）；行距走标准常量 46（不再按图集高度反推）
+            // ★ 标题 + 4 冒号标签（和棋:/大本营:/吃地雷:/吃军旗:）；开/关状态字由 draw_toggle 画，
+            //   不再在此固定行5（旧 bug：4 开关恒"开"）。
             let mut rows = vec![(0usize, 360.0f32, 433.0f32, 200.0f32, 46.0f32)]; // 标题
             for r in 0..4usize {
                 let y = 490.0 + r as f32 * 75.0;
                 rows.push((r + 1, 235.0, y + 23.0, 140.0, 46.0)); // 冒号标签（右缘对齐 290）
-                rows.push((5, 450.0, y + 23.0, 100.0, 46.0));     // 开/关（开关中心 x=450）
             }
             text_rows(t, Tex::GameSetText, &rows, &vt, None);
             // ★ 用户 2026-11-24：确定/取消按钮文字改用【原版共用图集】（非自烘焙）
@@ -46,46 +96,23 @@ pub(crate) fn popup_settings<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &
                 ], &vt, Some(th as usize / 4)); // 本图集行距 40（160/4），非标准 46 → 显式传入
             }
             // 5 控件：0=Sound 1=BtnSound 2=Volume 3=Ok 4=Cancel
+            // ★ UI_DESIGN_SDD §1.3：0/1 用 draw_toggle（开=蓝+开 / 关=灰+关，单一实现，
+            //   与 gameset 开关同组件），2 用 draw_slider（颜色收敛 token::palette），
+            //   3=确定(蓝) 4=取消(灰)。旧实现 0/1 各画皮肤+行5/6 字、2 自绘魔数 → 收敛。
             for (i, &(x0,y0,x1,y1)) in crate::ui::SETTINGS_BTNS_ORIG.iter().enumerate() {
-                let (a,b,cw,ch) = base_rect(&vt, x0 as f32, y0 as f32, (x1-x0) as f32, (y1-y0) as f32);
                 match i {
-                    0 => { // Sound（总静音开关）：开=蓝(BtnNormal) / 关=灰(BtnGray) → 状态可视
-                        if super::ui_sound_on() { blit_9slice(t, Tex::BtnNormal, a,b,cw,ch, 8,16,8,16, [255,255,255,255]); }
-                        else { blit_9slice(t, Tex::BtnGray, a,b,cw,ch, 8,16,8,16, [255,255,255,255]); }
+                    0 => draw_toggle(t, &vt, x0 as f32, y0 as f32, x1 as f32, y1 as f32, super::ui_sound_on()),
+                    1 => draw_toggle(t, &vt, x0 as f32, y0 as f32, x1 as f32, y1 as f32, super::ui_btn_sound_on()),
+                    2 => draw_slider(t, &vt, x0 as f32, y0 as f32, x1 as f32, y1 as f32, super::ui_volume()),
+                    3 => {
+                        let (a,b,cw,ch) = base_rect(&vt, x0 as f32, y0 as f32, (x1-x0) as f32, (y1-y0) as f32);
+                        blit_9slice(t, Tex::BtnNormal, a,b,cw,ch, 8,16,8,16, [255,255,255,255]);
                     }
-                    1 => { // BtnSound（按键声音开关）：同上
-                        if super::ui_btn_sound_on() { blit_9slice(t, Tex::BtnNormal, a,b,cw,ch, 8,16,8,16, [255,255,255,255]); }
-                        else { blit_9slice(t, Tex::BtnGray, a,b,cw,ch, 8,16,8,16, [255,255,255,255]); }
+                    _ => {
+                        let (a,b,cw,ch) = base_rect(&vt, x0 as f32, y0 as f32, (x1-x0) as f32, (y1-y0) as f32);
+                        blit_9slice(t, Tex::BtnGray, a,b,cw,ch, 8,16,8,16, [255,255,255,255]);
                     }
-                    2 => { // Volume（原版 Slider + slider.cfg）：画轨道 + 滑块（按 volume 定位）
-                        let track_h = 14usize;
-                        let ty = b + ch.saturating_sub(track_h) / 2;
-                        t.fill(a, ty, cw, track_h, [90, 90, 90, 255]); // 轨道
-                        let vol = super::ui_volume().min(100) as f32 / 100.0;
-                        let knob_w = 28usize;
-                        let kx = a + ((cw.saturating_sub(knob_w)) as f32 * vol) as usize;
-                        let kh = ch.min(40usize);
-                        let ky = b + (ch.saturating_sub(kh)) / 2;
-                        t.fill(kx, ky, knob_w, kh, [235, 235, 245, 255]); // 滑块手柄
-                        t.fill(kx, ky, knob_w, 3, [160, 160, 170, 255]); // 手柄上沿高光
-                    }
-                    3 => { blit_9slice(t, Tex::BtnNormal, a,b,cw,ch, 8,16,8,16, [255,255,255,255]); }
-                    _ => { blit_9slice(t, Tex::BtnGray, a,b,cw,ch, 8,16,8,16, [255,255,255,255]); }
                 }
-            }
-            // ★ 用户 2026-12-07 "这都不是原版UI"实锤根因（第二轮）：原版 datah_012 游戏设置**实证截图**
-            //   显示开关按钮 = 蓝渐变 + 居中中文"开"（非英文 Draw/Command）。原版开关动态画"开/关"
-            //   状态字，**不画英文控件名**。datah_001 的 Sound/BtnSound 按钮同理显示"开/关"。
-            //   旧实现（本轮初）误用英文 Sound/BtnSound/Volume（forward_text_atlas 行0/1/2，虽为原版
-            //   图集字形，但非 datah_001 开关文字——原版开关显示的是状态字"开/关"）→ 改回"开/关"。
-            //   ★ "开/关"字形 = gameset_text_atlas 行5=开/行6=关（data_font_all.ttf 烘焙，同原版字体）。
-            //   渲染尺寸对齐原版实证（按钮高 60，开字约 1/3 高 → target_h≈22，居中于按钮）。
-            if let Some(&(_, _, gth)) = super::atlas::texture_rgba(Tex::GameSetText) {
-                let kh = gth as usize / 9; // gameset 220×414 = 9 行
-                let srow = if super::ui_sound_on() { 5 } else { 6 }; // 5=开 6=关
-                let brow = if super::ui_btn_sound_on() { 5 } else { 6 };
-                dlg_label_tex(t, Tex::GameSetText, 9, srow, 92, 36, kh, 455.0, 550.0, 22.0, &vt);
-                dlg_label_tex(t, Tex::GameSetText, 9, brow, 92, 36, kh, 455.0, 625.0, 22.0, &vt);
             }
             // 确定/取消：原版共用图集行 3=确定 / 行 4=取消（实测 bbox 75×36 / 74×37）
             dlg_label(t, 3, 75, 36, 255.0, 780.0, 30.0, &vt); // Ok 中心 (255,780)
@@ -223,7 +250,8 @@ pub(crate) fn popup_game<T: DrawTarget>(t: &mut T, vt: &ViewTransform, stats: Op
     /// [Replay] 复盘覆盖层（从 build_scene 提函数，保序）。
 pub(crate) fn popup_replay<T: DrawTarget>(t: &mut T, vt: &ViewTransform,
                                   board: Option<&crate::state::State>) {
-            { let (a,b,c,d) = base_rect(&vt, 10.0f32, 705.0f32, 460.0f32, 60.0f32); t.fill(a,b,c,d, [26,26,36,235]); } // 条底深色
+            { let (a,b,cw,ch) = base_rect(&vt, 10.0f32, 705.0f32, 460.0f32, 60.0f32);
+              let c = crate::ui::token::palette::REPLAY_STRIP_BG; t.fill(a,b,cw,ch, [c[0],c[1],c[2],235]); } // 条底深色
             let colors: [[u8;3];5] = [[115,115,140],[217,102,51],[51,166,89],[115,77,191],[51,115,230]];
             for (i, col) in colors.iter().enumerate() {
                 let bx = [10.0f32, 104.0, 198.0, 292.0, 386.0][i];
@@ -237,7 +265,8 @@ pub(crate) fn popup_stats<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &Vie
             let px = 150.0f32; let py = 450.0f32;
             popup_shell(t, w, h, px, py, 420.0, 380.0, &vt);
             // Info 文本框（半透明深色，显示 event 统计摘要数字）
-            { let (a,b,cw,ch) = base_rect(&vt, px+30.0, py+75.0, 360.0, 210.0); t.fill(a,b,cw,ch,[30,30,30,255]); }
+            { let (a,b,cw,ch) = base_rect(&vt, px+30.0, py+75.0, 360.0, 210.0);
+              let c = crate::ui::token::palette::INFO_BOX_BG; t.fill(a,b,cw,ch,[c[0],c[1],c[2],255]); }
             if let Some(st) = stats {
                 // ★ 用户 2026-11-24 指正"屎 UI"后修复：Info 框原本是【空深色块】（内容被 `let _ = st;` 丢弃）。
                 //   现按真实 EventCounter 画数值（原版 Info 是运行时文本框，显示真实统计）：

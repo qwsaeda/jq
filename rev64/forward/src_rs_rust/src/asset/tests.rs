@@ -939,3 +939,118 @@ fn flip_reveal_window_200ms_capture_kept_320ms() {
     drop(a_flip_200); drop(a_flip_320);
 }
 }
+
+// ★ UI_DESIGN_SDD §3 验收判据：组件规范（Toggle/Slider/Panel）突变可杀伤。
+//   判据不挂"截图非黑%"（防假绿三型），挂像素/颜色断言，删/改令牌或组件 → FAIL。
+mod popup_toggle_slider_tests {
+    use crate::asset::*;
+    use crate::render::coord::ViewTransform;
+
+    fn is_white_glyph(a: &[u8]) -> bool {
+        // 状态字（开/关 白 α200 混合到蓝/灰按钮）→ 近白偏亮：r,g,b 都高且 r 与 b 差小。
+        // 排除蓝按钮皮肤（b 高 r 低，r≈90-110）与面板米色（r>g>b）。
+        a[3] >= 180 && a[0] >= 170 && a[1] >= 170 && a[2] >= 170
+            && (a[0] as i32 - a[2] as i32).abs() <= 60
+    }
+
+    fn is_blue_btn(a: &[u8]) -> bool {
+        // BtnNormal 蓝渐变：b 明显 > r（蓝）；排除灰按钮（r≈g≈b）与面板米色（r>g>b）
+        a[3] >= 200 && a[2] as i32 - a[0] as i32 >= 25
+    }
+
+    fn is_gray_btn(a: &[u8]) -> bool {
+        // BtnGray 灰渐变：r≈g≈b（±12），排除蓝按钮
+        a[3] >= 200 && (a[0] as i32 - a[2] as i32).abs() <= 12
+            && (a[0] as i32 - a[1] as i32).abs() <= 12
+    }
+
+    /// 中心行字形 bbox 宽（白色像素 x 范围）：中文"开"≈17px，英文 Sound≈80px。
+    fn glyph_width(rgba: &[u8], w: usize, cy: usize, x0: usize, x1: usize) -> Option<usize> {
+        let xs: Vec<usize> = (x0..x1).filter(|&x| {
+            let i = (cy * w + x) * 4;
+            is_white_glyph(&rgba[i..i + 4])
+        }).collect();
+        if xs.is_empty() { return None; }
+        Some(xs.last().unwrap() - xs.first().unwrap() + 1)
+    }
+
+    #[test]
+    fn settings_toggle_shows_zh_state_not_english() {
+        let _l = crate::asset::TEST_FX_LOCK.lock().unwrap();
+        // ★ 全量并发下 FX_*（sound_on/volume）可能被其他测试改写 → 锁内显式设已知状态，判据确定。
+        crate::asset::FX_SOUND_ON.store(1, std::sync::atomic::Ordering::Relaxed);
+        crate::asset::FX_BTN_SOUND_ON.store(1, std::sync::atomic::Ordering::Relaxed);
+        crate::asset::FX_VOLUME.store(100, std::sync::atomic::Ordering::Relaxed);
+        let (w, h) = (720usize, 1280usize);
+        let mut buf = CpuTarget::new(w, h);
+        let vt = ViewTransform::new(w as i32, h as i32);
+        popup_settings(&mut buf, w, h, &vt);
+        let rgba = buf.into_rgba();
+        // Sound 开关 SETTINGS_BTNS_ORIG[0] = 355,520-555,580，中心 y=550。
+        // ① 中心必须有白色状态字（中文"开/关"）；② 字宽 < 40 = 单字中文，
+        //   非英文 Sound（宽≈80）——突变把 draw_toggle 改回 dlg_label(Sound,106,29) → 宽塌缩/超限 → FAIL。
+        let gw = glyph_width(&rgba, w, 550, 360, 550);
+        assert!(gw.is_some(), "Sound 开关中心 y=550 应有开/关状态字（白字）");
+        let gw = gw.unwrap();
+        assert!(gw < 40, "Sound 开关状态字应为中文单字（宽 {}<40），非英文 Sound（宽≈80）", gw);
+        // ③ 开关按钮皮肤按状态：当前 sound_on（默认开）→ 蓝渐变（b>r）；突变恒灰/绿块 → FAIL
+        let cx = 400usize; // 按钮左缘内侧（避开中心字）
+        let i = (550 * w + cx) * 4;
+        assert!(is_blue_btn(&rgba[i..i + 4]), "Sound 开关（默认开）皮肤应蓝渐变（b>r）");
+    }
+
+    #[test]
+    fn slider_uses_token_colors() {
+        let _l = crate::asset::TEST_FX_LOCK.lock().unwrap();
+        // ★ 锁内显式设 volume=100（滑块在右端），判据确定（全量并发免疫）
+        crate::asset::FX_VOLUME.store(100, std::sync::atomic::Ordering::Relaxed);
+        let (w, h) = (720usize, 1280usize);
+        let mut buf = CpuTarget::new(w, h);
+        let vt = ViewTransform::new(w as i32, h as i32);
+        popup_settings(&mut buf, w, h, &vt);
+        let rgba = buf.into_rgba();
+        // Volume 滑轨 SETTINGS_BTNS_ORIG[2] = 255,677-562,725；轨道中心 y≈701（track_h=14 居中）。
+        let p = crate::ui::token::palette::TRACK_GRAY;
+        let k = crate::ui::token::palette::KNOB_LIGHT;
+        // 轨道：滑轨左段（滑块前）应有 TRACK_GRAY；突变改轨道色魔数 → 此处不命中 → FAIL
+        let mut track_hit = false;
+        for x in 260..420usize {
+            let i = (701 * w + x) * 4;
+            if rgba[i] == p[0] && rgba[i + 1] == p[1] && rgba[i + 2] == p[2] { track_hit = true; break; }
+        }
+        assert!(track_hit, "音量滑轨轨道应为 Palette::TRACK_GRAY({:?})（突变改轨道色 → 不命中）", p);
+        // 滑块：右端（volume 默认 100 → 滑块在右端）应有 KNOB_LIGHT
+        let mut knob_hit = false;
+        for x in 520..560usize {
+            let i = (701 * w + x) * 4;
+            if rgba[i] == k[0] && rgba[i + 1] == k[1] && rgba[i + 2] == k[2] { knob_hit = true; break; }
+        }
+        assert!(knob_hit, "音量滑块应为 Palette::KNOB_LIGHT({:?})（突变改滑块色 → 不命中）", k);
+    }
+
+    #[test]
+    fn gameset_toggle_reflects_cfg_state() {
+        let _l = crate::asset::TEST_FX_LOCK.lock().unwrap();
+        let (w, h) = (720usize, 1280usize);
+        let mut buf = CpuTarget::new(w, h);
+        let vt = ViewTransform::new(w as i32, h as i32);
+        // cfg = [1,0,1,0,1]：和棋开 / 大本营关 / 吃雷开 / 吃旗关
+        let cfg = [1u8, 0, 1, 0, 1];
+        popup_gameset(&mut buf, w, h, &vt, &cfg);
+        let rgba = buf.into_rgba();
+        // GAMESET_BTNS_ORIG 4 开关中心 y = 513/588/663/738，中心 x=450；检测左缘内侧 (400,cy)
+        let centers = [513usize, 588, 663, 738];
+        for (i, &cy) in centers.iter().enumerate() {
+            let cx = 400usize;
+            let pi = (cy * w + cx) * 4;
+            let px = &rgba[pi..pi + 4];
+            let on = cfg[i] == 1;
+            if on {
+                assert!(is_blue_btn(px), "gameset 开关[{}] cfg=1（开）应蓝渐变，实测 {:?}", i, &px[..3]);
+            } else {
+                assert!(is_gray_btn(px), "gameset 开关[{}] cfg=0（关）应灰渐变，实测 {:?}", i, &px[..3]);
+            }
+        }
+        // 突变：popup_gameset 恒 BtnColor2 绿块 / 恒"开" → 关状态开关非灰 → FAIL（上面断言已锁）
+    }
+}

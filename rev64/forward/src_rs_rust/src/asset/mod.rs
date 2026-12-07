@@ -291,12 +291,14 @@ mod imp {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn popup_shell<T: DrawTarget>(t: &mut T, w: usize, h: usize,
                                   px: f32, py: f32, pw: f32, ph: f32, vt: &ViewTransform) {
-        // ① 全屏模态遮罩（黑 alpha 0.35）
-        t.dim(0, 0, w, h, 255 * 65 / 100, 255); // dim(num,den) → RGB×num/den，65%=压暗到35%
+        // ① 全屏模态遮罩（黑 alpha 0.35）——★ UI_DESIGN_SDD §1.2 令牌（Palette::MODAL_DIM_DIV）
+        t.dim(0, 0, w, h, 255 * crate::ui::token::palette::MODAL_DIM_DIV as u32 / 100, 255);
         // ② 米色渐变面板三段（0-15% 顶 / 15-85% 中 / 85-100% 底）— 几何经 vt 统一变换
+        //   ★ UI_DESIGN_SDD §1.2 令牌（Palette::PANEL_BEIGE_TOP/MID/BOT），不再写裸色魔数
         let (x0, y0, pw2, ph2) = base_rect(vt, px, py, pw, ph);
+        use crate::ui::token::palette as P;
         let bands: [(f32, f32, [u8;3]); 3] = [
-            (0.0, 0.15, [228,212,183]), (0.15, 0.85, [207,180,132]), (0.85, 1.0, [176,151,113]),
+            (0.0, 0.15, P::PANEL_BEIGE_TOP), (0.15, 0.85, P::PANEL_BEIGE_MID), (0.85, 1.0, P::PANEL_BEIGE_BOT),
         ];
         for &(f0, f1, c) in &bands {
             let by0 = y0 + (ph2 as f32 * f0) as usize;
@@ -304,8 +306,8 @@ mod imp {
             t.fill(x0, by0, pw2, by1 - by0, [c[0], c[1], c[2], 255]);
         }
         // ③ 深色细边框（2px，原版面板轮廓）——★ 重构消重复：4 边矩形提取 draw_glow_border
-        let bd = (2.0f32 * vt.s).max(1.0) as usize;
-        super::draw_glow_border(t, x0, y0, pw2, ph2, bd, [89, 71, 46, 255]);
+        let bd = (crate::ui::token::metrics::PANEL_BORDER_W * vt.s).max(1.0) as usize;
+        super::draw_glow_border(t, x0, y0, pw2, ph2, bd, [P::PANEL_BORDER[0], P::PANEL_BORDER[1], P::PANEL_BORDER[2], 255]);
     }
 
 
@@ -591,7 +593,10 @@ mod imp {
             }
         }
         // 游戏设置 datah_012
-        if screen == crate::ui::Screen::GameSet { popup_gameset(t, w, h, &vt); }
+        if screen == crate::ui::Screen::GameSet {
+            let cfg = board.map(|s| s.cfg).unwrap_or([1, 1, 1, 1, 1]);
+            popup_gameset(t, w, h, &vt, &cfg);
+        }
         // 声音设置 datah_001
         // ★ 用户 2026-11-24 指正"声音设置的UI是你自己设计的屎UI"——按业务规格重做：
         //   原版 datah_001 XML = 左标签 + 右控件：Sound(Button 无text) / BtnSound(Button 无text) /

@@ -707,3 +707,20 @@ jq.setentry/OnEvent soundset 触发），渲染精确但非 ☰ 常规可达，�
 - 音量滑轨原版样式（datah_001 image="slider.cfg"）**资源未解包**（spak_res 无 slider.cfg/png）→
   滑轨用正向自绘（灰轨+白滑块），为诚实边界，待 slider 资源补齐或原版真机截图再核对。
 - 左标签"静音模式:/按键声音:/音量:"有原版第一手依据：`sound_text_atlas.png`（220×160，三行中文）。
+
+---
+
+## 35. ★ 2026-12-07 用户"UI 都没有设计，没有规范，去做"→ UI 设计 SDD 成文 + 令牌/组件收敛
+
+**用户指正**："说明UI都没有设计，没有规范，去做"。机制性根因 = **设计决定散落**（颜色/皮肤/文字行号/图标魔数散在 popups.rs/coord.rs/各弹窗函数），每次"凭感觉画一屏"→ 逐屏错位/叠影/错字。产出 **`UI_DESIGN_SDD.md`**（仿 AI_SDD/BUSINESS_RULES_SDD：问题定义→设计框架（原则/令牌/组件/布局/交互）→实现→判据→诚实边界→结果）。
+
+**落地**：
+- **设计令牌** `ui/token.rs`（palette/metrics 单一真值）：popup_shell 面板三段色/边框/遮罩、popup_settings 轨道/滑块、popup_stats Info 框、popup_replay 条底全部引用令牌，删裸色魔数。
+- **组件原语** `popups.rs draw_toggle/draw_slider`（单一实现 P3）：settings+gameset 开关共用 draw_toggle（开=蓝渐变+"开"/关=灰+"关"）。
+- **实锤修复旧 bug**：`popup_gameset` 4 规则开关原为 **BtnColor2 绿块 + 恒"开"（不反映 cfg 状态）**——datah_012 实证是蓝渐变 + 按状态开/关。本轮按 `st.cfg[0..3]` 状态画，皮肤蓝/灰。
+
+**判据**（`asset::tests::popup_toggle_slider_tests` 3 条，突变可杀伤）：settings 开关中文状态字（非英文，字宽<40）/ 滑轨+滑块 == Palette 令牌 / gameset 开关按 cfg（突变恒开 → FAIL 实测 [33,130,202] 蓝 vs 断言灰）。**224 lib 测试全绿** + clippy 0 error + aarch64 release 0 错。
+
+**视觉**：游戏设置弹窗 `crop_06_gameset.png` = 游戏设置/和棋:/大本营:/吃地雷:/吃军旗: + **4 蓝渐变开关（中文"开"，按 cfg）** + 确定/取消，对齐 datah_012 实证；声音设置 `crop_07_settings.png` 同 draw_toggle（开/开）。
+
+**诚实边界**（UI_DESIGN_SDD §4）：字体自烘焙（data_font_all.ttf，非 APK 原版）；音量滑轨 slider.cfg 未解包（自绘）；不输出"vs orig_*.png 平均差"（来源存疑）；datah_001 精确截图未取到（原版房子图标设置入口 MuMu 触摸不响应，"开/关"判定依据 datah_012 实证）。

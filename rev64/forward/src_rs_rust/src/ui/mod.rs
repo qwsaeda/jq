@@ -20,6 +20,8 @@ use crate::state::State;
 // ★ 重构（拆按钮命中判定域）：exit/settings/newgame/difficulty/ingame 按钮几何命中拆到
 //   btn_hit.rs（纯几何判定，无 UI 状态依赖）。glob re-export 保 ui::xxx API 不变。
 mod btn_hit;
+// ★ UI_DESIGN_SDD §1.2 设计令牌集中定义（调色板/尺寸/间距单一真值，组件引用不写魔数）
+pub mod token;
 pub use btn_hit::{difficulty_hit, exit_btn_hit, ingame_hit, is_outside_panel, newgame_btn_hit, settings_btn_hit}; // 按钮命中 pub API
 pub use btn_hit::{EXIT_BTN_QUIT, EXIT_BTN_STAY, SETTINGS_PANEL}; // 按钮几何常量（jni 触摸 + 测试全路径调）
 
