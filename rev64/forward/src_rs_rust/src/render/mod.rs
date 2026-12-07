@@ -16,6 +16,8 @@ pub(crate) mod coord;
 pub(crate) mod quad;
 #[cfg(target_os = "android")]
 pub(crate) mod gpu;
+#[cfg(target_os = "android")]
+pub(crate) mod gpu_texture; // GPU 纹理域（从 gpu.rs 拆出，ROUND_重构）
 
 // 对外 API 重组（与原 render.rs 完全一致）
 #[cfg(not(target_os = "android"))]

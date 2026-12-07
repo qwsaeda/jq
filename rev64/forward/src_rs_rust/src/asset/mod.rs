@@ -7,6 +7,7 @@ mod move_anim;
 #[allow(unused_imports)]
 pub use fx::*; // FX 域（UiFx/set_ui_fx/FX_* 原子量渲染管线共享）
 pub use move_anim::*; // 走子动画域 + DrawTarget + draw_glow_border（build_scene 调）
+mod atlas; // 图集解码域（texture_rgba/decode_png/CpuTarget，从 mod imp 拆出）
 // ★ 正向开发规范（CODE_STYLE §13 / SPEC_HUMAN_PLAY §1）：
 //   场景布局只有一份（build_scene），CPU 像素合成与 GPU render pass 都是 DrawTarget 的实现，
 //   杜绝"画一套、GPU 另一套"漂移（旧版 CPU 合成与 wgpu 骨架各写一遍 = 渲染分叉根因）。
@@ -81,221 +82,8 @@ pub(crate) enum Tex {
 }
 
 mod imp {
-    use super::{Tex, DrawTarget};
-    use std::io::Cursor;
+    use super::{Tex, DrawTarget, CpuTarget}; // CpuTarget re-export from atlas.rs
 
-    /// 缓存解码结果（避免每帧重复解码 712KB 背景 + 棋子图集）
-    static BG_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
-    static ATLAS_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
-    #[allow(dead_code)] // 原版图集保留供后续弹窗文字复用
-    static MENU_TEXT_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
-    static MENU_BG_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
-    static MENU_BIG_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
-    static MENU_SMALL_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
-    static HOUSE_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
-    static IMEN_ICONS_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
-    static IMEN_TEXT_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
-    static IMEN_HAMBURGER_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
-    static DIFF_TEXT_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
-    static GAMESET_TEXT_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
-    static NEWGAME_TEXT_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
-    static EXIT_TEXT_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
-    static SOUND_TEXT_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
-    /// ★ 原版共用弹窗文字图集（datah_001 五控件文字：Sound/BtnSound/Volume/确定/取消）
-    static DLG_BATCH_TEXT_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
-    static GAMEINFO_TEXT_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
-    static BTN_NORMAL_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
-    static BTN_PRESSED_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
-    static BTN_GRAY_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
-    static POPUP_PANEL_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
-    static BTN_COLOR2_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
-
-    /// GPU 上传入口：按逻辑纹理名取解码后的 RGBA（只解码一次，跨帧复用）
-    pub(crate) fn texture_rgba(tex: Tex) -> Option<&'static (Vec<u8>, u32, u32)> {
-        let slot = match tex {
-            Tex::BoardBg => &BG_CACHE,
-            Tex::MenuBg => &MENU_BG_CACHE,
-            Tex::MenuBig => &MENU_BIG_CACHE,
-            Tex::MenuSmall => &MENU_SMALL_CACHE,
-            Tex::House => &HOUSE_CACHE,
-            Tex::PieceFront | Tex::PieceBack => &ATLAS_CACHE,
-            Tex::ImenIcons => &IMEN_ICONS_CACHE,
-            Tex::ImenText => &IMEN_TEXT_CACHE,
-            Tex::ImenHamburger => &IMEN_HAMBURGER_CACHE,
-            Tex::DiffText => &DIFF_TEXT_CACHE,
-            Tex::GameSetText => &GAMESET_TEXT_CACHE,
-            Tex::NewGameText => &NEWGAME_TEXT_CACHE,
-            Tex::ExitText => &EXIT_TEXT_CACHE,
-            Tex::SoundText => &SOUND_TEXT_CACHE,
-            Tex::DlgBatchText => &DLG_BATCH_TEXT_CACHE,
-            Tex::GameInfoText => &GAMEINFO_TEXT_CACHE,
-            Tex::BtnNormal => &BTN_NORMAL_CACHE,
-            Tex::BtnPressed => &BTN_PRESSED_CACHE,
-            Tex::BtnGray => &BTN_GRAY_CACHE,
-            Tex::PopupPanel => &POPUP_PANEL_CACHE,
-            Tex::BtnColor2 => &BTN_COLOR2_CACHE,
-            Tex::White => return None, // 白纹理由 GPU 侧 1×1 常量生成
-        };
-        type DecodeFn = fn() -> Option<(Vec<u8>, u32, u32)>;
-        let init: DecodeFn = match tex {
-            Tex::BoardBg => || decode_png(include_bytes!("../../assets/board_bg.png")),
-            Tex::MenuBg => || decode_png(include_bytes!("../../assets/menu_bg.png")),
-            Tex::MenuBig => || decode_png(include_bytes!("../../assets/menu_btn_big.png")),
-            Tex::MenuSmall => || decode_png(include_bytes!("../../assets/menu_btn_small.png")),
-            Tex::House => || decode_png(include_bytes!("../../assets/icon_house.png")),
-            Tex::PieceFront | Tex::PieceBack => || decode_png(include_bytes!("../../assets/piece_atlas.png")),
-            Tex::ImenIcons => || decode_png(include_bytes!("../../assets/imen_icons_atlas.png")),
-            Tex::ImenText => || decode_png(include_bytes!("../../assets/imen_text_atlas.png")),
-            Tex::ImenHamburger => || decode_png(include_bytes!("../../assets/imen_hamburger_atlas.png")),
-            Tex::DiffText => || decode_png(include_bytes!("../../assets/difficulty_text_atlas.png")),
-            Tex::GameSetText => || decode_png(include_bytes!("../../assets/gameset_text_atlas.png")),
-            Tex::NewGameText => || decode_png(include_bytes!("../../assets/newgame_text_atlas.png")),
-            Tex::ExitText => || decode_png(include_bytes!("../../assets/exit_text_atlas.png")),
-            Tex::SoundText => || decode_png(include_bytes!("../../assets/sound_text_atlas.png")),
-            Tex::DlgBatchText => || decode_png(include_bytes!("../../assets/forward_text_atlas.png")),
-            Tex::GameInfoText => || decode_png(include_bytes!("../../assets/gameinfo_text_atlas.png")),
-            Tex::BtnNormal => || decode_png(include_bytes!("../../assets/btn_normal.png")),
-            Tex::BtnPressed => || decode_png(include_bytes!("../../assets/btn_pressed.png")),
-            Tex::BtnGray => || decode_png(include_bytes!("../../assets/btn_gray.png")),
-            Tex::PopupPanel => || decode_png(include_bytes!("../../assets/popup_panel.png")),
-            Tex::BtnColor2 => || decode_png(include_bytes!("../../assets/btn_color2.png")),
-            Tex::White => unreachable!(),
-        };
-        slot.get_or_init(init).as_ref()
-    }
-
-    fn decode_png(bytes: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
-        let mut decoder = png::Decoder::new(Cursor::new(bytes));
-        decoder.set_transformations(
-            png::Transformations::EXPAND
-                | png::Transformations::ALPHA
-                | png::Transformations::STRIP_16,
-        );
-        let mut reader = decoder.read_info().ok()?;
-        let mut buf = vec![0u8; reader.output_buffer_size()];
-        let info = reader.next_frame(&mut buf).ok()?;
-        Some((buf[..info.buffer_size()].to_vec(), info.width, info.height))
-    }
-
-    /// CPU 目标：保持原逐像素合成语义（最近邻采样 + alpha 混合），桌面离线 UI 门禁继续可用。
-    pub(crate) struct CpuTarget {
-        out: Vec<u8>,
-        w: usize,
-        h: usize,
-    }
-    impl CpuTarget {
-        pub(crate) fn new(w: usize, h: usize) -> Self {
-            Self { out: vec![0u8; w * h * 4], w, h }
-        }
-        pub(crate) fn into_rgba(self) -> Vec<u8> { self.out }
-    }
-    impl DrawTarget for CpuTarget {
-        fn blit(&mut self, tex: Tex, sx0: u32, sy0: u32, sw: u32, sh: u32,
-                dx0: usize, dy0: usize, dw: usize, dh: usize, tint: [u8; 4]) {
-            if dw == 0 || dh == 0 || sw == 0 || sh == 0 { return; }
-            let Some((src, tw, th)) = texture_rgba(tex) else { return };
-            let (tw, th) = (*tw as usize, *th as usize);
-            for dy in 0..dh {
-                let y = dy0 + dy;
-                if y >= self.h { break; }
-                for dx in 0..dw {
-                    let x = dx0 + dx;
-                    if x >= self.w { break; }
-                    let sxp = sx0 as usize + dx * sw as usize / dw;
-                    let syp = sy0 as usize + dy * sh as usize / dh;
-                    if sxp >= tw || syp >= th { continue; }
-                    let si = (syp * tw + sxp) * 4;
-                    if si + 3 >= src.len() { continue; }
-                    let a = src[si + 3] as u16 * tint[3] as u16 / 255;
-                    if a == 0 { continue; }
-                    let di = (y * self.w + x) * 4;
-                    let sr = src[si] as u16 * tint[0] as u16 / 255;
-                    let sg = src[si + 1] as u16 * tint[1] as u16 / 255;
-                    let sb = src[si + 2] as u16 * tint[2] as u16 / 255;
-                    if a == 255 {
-                        self.out[di] = sr as u8; self.out[di+1] = sg as u8;
-                        self.out[di+2] = sb as u8; self.out[di+3] = 255;
-                    } else {
-                        let ia = 255 - a;
-                        self.out[di] = ((self.out[di] as u16 * ia + sr * a) / 255) as u8;
-                        self.out[di+1] = ((self.out[di+1] as u16 * ia + sg * a) / 255) as u8;
-                        self.out[di+2] = ((self.out[di+2] as u16 * ia + sb * a) / 255) as u8;
-                        self.out[di+3] = 255;
-                    }
-                }
-            }
-        }
-        fn fill(&mut self, dx0: usize, dy0: usize, dw: usize, dh: usize, color: [u8; 4]) {
-            if dw == 0 || dh == 0 { return; }
-            let a = color[3] as u16;
-            for y in dy0.min(self.h)..(dy0 + dh).min(self.h) {
-                for x in dx0.min(self.w)..(dx0 + dw).min(self.w) {
-                    let di = (y * self.w + x) * 4;
-                    if a == 255 {
-                        self.out[di] = color[0]; self.out[di+1] = color[1]; self.out[di+2] = color[2];
-                    } else {
-                        let ia = 255 - a;
-                        self.out[di] = ((self.out[di] as u16 * ia + color[0] as u16 * a) / 255) as u8;
-                        self.out[di+1] = ((self.out[di+1] as u16 * ia + color[1] as u16 * a) / 255) as u8;
-                        self.out[di+2] = ((self.out[di+2] as u16 * ia + color[2] as u16 * a) / 255) as u8;
-                    }
-                    self.out[di+3] = 255;
-                }
-            }
-        }
-        fn dim(&mut self, dx0: usize, dy0: usize, dw: usize, dh: usize, num: u32, den: u32) {
-            for y in dy0.min(self.h)..(dy0 + dh).min(self.h) {
-                for x in dx0.min(self.w)..(dx0 + dw).min(self.w) {
-                    let di = (y * self.w + x) * 4;
-                    self.out[di] = (self.out[di] as u32 * num / den) as u8;
-                    self.out[di+1] = (self.out[di+1] as u32 * num / den) as u8;
-                    self.out[di+2] = (self.out[di+2] as u32 * num / den) as u8;
-                }
-            }
-        }
-        fn piece(&mut self, hidden: bool, sc: usize, sr: usize, cell_w: usize, cell_h: usize,
-                 uv_h: usize, cx: f32, cy: f32, pw: usize, ph: usize, base: [u8; 3],
-                 lighten: u8) {
-            if pw == 0 || ph == 0 { return; }
-            let Some((atlas, aw, ah)) = texture_rgba(Tex::PieceFront) else { return };
-            let (aw, ah) = (*aw as usize, *ah as usize);
-            let x0 = (cx - pw as f32 * 0.5) as usize;
-            let y0 = (cy - ph as f32 * 0.5) as usize;
-            for py in 0..ph {
-                for px in 0..pw {
-                    let dx = x0 + px;
-                    let dy = y0 + py;
-                    if dx >= self.w || dy >= self.h { continue; }
-                    let nx = px as f32 / pw as f32;
-                    let ny = py as f32 / ph as f32;
-                    let in_piece = if hidden { true }
-                        else { crate::render::coord::in_piece_ellipse(nx, ny) };
-                    if !in_piece { continue; }
-                    let di = (dy * self.w + dx) * 4;
-                    let ax = (sc * cell_w + px * cell_w / pw).min(aw.saturating_sub(1));
-                    let ay = (sr * cell_h + py * uv_h / ph).min(ah.saturating_sub(1));
-                    let ai = (ay * aw + ax) * 4;
-                    // ★ 用户 2026-11-24：矩形棋子按图集【原样】显示——图集每格矩形渐变块+白字，
-                    //   所有像素不透明（2120/2120）。旧的 ar+ag+ab>120 把渐变暗部降级成 base 纯色，
-                    //   失去原版立体渐变。现凡 alpha>10 直接用图集原色+tint。
-                    // ★ ROUND_52d 行动方微亮：`lighten>0`（行动方棋子）对图集色加轻量提亮。
-                    if ai + 3 < atlas.len() && atlas[ai+3] > 10 {
-                        let ar = atlas[ai]; let ag = atlas[ai+1]; let ab = atlas[ai+2];
-                        let (nr, ng, nb) = crate::render::coord::piece_tint(ar, ag, ab);
-                        self.out[di] = nr.saturating_add(lighten);
-                        self.out[di+1] = ng.saturating_add(lighten);
-                        self.out[di+2] = nb.saturating_add(lighten);
-                        self.out[di+3] = 255;
-                        continue;
-                    }
-                    self.out[di] = base[0].saturating_add(lighten);
-                    self.out[di+1] = base[1].saturating_add(lighten);
-                    self.out[di+2] = base[2].saturating_add(lighten);
-                    self.out[di+3] = 255;
-                }
-            }
-        }
-    }
 
     use crate::render::coord::ViewTransform;
 
@@ -333,7 +121,7 @@ mod imp {
     fn blit_9slice<T: DrawTarget>(t: &mut T, tex: Tex, dx: usize, dy: usize,
                                   dw: usize, dh: usize, l: u32, top: u32, r: u32, b: u32,
                                   tint: [u8; 4]) {
-        let Some((_, sw, sh)) = texture_rgba(tex) else { return };
+        let Some((_, sw, sh)) = super::atlas::texture_rgba(tex) else { return };
         let (sw, sh) = (*sw, *sh);
         let (l, top, r, b) = (l.min(sw/2), top.min(sh/2), r.min(sw/2), b.min(sh/2));
         let (src_mid_w, src_mid_h) = (sw - l - r, sh - top - b);
@@ -384,7 +172,7 @@ mod imp {
     fn dlg_label_tex<T: DrawTarget>(t: &mut T, tex: Tex, rows_total: usize, row: usize,
                                     sx: u32, wpx: usize, hpx: usize, cx: f32, cy: f32,
                                     target_h: f32, vt: &ViewTransform) {
-        let Some((_, tw, th)) = texture_rgba(tex) else { return };
+        let Some((_, tw, th)) = super::atlas::texture_rgba(tex) else { return };
         let (tw, th) = (*tw as usize, *th as usize);
         if wpx == 0 || hpx == 0 || tw == 0 || th == 0 || rows_total == 0 { return; }
         let rh = th / rows_total;
@@ -434,7 +222,7 @@ mod imp {
         for &(idx, cx, cy, dw, dh) in rows {
             let sy0 = idx * rh;
             if sy0 >= tex_h { continue; }
-            let (tw, _) = match texture_rgba(tex) { Some((_, w, _)) => (*w as usize, 0), None => continue };
+            let (tw, _) = match super::atlas::texture_rgba(tex) { Some((_, w, _)) => (*w as usize, 0), None => continue };
             let (dx, dy, dw2, dh2) = base_rect(vt, cx - dw * 0.5, cy - dh * 0.5, dw, dh);
             t.blit(tex, 0, sy0 as u32, tw as u32, rh.min(tex_h - sy0) as u32,
                    dx, dy, dw2, dh2, [255, 255, 255, 255]);
@@ -449,11 +237,11 @@ mod imp {
     fn build_menu<T: DrawTarget>(t: &mut T, w: usize, h: usize) {
         let vt = ViewTransform::new(w as i32, h as i32);
         // ① 背景：士兵美术铺满画布（美术资源自适应，不参与基准几何；铺满不留黑边）
-        if let Some(&(_, bw, bh)) = texture_rgba(Tex::MenuBg) {
+        if let Some(&(_, bw, bh)) = super::atlas::texture_rgba(Tex::MenuBg) {
             t.blit(Tex::MenuBg, 0, 0, bw, bh, 0, 0, w, h, [255,255,255,255]);
         }
         // ② 2 大按钮（人机/两人）：ui.rs 720 基准 rect → base_rect 统一变换
-        if let Some(&(_, bw, _bh)) = texture_rgba(Tex::MenuBig) {
+        if let Some(&(_, bw, _bh)) = super::atlas::texture_rgba(Tex::MenuBig) {
             let half = bw / 2;
             for (i, r) in [crate::ui::MENU_BTN_HUMAN, crate::ui::MENU_BTN_TWOPLAYER].iter().enumerate() {
                 let (dx, dy, dw, dh) = base_rect(&vt, r.x as f32, r.y as f32, r.w as f32, r.h as f32);
@@ -461,7 +249,7 @@ mod imp {
             }
         }
         // ③ 3 小按钮（联网/联机/四国）
-        if let Some(&(_, sw, sh)) = texture_rgba(Tex::MenuSmall) {
+        if let Some(&(_, sw, sh)) = super::atlas::texture_rgba(Tex::MenuSmall) {
             let seg = sw / 3;
             for (i, r) in [crate::ui::MENU_BTN_NET, crate::ui::MENU_BTN_LOCAL, crate::ui::MENU_BTN_FOUR].iter().enumerate() {
                 let (dx, dy, dw, dh) = base_rect(&vt, r.x as f32, r.y as f32, r.w as f32, r.h as f32);
@@ -469,7 +257,7 @@ mod imp {
             }
         }
         // ④ 左下房子（原版资源）
-        if let Some(&(_, hw, hh)) = texture_rgba(Tex::House) {
+        if let Some(&(_, hw, hh)) = super::atlas::texture_rgba(Tex::House) {
             let r = crate::ui::MENU_BTN_HOUSE;
             let (dx, dy, dw, dh) = base_rect(&vt, r.x as f32, r.y as f32, r.w as f32, r.h as f32);
             t.blit(Tex::House, 0, 0, hw, hh, dx, dy, dw, dh, [255,255,255,255]);
@@ -509,7 +297,7 @@ mod imp {
         if screen == crate::ui::Screen::Menu { build_menu(t, w, h); return; }
         // ★ 唯一变换：720×1280 基准 → 画布（等比 s + letterbox），替代旧的 sx=w/720,sy=h/1280 非等比
         let vt = ViewTransform::new(w as i32, h as i32);
-        if let Some(&(_, bw, bh)) = texture_rgba(Tex::BoardBg) {
+        if let Some(&(_, bw, bh)) = super::atlas::texture_rgba(Tex::BoardBg) {
             t.blit(Tex::BoardBg, 0, 0, bw, bh, 0, 0, w, h, [255,255,255,255]);
         }
         // 棋盘格 + 棋子（BG_* 几何真值 = coord.rs 唯一真值源，渲染/触摸共用，杜绝画点≠触点）
@@ -563,7 +351,7 @@ mod imp {
                         }
                     }
                 }
-                let (aw, ah) = match texture_rgba(Tex::PieceFront) {
+                let (aw, ah) = match super::atlas::texture_rgba(Tex::PieceFront) {
                     Some((_, w, h)) => (*w, *h), None => (0, 0),
                 };
                 for device_row in 0..12usize {
@@ -793,7 +581,7 @@ mod imp {
                 else if i == 4 { blit_9slice(t, Tex::BtnNormal, a,b,cw,ch, 8,16,8,16, [255,255,255,255]); }
                 else { t.blit(Tex::BtnColor2, 122,0,61,61, a,b,cw,ch, [255,255,255,255]); }
             }
-            if let Some(&(_, _, th)) = texture_rgba(Tex::GameSetText) {
+            if let Some(&(_, _, th)) = super::atlas::texture_rgba(Tex::GameSetText) {
                 // ★ F-01：坐标统一为中心语义（旧左上角值 + dw/2,dh/2 → 文字中心）
                 let mut rows = vec![(0usize, 360.0f32, 433.0f32, 200.0f32, 46.0f32)]; // 标题
                 for r in 0..4usize {
@@ -822,7 +610,7 @@ mod imp {
             // 三个中文标签（原版 TransLabel，局部 x=40/40/40 y=90/165/240 → 720 基准）：
             //   静音模式:(245,550) / 按键声音:(245,625) / 音量:(212,700)
             // ★ 标签在左、控件在右（标签右缘 315 < 控件左缘 355），不重叠。
-            if let Some(&(_, _, th)) = texture_rgba(Tex::SoundText) {
+            if let Some(&(_, _, th)) = super::atlas::texture_rgba(Tex::SoundText) {
                 text_rows(t, Tex::SoundText, th as usize, &[
                     (0usize, 382.0f32, 475.0f32, 220.0f32, 40.0f32), // 标题
                     (1, 245.0, 550.0, 150.0, 40.0), // 静音模式:
@@ -869,7 +657,7 @@ mod imp {
             let &(bx0,by0,bx1,by1) = &crate::ui::SETTINGS_BTNS_ORIG[1];
             let b_cx = (bx0 + bx1) as f32 * 0.5;
             let b_cy = (by0 + by1) as f32 * 0.5;
-            if let Some(&(_, _, gth)) = texture_rgba(Tex::GameSetText) {
+            if let Some(&(_, _, gth)) = super::atlas::texture_rgba(Tex::GameSetText) {
                 let gth = gth as usize;
                 let kh = gth / 9; // gameset 图集 9 行（414/9=46）
                 let open_row = 5usize; // 开
@@ -894,7 +682,7 @@ mod imp {
             const INM_COLS_720: [f32; 4] = [124.8, 288.8, 447.2, 606.4];
             let (dx0, dy0, dw0, dh0) = base_rect(&vt, 24.0, 424.0, 840.0/1.25, 530.0/1.25);
             t.dim(dx0, dy0, dw0, dh0, 55, 255);
-            if let Some(&(_, iw, ih)) = texture_rgba(Tex::ImenIcons) {
+            if let Some(&(_, iw, ih)) = super::atlas::texture_rgba(Tex::ImenIcons) {
                 let cw = iw / 4; let ch = ih / 2;
                 for row in 0..2usize {
                     for (col, &cx) in INM_COLS_720.iter().enumerate() {
@@ -928,7 +716,7 @@ mod imp {
                 if i == 1 { blit_9slice(t, Tex::BtnGray, a,b,cw,ch, 8,16,8,16, [255,255,255,255]); }
                 else { blit_9slice(t, Tex::BtnNormal, a,b,cw,ch, 8,16,8,16, [255,255,255,255]); }
             }
-            if let Some(&(_, _, th)) = texture_rgba(Tex::NewGameText) {
+            if let Some(&(_, _, th)) = super::atlas::texture_rgba(Tex::NewGameText) {
                 // ★ F-01：坐标统一为中心语义（旧左上角值 + dw/2,dh/2；5/6 确定/取消落在按钮中心 255/465）
                 let rows = [(0usize, 360.0f32, 508.0f32, 200.0f32, 46.0f32),
                             (1, 230.0, 563.0, 130.0, 46.0), (2, 230.0, 638.0, 130.0, 46.0),
@@ -950,7 +738,7 @@ mod imp {
                 let (dx, dy, dw, dh) = base_rect(&vt, x0 as f32, y0 as f32, (x1-x0) as f32, (y1-y0) as f32);
                 blit_9slice(t, Tex::BtnNormal, dx, dy, dw, dh, 8, 16, 8, 16, [255,255,255,255]);
             }
-            if let Some(&(_, _, th)) = texture_rgba(Tex::DiffText) {
+            if let Some(&(_, _, th)) = super::atlas::texture_rgba(Tex::DiffText) {
                 // ★ 用户 2026-11-24：只保留自烘焙的【区域标签】（新手区:/中级区:…，4 行）；
                 //   布局/翻棋按钮文字改用原版共用图集（新行 13=布局 / 12=翻棋）。
                 // ★ text_rows 用 max_row+1 算行高 rh=tex_h/行数：DiffText 共 6 行（4标签+布局+翻棋），
@@ -1005,7 +793,7 @@ mod imp {
                 let (rx,ry,rw,rh) = base_rect(&vt, rect.x as f32, rect.y as f32, rect.w as f32, rect.h as f32);
                 blit_9slice(t, *skin, rx,ry,rw,rh, 8,16,8,16, [255,255,255,255]);
             }
-            if let Some(&(_, _, th)) = texture_rgba(Tex::ExitText) {
+            if let Some(&(_, _, th)) = super::atlas::texture_rgba(Tex::ExitText) {
                 // ★ 用户 2026-11-24：确定/取消按钮文字改用原版图集（新行3/4），
                 //   问句"真的要退出吗？"原版是运行时文本框无图集字，保留自烘焙。
                 //   哑行撑 max_row=4 → rh=230/5=46 正确。
@@ -1048,7 +836,7 @@ mod imp {
                 let (a,b,cw,ch) = base_rect(&vt, px+bx0, py+by0, bx1-bx0, by1-by0);
                 blit_9slice(t, Tex::BtnNormal, a,b,cw,ch, 8,16,8,16, [255,255,255,255]);
             }
-            if let Some(&(_, _, th)) = texture_rgba(Tex::GameInfoText) {
+            if let Some(&(_, _, th)) = super::atlas::texture_rgba(Tex::GameInfoText) {
                 // ★ 用户 2026-11-24：标题+3按钮文字改用原版共用图集（新行24-27），
                 //   4 个数据标签（蓝方/红方/步数/回合）原版无对应图集字（运行时文本框），保留自烘焙。
                 //   保持 max_row=7（哑行）使 text_rows 行高 rh=368/8=46 正确。
@@ -1072,7 +860,7 @@ mod imp {
         //   采用截图实测 y 而非旧常量 (270,900)——后者与截图差 27px，判据已抓出。
         //   统一走 vt 一个变换（与 C rs_ui_scale 同源），真机 20:9 / 模拟器 9:16 都对齐。
         if screen == crate::ui::Screen::Game {
-            if let Some(&(_, iw, ih)) = texture_rgba(Tex::ImenHamburger) {
+            if let Some(&(_, iw, ih)) = super::atlas::texture_rgba(Tex::ImenHamburger) {
                 let half = iw / 2; // 64（纹理切片宽）
                 // ★ 2026-11-23 图标尺寸按 orig_game_real.png 像素实测修正（此前 70×70 画大了36%）：
                 //   ☰ 900系 50×45 → 720基准 40×36；↩ 900系 54×56 → 720基准 43×45。
@@ -1099,7 +887,8 @@ mod imp {
     }
 }
 #[allow(unused_imports)] // GPU 渲染模块（android-only）与桌面测试共用
-pub(crate) use imp::{build_scene, texture_rgba, CpuTarget};
+pub(crate) use atlas::{texture_rgba, CpuTarget};
+pub(crate) use imp::build_scene;
 pub use imp::compose_board_rgba;
 
 #[cfg(test)]
