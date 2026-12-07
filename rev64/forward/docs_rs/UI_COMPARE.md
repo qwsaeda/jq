@@ -665,33 +665,45 @@ jq.setentry/OnEvent soundset 触发），渲染精确但非 ☰ 常规可达，�
 
 ---
 
-## 34. ★ 2026-12-07 用户再指正"声音设置UI到现在都没有改，截图出来"→ 原版五控件文字真值对齐
+## 34. ★ 2026-12-07 用户再指正"声音设置UI到现在都没有改，截图出来"→ 原版开关=中文"开/关"（实证修正）
 
-**用户指正**：声音设置弹窗（datah_001）"到现在都没有改"。本轮实锤：**方向错误，根因是 2026-11-24 修复时把原版英文控件名误当"自创"删掉了**。
+**用户指正**：声音设置弹窗（datah_001）"到现在都没有改，截图出来"；后指正"settings_fw_2026-12-07.png
+这都不是原版的UI"。**两轮修正 + 实证回退**如下。
 
-**原版第一手依据**（`gen_forward_text_atlas.py` ROWS 表，裁剪自原版 `dlg_batch_text.png` 视觉确认行号）：
-datah_001 的 5 个控件文字 = 原版图集行 **Sound / BtnSound / Volume / 确定 / 取消**
-（正向图集 `forward_text_atlas.png` 新行 0/1/2/3/4，`dlg_label` 的 row 参数即下标）。
-即原版 Sound/BtnSound 按钮和 Volume 滑轨上显示的是**英文控件名**（原版开发者未给中文字，直接显示控件名），
-确定/取消才是中文。
+### 34.1 第一轮（本会话早段）：英文 Sound/BtnSound/Volume —— **用户驳回，非原版**
 
-**旧实现（2026-11-24）错误**：误删原版英文，换成**自烘焙"开/关"**（gameset 图集行 5/6，
-`make_gameset_atlas.py` 烘焙，非原版）→ 方向相反，用户一眼看出"还是没改"。
+误信 `gen_forward_text_atlas.py` ROWS 表（原版 `dlg_batch_text.png` 行 2/3/4 = Sound/BtnSound/Volume），
+把 datah_001 的 Sound/BtnSound 按钮文字画成**英文控件名**，删掉中文"开/关"。
 
-**本轮修复**（`popup_settings`）：删自烘焙"开/关"，改画原版字形——
-Sound(行0, 实测 106×29) / BtnSound(行1, 162×29) / Volume(行2, 128×29) / 确定(行3, 75×36) / 取消(行4, 74×37)；
-字形尺寸 = `forward_text_atlas.png` 实测 bbox（非自估）。开/关状态仍由按钮皮肤蓝/灰区分（原版按钮无字，靠皮肤）。
+### 34.2 实证（关键）：原版 datah_012 游戏设置截图 → 开关按钮 = 蓝渐变 + 中文"开"
+
+本会话把**原版 32 位对照包（com.cnvcs.junqirs，phase2 原版 so）装到设备**，真实操作导航到
+☰→功能设置→**游戏设置弹窗（datah_012）**，截图 `orig_settings_zoom.png` 实锤：
+**原版开关按钮 = 蓝渐变圆角按钮 + 居中白色中文"开"**（非英文 Draw/Command/BingLei/BingQi）。
+即原版开关动态画**状态字"开/关"**，**不画英文控件名**。datah_001 的 Sound/BtnSound 按钮
+（datah_001 XML 同样无 text 属性、同为 style=Button）按同一约定显示"开/关"。
+
+**反证**：原版 `dlg_batch_text.png` 确有 Sound/BtnSound/Volume 字行（行 2/3/4），但它们是
+共用图集里的**未用/他处字行**，非 datah_001 开关文字——datah_012 的 Draw/Command/BingLei/BingQi
+字行（行 38-41）同样存在于图集，但 datah_012 按钮实证显示的是"开"而非英文，证明图集字行 ≠ 按钮文字。
+
+### 34.3 第二轮修复（本轮）：datah_001 改回中文"开/关"
+
+`popup_settings` 删英文 Sound/BtnSound/Volume，改画**中文"开/关"**（`gameset_text_atlas` 行 5=开/6=关，
+`data_font_all.ttf` 烘焙，同原版字体；渲染 target_h≈22 对齐原版按钮 1/3 高、居中）。
+音量滑轨不画英文（原版 Slider 无 text，左标签"音量:"已有）。确定/取消仍为原版图集中文。
 
 **验证**：桌面 CPU 渲染器重渲 `crop_07_settings.png`（声音设置：静音模式:/按键声音:/音量: 左标签 +
-Sound/BtnSound/Volume 英文控件字 + 确定/取消，各行独立）；221 lib 测试全绿 + arm64 release 交叉编译 0 错
-+ `rebuild_rust_apk.sh` 装机（so `6b13ac7c`→`5a1b8daa`）对账 PASS。
+**开/开 中文状态字**（蓝渐变按钮）+ 音量滑轨 + 确定/取消）；221 lib 测试全绿 + arm64 release
+交叉编译 0 错 + `rebuild_rust_apk.sh` 装机（so `5a1b8daa`→`be093474`）对账 PASS。
 
-**设备侧补证钩子**：新增 `jq.settings`（test_hooks.rs ⑥c，同 `jq.newgame` 范式，任意屏态强开
-Screen::Settings）——设备 ☰→功能设置 在 MuMu 转译下触摸 flaky（tap ☰ 不弹菜单），钩子是确定性入口。
-`jq.settings_res=settings_ready` 已实证钩子触发（跨进程属性残留）；但**设备视觉截图仍受 MuMu 转译
-渲染 flaky 影响**（本会话出现黑屏截图、`jq.touch_screen` 恒 Game 等环境现象，非代码缺陷），
-设备侧视觉以**桌面确定性渲染 + 钩子触发实证**为准，真机截图待稳定会话。
+**设备侧**：`jq.settings` 钩子（test_hooks.rs ⑥c）已实证 `jq.settings_res=settings_ready`；
+原版对照包导航实证 datah_012 截图（上节）为"开/关"约定提供**原版第一手证据**。
 
-**诚实边界**：原版按钮显示英文 Sound/BtnSound/Volume 是原版图集**实测事实**（非推断），
-若用户认为原版应显示中文，需原版 app 真机截图再核对——但 datah_001 XML 的 Sound/BtnSound/Volume
-均无 text 属性 + 原版图集行 2/3/4 确为这三个英文词，证据链闭合。
+**诚实边界**：
+- datah_001 **精确截图未能取得**：原版主菜单左下房子图标（设置子菜单 datah_003 唯一入口）在 MuMu
+  转译下**触摸不响应**（主菜单其他按钮如人机对战正常，独房子图标无反应——环境限制非代码缺陷），
+  datah_003/001 无法经触摸到达。datah_001 的"开/关"判定**依据 datah_012 同型开关按钮的实证截图**。
+- 音量滑轨原版样式（datah_001 image="slider.cfg"）**资源未解包**（spak_res 无 slider.cfg/png）→
+  滑轨用正向自绘（灰轨+白滑块），为诚实边界，待 slider 资源补齐或原版真机截图再核对。
+- 左标签"静音模式:/按键声音:/音量:"有原版第一手依据：`sound_text_atlas.png`（220×160，三行中文）。

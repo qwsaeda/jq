@@ -73,20 +73,20 @@ pub(crate) fn popup_settings<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &
                     _ => { blit_9slice(t, Tex::BtnGray, a,b,cw,ch, 8,16,8,16, [255,255,255,255]); }
                 }
             }
-            // ★ 用户 2026-12-07 再指正"声音设置UI到现在都没有改"实锤根因：
-            //   原版 datah_001 的 5 个控件文字真值在【原版共用图集】forward_text_atlas 行 0/1/2/3/4
-            //   = Sound / BtnSound / Volume / 确定 / 取消（裁剪自原版 dlg_batch_text.png 视觉确认行号，
-            //   gen_forward_text_atlas.py ROWS 表第一手依据）。即原版 Sound/BtnSound/Volume 按钮/滑轨上
-            //   显示的是**英文控件名 Sound/BtnSound/Volume**（原版开发者未给中文字，直接显示控件名）。
-            //   旧实现（2026-11-24 修复）误删英文换成**自烘焙"开/关"**（gameset 图集行 5/6，
-            //   make_gameset_atlas.py 烘焙，非原版）→ 原版实为英文控件名，本实现方向错了。
-            //   本轮改回原版字形：Sound(行0,106×29)/BtnSound(行1,162×29)/Volume(行2,128×29)。
-            //   ★ 字形尺寸 = 本仓 forward_text_atlas.png 实测 bbox（非自估）。
-            //   Sound/BtnSound 按钮（SETTINGS_BTNS_ORIG[0]/[1] 中心 455,550 / 455,625）；
-            //   Volume 字画滑轨（[2] 255,677-562,725）中心（滑块在右端按 vol 定位，不覆盖 128 宽字）。
-            dlg_label(t, 0, 106, 29, 455.0, 550.0, 30.0, &vt); // Sound（原版行 0）
-            dlg_label(t, 1, 162, 29, 455.0, 625.0, 30.0, &vt); // BtnSound（原版行 1）
-            dlg_label(t, 2, 128, 29, 408.5, 701.0, 30.0, &vt); // Volume（原版行 2，滑轨中心）
+            // ★ 用户 2026-12-07 "这都不是原版UI"实锤根因（第二轮）：原版 datah_012 游戏设置**实证截图**
+            //   显示开关按钮 = 蓝渐变 + 居中中文"开"（非英文 Draw/Command）。原版开关动态画"开/关"
+            //   状态字，**不画英文控件名**。datah_001 的 Sound/BtnSound 按钮同理显示"开/关"。
+            //   旧实现（本轮初）误用英文 Sound/BtnSound/Volume（forward_text_atlas 行0/1/2，虽为原版
+            //   图集字形，但非 datah_001 开关文字——原版开关显示的是状态字"开/关"）→ 改回"开/关"。
+            //   ★ "开/关"字形 = gameset_text_atlas 行5=开/行6=关（data_font_all.ttf 烘焙，同原版字体）。
+            //   渲染尺寸对齐原版实证（按钮高 60，开字约 1/3 高 → target_h≈22，居中于按钮）。
+            if let Some(&(_, _, gth)) = super::atlas::texture_rgba(Tex::GameSetText) {
+                let kh = gth as usize / 9; // gameset 220×414 = 9 行
+                let srow = if super::ui_sound_on() { 5 } else { 6 }; // 5=开 6=关
+                let brow = if super::ui_btn_sound_on() { 5 } else { 6 };
+                dlg_label_tex(t, Tex::GameSetText, 9, srow, 92, 36, kh, 455.0, 550.0, 22.0, &vt);
+                dlg_label_tex(t, Tex::GameSetText, 9, brow, 92, 36, kh, 455.0, 625.0, 22.0, &vt);
+            }
             // 确定/取消：原版共用图集行 3=确定 / 行 4=取消（实测 bbox 75×36 / 74×37）
             dlg_label(t, 3, 75, 36, 255.0, 780.0, 30.0, &vt); // Ok 中心 (255,780)
             dlg_label(t, 4, 74, 37, 465.0, 780.0, 30.0, &vt); // Cancel 中心 (465,780)
