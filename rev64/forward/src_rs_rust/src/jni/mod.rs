@@ -31,7 +31,11 @@ fn ai_due_reached(now: u64, due: u64) -> bool {
 #[cfg(target_os = "android")]
 mod android_impl;
 #[cfg(target_os = "android")]
-mod touch; // 触摸入口分发域
+mod touch;
+#[cfg(target_os = "android")]
+mod oncreate;
+#[cfg(target_os = "android")]
+mod inner_fns; // 12 短 JNI _inner 函数 // OnCreate 初始化域 // 触摸入口分发域
 #[cfg(target_os = "android")]
 mod helpers; // JNI 辅助域
 #[cfg(target_os = "android")]
