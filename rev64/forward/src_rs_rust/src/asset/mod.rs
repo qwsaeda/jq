@@ -217,17 +217,33 @@ mod imp {
         }
     }
 
+    /// ★ 图集文字行**标准行距**（46px，正向烘焙真值）：本仓 make_*_atlas.py 全部文本图集按
+    ///   每行固定 46px 竖排烘焙（newgame 220×322=7行 / difficulty 276=6行 / exit 230=5行 /
+    ///   gameinfo 368=8行 / gameset 414=9行 / ng104 460=10行 …），故行距是**烘焙常量**，
+    ///   与"本次实际画了几行"无关。
+    /// ★ 用户 2026-12-07 指正"04_newgame 这个截图UI就是自己画的"实锤根因：旧 text_rows 用
+    ///   `tex_h / (max_row+1)` 反推行距——只要图集行数 > 实际绘制的行号上限（如 newgame 图集
+    ///   7 行但只画 0..4），行距就从 46 错算成 64，行1 起 sy0 错位取到"上一行下半+下一行上半"
+    ///   → 标签与值文本逐行叠影（画面全糊，看起来像自创 UI）。Diff/Exit/GameInfo 三处当年靠
+    ///   "屏外哑行"把 max_row 撑到图集行数才躲过此坑（脆弱、逐处易漏）；本轮改为常量行距，
+    ///   哑行成为纯装饰，行距不再依赖图集高度算术。
+    const ATLAS_ROW_STRIDE: usize = 46;
+
+    /// 竖排文本图集（每行一行，按行号取）逐行贴到画布中心 (cx,cy)，贴图尺寸 (dw,dh)。
+    /// rows: (图集行号, 中心x, 中心y, 宽, 高)；中心语义统一（F-01）。
+    /// `rh`: 行距（像素）。None = 用标准行距 [ATLAS_ROW_STRIDE]（46，烘焙真值）；
+    ///   个别图集行距不同（如 sound 图集 40）须显式传入。
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn text_rows<T: DrawTarget>(t: &mut T, tex: Tex, tex_h: usize,
-                                rows: &[(usize, f32, f32, f32, f32)], vt: &ViewTransform) {
-        let rh = tex_h / rows.iter().map(|r| r.0).max().unwrap_or(0).saturating_add(1).max(1);
-        let rh = if rh == 0 { tex_h.max(1) } else { rh };
+    pub(crate) fn text_rows<T: DrawTarget>(t: &mut T, tex: Tex,
+                                 rows: &[(usize, f32, f32, f32, f32)], vt: &ViewTransform,
+                                 rh: Option<usize>) {
+        let (tex_w, tex_h) = match super::atlas::texture_rgba(tex) { Some((_, w, h)) => (*w as usize, *h as usize), None => return };
+        let rh = rh.unwrap_or(ATLAS_ROW_STRIDE).max(1);
         for &(idx, cx, cy, dw, dh) in rows {
             let sy0 = idx * rh;
             if sy0 >= tex_h { continue; }
-            let (tw, _) = match super::atlas::texture_rgba(tex) { Some((_, w, _)) => (*w as usize, 0), None => continue };
             let (dx, dy, dw2, dh2) = base_rect(vt, cx - dw * 0.5, cy - dh * 0.5, dw, dh);
-            t.blit(tex, 0, sy0 as u32, tw as u32, rh.min(tex_h - sy0) as u32,
+            t.blit(tex, 0, sy0 as u32, tex_w as u32, rh.min(tex_h - sy0) as u32,
                    dx, dy, dw2, dh2, [255, 255, 255, 255]);
         }
     }
@@ -294,7 +310,7 @@ mod imp {
 
 
     /// [GameSet] 弹窗覆盖层（从 build_scene 提函数，保绘制顺序，ROUND_重构）。
-    pub(crate) fn build_scene<T: DrawTarget>(t: &mut T, w: usize, h: usize,
+    pub fn build_scene<T: DrawTarget>(t: &mut T, w: usize, h: usize,
                                              board: Option<&crate::state::State>,
                                              screen: crate::ui::Screen,
                                              stats: Option<&crate::evt::EventCounter>) {
@@ -633,10 +649,12 @@ mod imp {
     }
 }
 #[allow(unused_imports)] // GPU 渲染模块（android-only）与桌面测试共用
-pub(crate) use atlas::{texture_rgba, CpuTarget};
-pub(crate) use imp::{build_scene, draw_dot, draw_ring, blit_9slice, base_rect,
+pub(crate) use atlas::texture_rgba;
+pub use atlas::CpuTarget; // 临时截图工具用（用完删，恢复 pub(crate)）
+pub(crate) use imp::{draw_dot, draw_ring, blit_9slice, base_rect,
     dlg_label, dlg_label_tex, draw_number, text_rows, popup_shell,
 }; // 绘制原语（popups.rs 跨域用）
+pub use imp::build_scene; // 临时截图工具用（用完删，恢复 pub(crate)）
 pub use imp::compose_board_rgba;
 
 #[cfg(test)]

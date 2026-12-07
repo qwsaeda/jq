@@ -59,6 +59,69 @@ mod draw_glow_border_tests {
     }
 }
 
+/// ★ 用户 2026-12-07 指正"04_newgame 这个截图UI就是自己画的，原版没有05_difficulty"实锤后的判据。
+///   根因（与 Diff/Exit/GameInfo 同一缺陷族）：text_rows 曾用 `tex_h / (max_row+1)` 反推图集行距，
+///   NewGameText 图集 220×322 = 7 行×46 但只画行 0..4 → 行距错算成 322/5=64（真值 46）→ 行1 起 sy0 错位，
+///   取到"上一行下半 + 下一行上半"→ 玩法:/明暗棋: 标签与 布局明棋/翻棋暗棋 值文本逐行叠影
+///   （画面全糊，看着像自创 UI）。修法：行距改走常量 [ATLAS_ROW_STRIDE]=46（烘焙真值），
+///   不再依赖"图集高度 ÷ 绘制行数"的算术。
+///   判据（突变可杀伤）：行距被改成非 46（如 64）→ Title 行与 玩法: 行取到**同一图集行**的相邻切片，
+///   两条行的字形轮廓完全相同 → 判据①FAIL；且值文本会串进标签行带 → 判据②FAIL。
+#[cfg(test)]
+mod popup_newgame_row_tests {
+    use crate::asset::*;
+    use crate::render::coord::ViewTransform;
+
+    /// 一行的字形轮廓：每列是否有**文字**像素。判据=近白（标签/值 白字）或近黑（Title 黑字），
+    ///   且明确排除面板米色底 (207,180,132) 与原版蓝按钮皮肤——按钮落在文字行带内但不是字。
+    fn is_glyph(a: &[u8]) -> bool {
+        a[3] >= 120 && ((a[0] >= 225 && a[1] >= 225 && a[2] >= 225)
+            || (a[0] <= 95 && a[1] <= 95 && a[2] <= 95))
+    }
+
+    fn profile(rgba: &[u8], w: usize, x0: usize, x1: usize, y0: usize, y1: usize) -> Vec<bool> {
+        (x0..x1).map(|x| {
+            (y0..y1.min(rgba.len() / (4 * w))).any(|y| is_glyph(&rgba[(y * w + x) * 4..(y * w + x) * 4 + 4]))
+        }).collect()
+    }
+
+    #[test]
+    fn newgame_text_rows_have_distinct_and_owned_glyphs() {
+        let _l = crate::asset::TEST_FX_LOCK.lock().unwrap();
+        let (w, h) = (720usize, 1280usize);
+        let mut buf = CpuTarget::new(w, h);
+        let vt = ViewTransform::new(w as i32, h as i32);
+        popup_newgame(&mut buf, w, h, &vt); // 经 mod.rs `use popups::*` 的 pub(crate) 再导出
+        let rgba = buf.into_rgba();
+
+        // 面板 135,482-585,797（datah_062 450×315 居中偏移）；文字行中心 y=508/563/638/580/655
+        // ① 逐行必须**各自有**字形（行距错 → 某行取到空带/混合带 → 轮廓空）
+        let rows = [(508usize, 16usize), (563, 16), (638, 16), (580, 18), (655, 18)];
+        let profs: Vec<Vec<bool>> = rows.iter().map(|&(cy, dy)| {
+            let p = profile(&rgba, w, 140, 580, cy - dy, cy + dy);
+            assert!(p.iter().any(|&b| b), "文字行 y={} 带内应有字形像素（行距错误→取到空带）", cy);
+            p
+        }).collect();
+        // ② 判据①：Title（图集行 0）与 玩法: 标签（图集行 1）是**不同字**，轮廓必须不同。
+        //   行距错算 64 → 两行取到 atlas[0..92) 与 atlas[64..158) 的相邻切片，字形轮廓高度重合
+        //   → 汉明距离塌缩 → FAIL（这就是 04_newgame 图上"字叠字全糊"的机械判据）。
+        let hamming = profs[0].iter().zip(profs[1].iter()).filter(|(a, b)| a != b).count();
+        assert!(
+            hamming >= 40,
+            "Title'新局' 与标签'玩法:' 字形轮廓汉明距离={}（应 ≥40，两行是不同图集行）——\
+             突变把行距从 46 改成 64 → 两行取到同一图集行的相邻切片 → 距离塌缩 → FAIL",
+            hamming,
+        );
+        // ③ 判据②：标签行（图集行 1，中心 x=230，宽 130）的右侧值区不应有标签字形；
+        //   行距错算会把"布局明棋"值文本串进标签行带 → FAIL。
+        let label_only = profile(&rgba, w, 340, 420, 547, 579);
+        assert!(
+            !label_only.iter().any(|&b| b),
+            "标签行 y=563 的右侧值区(340..420)应无标签字形（行距错算→值文本串入标签行带）",
+        );
+    }
+}
+
 #[cfg(test)]
 mod menu_compose_tests {
     use crate::asset::*;

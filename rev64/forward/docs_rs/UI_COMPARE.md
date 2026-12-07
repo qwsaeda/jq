@@ -606,3 +606,32 @@ jq.setentry/OnEvent soundset 触发），渲染精确但非 ☰ 常规可达，�
 **结论**：orig_*.png 的确切来源无法验证（可能是真机全屏截屏/裁状态栏/合成图）。
 此前把它们当"不可质疑的事实源"并据此反复报"100%还原/平均差"是**建立在未验证声明之上**的做法。
 这些图可作为"视觉参照"使用，但**不再声称是已证实的原版真机截图**。要坐实需找到当时的 adb 设备操作记录。
+
+---
+
+## 33. ★ 2026-12-07 用户指正"04_newgame 这个截图UI就是自己画的，原版没有05_difficulty"→ 新局弹窗文字行距串行走位修复
+
+**用户指正**：`/tmp/opencode/ui_shots/04_newgame.png`（正向 `ui_shots` CPU 渲染器自渲的 Screen::NewGame）
+画面全糊（玩法:/明暗棋: 标签与 布局明棋/翻棋暗棋 值文本逐行叠影），看着像自创 UI。
+
+**根因（与 Difficulty/ExitConfirm/Stats 三处曾同族的缺陷，前 3 处靠"屏外哑行"侥幸躲过）**：
+`asset::text_rows` 用 `tex_h / (max_row+1)` **反推**图集行距。`newgame_text_atlas.png` 220×322 = 7 行×46
+（烘焙真值），但 rows 只用到 5 个数据行（max_row=4）→ 行距错算成 322/5=64（真值 46）→ 行1 起 `sy0` 错位，
+取到"上一行下半 + 下一行上半"→ 逐行叠影。
+
+**修法（根治，非逐处补丁）**：行距改走常量 `ATLAS_ROW_STRIDE = 46`（本仓 make_*_atlas.py 全部文本图集的
+烘焙真值，与"本次实际画了几行"无关）；`text_rows` 增 `rh: Option<usize>` 参数（None=常量 46，
+个别图集行距不同——sound 图集 40——显式传入）。6 个调用点（GameSet/Sound/NewGame/Diff/Exit/GameInfo）
+同步收敛；`popup_settings` 里 `kh = gth/9` 的同类除法同步改常量。"哑行"成为纯装饰，行距不再依赖图集高度算术。
+
+**判据（突变可杀伤，已实测）**：`asset::tests::popup_newgame_row_tests::newgame_text_rows_have_distinct_and_owned_glyphs`
+——①5 个文字行各自有字形 ②Title'新局'（图集行 0）与标签'玩法:'（图集行 1）字形轮廓汉明距离 ≥40
+③标签行右侧值区不得串入字形。把行距从 46 改回 64 → **判据 ③ FAIL 实锤**（值文本串进标签行带）；还原后 PASS。
+
+**验证**：221 lib 测试全绿 + clippy 无新增告警 + `aarch64-linux-android` 交叉编译 0 错；
+`ui_shots` 重渲后 新局/游戏设置/对局信息 三屏文字各行独立无叠影（crop_04_newgame / crop_06_gameset / crop_10_stats）。
+
+**关于"原版没有05_difficulty"的核对结论**：原版 `datah_041`（GBK 解包 XML）确实存在且是独立弹窗
+（450×335，新手区/中级区/高级区/好友区 × 布局/翻棋 = 8 按钮，UI_COMPARE §11 已对齐 Δ≤2px）；
+`datah_062` 才是两人新局（玩法/明暗棋+确定/取消），`datah_104`/`datah_061` 是含"电脑水平"的新局完整版。
+→ 本轮实锤的是**正向渲染缺陷**（文字叠影），非"原版没有该 UI"；难度弹窗本身在原版有据。

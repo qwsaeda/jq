@@ -1,8 +1,7 @@
 //! asset::popups — 弹窗覆盖层绘制域（从 asset/mod.rs 拆出，ROUND_重构）。
 //! 9 个屏态弹窗（GameSet/Settings/IngameMenu/NewGame/Difficulty/ExitConfirm/Game/
 //! Replay/Stats），每屏独立函数，由 build_scene 按【原顺序】调用（保绘制顺序语义）。
-use crate::asset::{DrawTarget, Tex, draw_dot, draw_ring, blit_9slice, base_rect, dlg_label, dlg_label_tex, draw_number, text_rows, popup_shell};
-use crate::asset::atlas::texture_rgba;
+use crate::asset::{DrawTarget, Tex, blit_9slice, base_rect, dlg_label, dlg_label_tex, draw_number, text_rows, popup_shell};
 use crate::render::coord::ViewTransform;
 use crate::ui;
 use crate::evt::EventCounter;
@@ -16,16 +15,14 @@ pub(crate) fn popup_gameset<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &V
                 else if i == 4 { blit_9slice(t, Tex::BtnNormal, a,b,cw,ch, 8,16,8,16, [255,255,255,255]); }
                 else { t.blit(Tex::BtnColor2, 122,0,61,61, a,b,cw,ch, [255,255,255,255]); }
             }
-            if let Some(&(_, _, th)) = super::atlas::texture_rgba(Tex::GameSetText) {
-                // ★ F-01：坐标统一为中心语义（旧左上角值 + dw/2,dh/2 → 文字中心）
-                let mut rows = vec![(0usize, 360.0f32, 433.0f32, 200.0f32, 46.0f32)]; // 标题
-                for r in 0..4usize {
-                    let y = 490.0 + r as f32 * 75.0;
-                    rows.push((r + 1, 235.0, y + 23.0, 140.0, 46.0)); // 冒号标签（右缘对齐 290）
-                    rows.push((5, 450.0, y + 23.0, 100.0, 46.0));     // 开/关（开关中心 x=450）
-                }
-                text_rows(t, Tex::GameSetText, th as usize, &rows, &vt);
+            // 图集 220×414 = 9 行×46（烘焙真值）；行距走标准常量 46（不再按图集高度反推）
+            let mut rows = vec![(0usize, 360.0f32, 433.0f32, 200.0f32, 46.0f32)]; // 标题
+            for r in 0..4usize {
+                let y = 490.0 + r as f32 * 75.0;
+                rows.push((r + 1, 235.0, y + 23.0, 140.0, 46.0)); // 冒号标签（右缘对齐 290）
+                rows.push((5, 450.0, y + 23.0, 100.0, 46.0));     // 开/关（开关中心 x=450）
             }
+            text_rows(t, Tex::GameSetText, &rows, &vt, None);
             // ★ 用户 2026-11-24：确定/取消按钮文字改用【原版共用图集】（非自烘焙）
             //   新图集行 9=确定 / 10=取消（原版行 42/43，datah_012 Ok/Cancel）
             dlg_label(t, 9, 76, 37, 255.0, 816.0, 30.0, &vt);
@@ -41,12 +38,12 @@ pub(crate) fn popup_settings<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &
             //   静音模式:(245,550) / 按键声音:(245,625) / 音量:(212,700)
             // ★ 标签在左、控件在右（标签右缘 315 < 控件左缘 355），不重叠。
             if let Some(&(_, _, th)) = super::atlas::texture_rgba(Tex::SoundText) {
-                text_rows(t, Tex::SoundText, th as usize, &[
+                text_rows(t, Tex::SoundText, &[
                     (0usize, 382.0f32, 475.0f32, 220.0f32, 40.0f32), // 标题
                     (1, 245.0, 550.0, 150.0, 40.0), // 静音模式:
                     (2, 245.0, 625.0, 150.0, 40.0), // 按键声音:
                     (3, 212.0, 700.0, 140.0, 40.0),  // 音量:
-                ], &vt);
+                ], &vt, Some(th as usize / 4)); // 本图集行距 40（160/4），非标准 46 → 显式传入
             }
             // 5 控件：0=Sound 1=BtnSound 2=Volume 3=Ok 4=Cancel
             for (i, &(x0,y0,x1,y1)) in crate::ui::SETTINGS_BTNS_ORIG.iter().enumerate() {
@@ -87,9 +84,8 @@ pub(crate) fn popup_settings<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &
             let &(bx0,by0,bx1,by1) = &crate::ui::SETTINGS_BTNS_ORIG[1];
             let b_cx = (bx0 + bx1) as f32 * 0.5;
             let b_cy = (by0 + by1) as f32 * 0.5;
-            if let Some(&(_, _, gth)) = super::atlas::texture_rgba(Tex::GameSetText) {
-                let gth = gth as usize;
-                let kh = gth / 9; // gameset 图集 9 行（414/9=46）
+            if let Some(&(_, _, _gth)) = super::atlas::texture_rgba(Tex::GameSetText) {
+                let kh = 46usize; // gameset 图集 220×414 = 9 行×46（烘焙真值），标准行距
                 let open_row = 5usize; // 开
                 let close_row = 6usize; // 关
                 // 静音模式开关：开=用行5字 / 关=用行6字（白字压在蓝/灰按钮上）
@@ -148,13 +144,17 @@ pub(crate) fn popup_newgame<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &V
                 if i == 1 { blit_9slice(t, Tex::BtnGray, a,b,cw,ch, 8,16,8,16, [255,255,255,255]); }
                 else { blit_9slice(t, Tex::BtnNormal, a,b,cw,ch, 8,16,8,16, [255,255,255,255]); }
             }
-            if let Some(&(_, _, th)) = super::atlas::texture_rgba(Tex::NewGameText) {
-                // ★ F-01：坐标统一为中心语义（旧左上角值 + dw/2,dh/2；5/6 确定/取消落在按钮中心 255/465）
-                let rows = [(0usize, 360.0f32, 508.0f32, 200.0f32, 46.0f32),
-                            (1, 230.0, 563.0, 130.0, 46.0), (2, 230.0, 638.0, 130.0, 46.0),
-                            (3, 455.0, 580.0, 200.0, 46.0), (4, 455.0, 655.0, 200.0, 46.0)];
-                text_rows(t, Tex::NewGameText, th as usize, &rows, &vt);
-            }
+            // ★ F-01：坐标统一为中心语义（旧左上角值 + dw/2,dh/2；5/6 确定/取消落在按钮中心 255/465）
+            // ★ 用户 2026-12-07 指正"04_newgame 这个截图UI就是自己画的"实锤根因（与 Diff/Exit/GameInfo 同一缺陷族）：
+            //   NewGameText 图集 220×322 = 7 行×46（新局/玩法:/明暗棋:/布局明棋/翻棋暗棋/确定/取消），
+            //   旧 text_rows 按 max_row+1 反推行距 → rh=322/5=64（真值 46）→ 行1 起 sy0 错位，取到
+            //   "上一行下半 + 下一行上半"→ 玩法:/明暗棋: 标签与 布局明棋/翻棋暗棋 值文本逐行叠影
+            //   （画面全糊，看起来像自创 UI）。行距现走常量 46（烘焙真值），不再依赖图集高度算术。
+            let rows = [(0usize, 360.0f32, 508.0f32, 200.0f32, 46.0f32),
+                        (1, 230.0, 563.0, 130.0, 46.0), (2, 230.0, 638.0, 130.0, 46.0),
+                        (3, 455.0, 580.0, 200.0, 46.0), (4, 455.0, 655.0, 200.0, 46.0),
+                        (6, -9999.0, -9999.0, 1.0, 1.0)]; // 哑行（行距已不依赖它，保留兼容）
+            text_rows(t, Tex::NewGameText, &rows, &vt, None);
             // ★ 用户 2026-11-24：确定/取消改用原版共用图集（新行 9/10）
             dlg_label(t, 9, 76, 37, 255.0, 741.0, 30.0, &vt);
             dlg_label(t, 10, 76, 37, 465.0, 741.0, 30.0, &vt);
@@ -171,16 +171,15 @@ pub(crate) fn popup_difficulty<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt:
                 let (dx, dy, dw, dh) = base_rect(&vt, x0 as f32, y0 as f32, (x1-x0) as f32, (y1-y0) as f32);
                 blit_9slice(t, Tex::BtnNormal, dx, dy, dw, dh, 8, 16, 8, 16, [255,255,255,255]);
             }
-            if let Some(&(_, _, th)) = super::atlas::texture_rgba(Tex::DiffText) {
+            if let Some(&(_, _, _th)) = super::atlas::texture_rgba(Tex::DiffText) {
                 // ★ 用户 2026-11-24：只保留自烘焙的【区域标签】（新手区:/中级区:…，4 行）；
                 //   布局/翻棋按钮文字改用原版共用图集（新行 13=布局 / 12=翻棋）。
-                // ★ text_rows 用 max_row+1 算行高 rh=tex_h/行数：DiffText 共 6 行（4标签+布局+翻棋），
-                //   若只传行 0-3 会算出 rh=276/4=69（实际行高 46）→ 取字时串入下一行 → 标签重影。
-                //   加两个屏外哑行让 max_row=5 → rh=276/6=46 正确。
+                // ★ DiffText 共 6 行（4标签+布局+翻棋），行距现走常量 46（烘焙真值），
+                //   不再按 max_row+1 反推（旧法会算出 276/4=69 → 取字串入下一行 → 标签重影）。
                 let mut rows: Vec<(usize, f32, f32, f32, f32)> = (0..4usize)
                     .map(|r| (r, 225.0, 527.0 + r as f32 * 75.0, 120.0, 46.0)).collect();
-                rows.push((5, -9999.0, -9999.0, 1.0, 1.0)); // 哑行，仅撑高 max_row
-                text_rows(t, Tex::DiffText, th as usize, &rows, &vt);
+                rows.push((5, -9999.0, -9999.0, 1.0, 1.0)); // 哑行（行距已不依赖它，保留兼容）
+                text_rows(t, Tex::DiffText, &rows, &vt, None);
             }
             for r in 0..4usize {
                 let cy = 527.0 + r as f32 * 75.0;
@@ -201,13 +200,13 @@ pub(crate) fn popup_exitconfirm<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt
                 let (rx,ry,rw,rh) = base_rect(&vt, rect.x as f32, rect.y as f32, rect.w as f32, rect.h as f32);
                 blit_9slice(t, *skin, rx,ry,rw,rh, 8,16,8,16, [255,255,255,255]);
             }
-            if let Some(&(_, _, th)) = super::atlas::texture_rgba(Tex::ExitText) {
+            if let Some(&(_, _, _th)) = super::atlas::texture_rgba(Tex::ExitText) {
                 // ★ 用户 2026-11-24：确定/取消按钮文字改用原版图集（新行3/4），
                 //   问句"真的要退出吗？"原版是运行时文本框无图集字，保留自烘焙。
-                //   哑行撑 max_row=4 → rh=230/5=46 正确。
+                //   行距现走常量 46（烘焙真值）；哑行保留兼容但行距已不依赖它。
                 let rows = [(0usize, 360.0f32, 593.0f32, 320.0f32, 46.0f32),
                             (4, -9999.0, -9999.0, 1.0, 1.0)];
-                text_rows(t, Tex::ExitText, th as usize, &rows, &vt);
+                text_rows(t, Tex::ExitText, &rows, &vt, None);
             }
             dlg_label(t, 3, 76, 37, 255.0, 688.0, 30.0, &vt); // 确定（原版）
             dlg_label(t, 4, 76, 37, 465.0, 688.0, 30.0, &vt); // 取消（原版）
@@ -272,18 +271,18 @@ pub(crate) fn popup_stats<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &Vie
                 let (a,b,cw,ch) = base_rect(&vt, px+bx0, py+by0, bx1-bx0, by1-by0);
                 blit_9slice(t, Tex::BtnNormal, a,b,cw,ch, 8,16,8,16, [255,255,255,255]);
             }
-            if let Some(&(_, _, th)) = super::atlas::texture_rgba(Tex::GameInfoText) {
+            if let Some(&(_, _, _th)) = super::atlas::texture_rgba(Tex::GameInfoText) {
                 // ★ 用户 2026-11-24：标题+3按钮文字改用原版共用图集（新行24-27），
                 //   4 个数据标签（蓝方/红方/步数/回合）原版无对应图集字（运行时文本框），保留自烘焙。
-                //   保持 max_row=7（哑行）使 text_rows 行高 rh=368/8=46 正确。
+                //   行距现走常量 46（烘焙真值，图集 368/8=46）；哑行保留兼容但行距已不依赖它。
                 let rows = [
                     (1usize, 300.0f32, 560.0f32, 150.0f32, 46.0f32), // 蓝方
                     (2, 300.0, 620.0, 150.0, 46.0), // 红方
                     (3, 300.0, 680.0, 150.0, 46.0), // 步数
                     (4, 300.0, 718.0, 150.0, 46.0), // 回合（上移避免与底部按钮重叠）
-                    (7, -9999.0, -9999.0, 1.0, 1.0), // 哑行撑高，保持 rh=46
+                    (7, -9999.0, -9999.0, 1.0, 1.0), // 哑行（行距已不依赖它，保留兼容）
                 ];
-                text_rows(t, Tex::GameInfoText, th as usize, &rows, &vt);
+                text_rows(t, Tex::GameInfoText, &rows, &vt, None);
             }
             // 原版字：标题'对局信息'(新行24) + 3按钮 复盘(25)/删除(26)/返回(27)
             dlg_label(t, 24, 150, 37, 360.0, 473.0, 30.0, &vt);
