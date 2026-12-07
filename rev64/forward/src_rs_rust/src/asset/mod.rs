@@ -79,6 +79,11 @@ pub(crate) enum Tex {
     BtnGray,     // datah_209 灰色圆角按钮 9-patch (24×64)
     PopupPanel,  // popup.png 原版弹窗面板 9-patch (320×80)
     BtnColor2,   // btn_color2.png 4 块渐变圆角彩色按钮 (244×61, 每块61×61)
+    /// ★ 原版音量滑轨真纹理（datah_241/242/244，出处 datah_240/243 slider.cfg 9patch 内边距）：
+    ///   datah_241 蓝胶囊=已填充段 / datah_242 灰胶囊=未填充轨道 / datah_244 白圆=滑块手柄
+    SliderShaftBlue, // datah_241 48×48 蓝胶囊（9patch 16,0,32,48）
+    SliderShaftGray, // datah_242 48×48 灰胶囊（9patch 16,0,32,48）
+    SliderThumb,     // datah_244 48×48 白圆（0,0,48,48 固定，不拉伸）
     /// 1×1 白色（用 tint 承载纯色矩形颜色）
     White,
 }

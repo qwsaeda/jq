@@ -756,3 +756,18 @@ jq.setentry/OnEvent soundset 触发），渲染精确但非 ☰ 常规可达，�
 - **视觉**：`crop_07_settings` = 声音设置（确定+取消**双蓝**、滑轨蓝渐变、白标签）+ `crop_06_gameset`（4 开关蓝渐变+取消蓝）——对齐 datah_012 实证。
 
 **诚实边界**：`icon_config.png` 与 `slider.cfg` **spak_res 无该资源**（XML 引用但 pak 内未解出）→ **icon 无法画（缺）**、滑轨正向自绘（已做成贴合原版光泽风的蓝渐变，**非原版位图**）；datah_001 原版精确截图仍不可得（原版房子图标 MuMu 触摸不响应，皮肤判定依据 datah_012 实证 + datah_001 XML 真值）。
+
+---
+
+## 38. ★ 2026-12-07 用户"所有的UI都要有出处和证明"→ UI 出处溯源矩阵 + 滑轨升级为原版真纹理
+
+**用户指正**："所有的UI都要有出处和证明"。本轮建立**UI 出处溯源体系**（`UI_SOURCE_TRACE.md`），并补上最后一处"无出处"的滑轨：
+
+- **溯源矩阵** `UI_SOURCE_TRACE.md`：每屏（Menu/Game/☰/NewGame/Difficulty/GameSet/Settings/ExitConfirm/Stats/Login）→ 出处（S1 原版 XML `datah_XXX` / S2 皮肤 cfg / S3 原版位图 / S4 原版文字图集 / S5 正向自绘）+ 证明（P1 XML 解码 / P2 像素采样 / P3 9patch / P4 突变判据 / P5 设备截图）。
+- **滑轨升级为有出处**：从"自绘灰条+白方块"（诚实边界）→ **原版真纹理**——`slider.cfg` 切片定义 `datah_240`（`slider_shaft.png,16,0,32,48`）+ `datah_243`（`slider_thumb.png,0,0,48,48`），纹理 `datah_241`(蓝胶囊)/`datah_242`(灰胶囊)/`datah_244`(白圆)（SPAK 解包字节级原版）。`draw_slider` 改 `blit_9slice` 原版纹理。
+- **皮肤 cfg 全表定位**（出处真值）：`datah_205`(btn.png)/`206`(btn1)/`215`(dlg.png)/`228`(sbtn)/`240`(slider_shaft)/`243`(slider_thumb)；StyleSet `datam_088`（Dialog→dlg.cfg / Button→btn.cfg / Slider 无默认 image）。
+- **判据更新**：滑轨判据 `slider_uses_token_colors` 改查**原版纹理像素**（蓝胶囊 (91,196,244)/白圆 (205,205,205)），突变改回自绘→FAIL 实锤；**229 lib 测试全绿** + clippy 0 + aarch64 release 0 错。
+
+**视觉**：声音设置滑轨 = **原版蓝胶囊轨道 + 白圆滑块**（`crop_07_settings_v3.png`），不再是自绘灰条。
+
+**诚实边界**（UI_SOURCE_TRACE §4）：`icon_config.png`（弹窗左上角图标）spak_res 无资源 + datah/datax 图标集逐一目视无齿轮图标→**无法画**；Info 框数字 7 段自绘（原版系统字体不可得）；弹窗面板米色渐变自绘（色值采样原版 (207,180,133)）；字体自烘焙（data_font_all.ttf 非 APK 内）。

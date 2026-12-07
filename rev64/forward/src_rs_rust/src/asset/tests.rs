@@ -1009,23 +1009,34 @@ mod popup_toggle_slider_tests {
         let vt = ViewTransform::new(w as i32, h as i32);
         popup_settings(&mut buf, w, h, &vt);
         let rgba = buf.into_rgba();
-        // Volume 滑轨 SETTINGS_BTNS_ORIG[2] = 255,677-562,725；轨道中心 y≈701（track_h=14 居中）。
-        let p = crate::ui::token::palette::TRACK_GRAY;
-        let k = crate::ui::token::palette::KNOB_BLUE_MID;
-        // 轨道：滑轨左段（滑块前）应有 TRACK_GRAY；突变改轨道色魔数 → 此处不命中 → FAIL
+        // Volume 滑轨 SETTINGS_BTNS_ORIG[2] = 255,677-562,725（720 基准），ch=48。
+        // ★ 2026-12-07 UI 出处溯源：滑轨已用原版真纹理（slider.cfg datah_240/243），
+        //   判据改查**原版纹理像素**。volume=100 → 轨道全蓝填充（slider_shaft_blue
+        //   中心 (91,196,244)）+ 滑块白圆（slider_thumb 中心 (205,205,205)）。
+        //   突变（draw_slider 改回自绘灰条）→ 纹理色不命中 → FAIL。
+        let k = (91u8, 196u8, 244u8);   // slider_shaft_blue 中心
+        let th = (205u8, 205u8, 205u8); // slider_thumb 中心
+        // 轨道：volume=100 → 左段应见蓝胶囊（y=700 轨道中心行，x 280-480 全蓝填充）
         let mut track_hit = false;
-        for x in 260..420usize {
-            let i = (701 * w + x) * 4;
-            if rgba[i] == p[0] && rgba[i + 1] == p[1] && rgba[i + 2] == p[2] { track_hit = true; break; }
+        for x in 280..480usize {
+            let i = (700 * w + x) * 4;
+            if rgba[i] == k.0 && rgba[i + 1] == k.1 && rgba[i + 2] == k.2 { track_hit = true; break; }
         }
-        assert!(track_hit, "音量滑轨轨道应为 Palette::TRACK_GRAY({:?})（突变改轨道色 → 不命中）", p);
-        // 滑块：右端（volume 默认 100 → 滑块在右端）应有 KNOB_BLUE_MID（蓝渐变，对齐按钮光泽）
+        assert!(track_hit, "音量滑轨已填充段应为原版蓝胶囊 ({:?})（突变改回自绘 → 不命中）", k);
+        // 滑块：右端（volume=100 → 白圆在 514-562 区域，找浅灰白像素（白圆中心 205 系））
         let mut knob_hit = false;
-        for x in 520..560usize {
-            let i = (701 * w + x) * 4;
-            if rgba[i] == k[0] && rgba[i + 1] == k[1] && rgba[i + 2] == k[2] { knob_hit = true; break; }
+        for y in 692..712usize {
+            for x in 515..560usize {
+                let i = (y * w + x) * 4;
+                let (r,g,b) = (rgba[i], rgba[i+1], rgba[i+2]);
+                if r >= 195 && g >= 195 && b >= 195
+                    && (r as i32 - b as i32).abs() <= 12 && (r as i32 - g as i32).abs() <= 12 {
+                    knob_hit = true; break;
+                }
+            }
+            if knob_hit { break; }
         }
-        assert!(knob_hit, "音量滑块应为 Palette::KNOB_BLUE_MID({:?})（突变改滑块色 → 不命中）", k);
+        assert!(knob_hit, "音量滑块应为原版白圆（浅灰白像素，中心 205 系）（突变改回自绘 → 不命中）");
     }
 
     #[test]
@@ -1148,3 +1159,4 @@ mod popup_design_tokens_tests {
         assert!(INM::ICON_DRAW_W > 0.0 && INM::ICON_DRAW_H > 0.0);
     }
 }
+

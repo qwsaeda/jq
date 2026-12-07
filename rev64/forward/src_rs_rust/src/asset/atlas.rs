@@ -30,6 +30,9 @@ use std::io::Cursor;
     static BTN_GRAY_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
     static POPUP_PANEL_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
     static BTN_COLOR2_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
+    static SLIDER_SHAFT_BLUE_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
+    static SLIDER_SHAFT_GRAY_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
+    static SLIDER_THUMB_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
 
     /// GPU 上传入口：按逻辑纹理名取解码后的 RGBA（只解码一次，跨帧复用）
     pub(crate) fn texture_rgba(tex: Tex) -> Option<&'static (Vec<u8>, u32, u32)> {
@@ -55,6 +58,9 @@ use std::io::Cursor;
             Tex::BtnGray => &BTN_GRAY_CACHE,
             Tex::PopupPanel => &POPUP_PANEL_CACHE,
             Tex::BtnColor2 => &BTN_COLOR2_CACHE,
+            Tex::SliderShaftBlue => &SLIDER_SHAFT_BLUE_CACHE,
+            Tex::SliderShaftGray => &SLIDER_SHAFT_GRAY_CACHE,
+            Tex::SliderThumb => &SLIDER_THUMB_CACHE,
             Tex::White => return None, // 白纹理由 GPU 侧 1×1 常量生成
         };
         type DecodeFn = fn() -> Option<(Vec<u8>, u32, u32)>;
@@ -80,6 +86,10 @@ use std::io::Cursor;
             Tex::BtnGray => || decode_png(include_bytes!("../../assets/btn_gray.png")),
             Tex::PopupPanel => || decode_png(include_bytes!("../../assets/popup_panel.png")),
             Tex::BtnColor2 => || decode_png(include_bytes!("../../assets/btn_color2.png")),
+            // ★ 原版滑轨真纹理（出处 datah_241/242/244，slider.cfg datah_240/243）
+            Tex::SliderShaftBlue => || decode_png(include_bytes!("../../assets/slider_shaft_blue.png")),
+            Tex::SliderShaftGray => || decode_png(include_bytes!("../../assets/slider_shaft_gray.png")),
+            Tex::SliderThumb => || decode_png(include_bytes!("../../assets/slider_thumb.png")),
             Tex::White => unreachable!(),
         };
         slot.get_or_init(init).as_ref()

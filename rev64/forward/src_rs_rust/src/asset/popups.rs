@@ -29,34 +29,27 @@ pub(crate) fn draw_toggle<T: DrawTarget>(t: &mut T, vt: &ViewTransform,
     }
 }
 
-/// ★ UI_DESIGN_SDD §1.3 Slider 组件原语（单一实现）。音量滑轨：
-///   轨道 = 内凹凹槽（TRACK_GRAY 内壁 + 上下沿高光 TRACK_HL_TOP/TRACK_HL_BOT bevel）；
-///   滑块 = 蓝渐变竖条（KNOB_BLUE_TOP/MID/BOT，对齐 BtnNormal 光泽，原版滑块同光泽风）。
-///   滑块 x 按 vol_pct(0..100) 定位；无文字（原版 Slider 无 text）。颜色收敛 token::palette。
-///   ★ 原版 slider.cfg 不可得（spak_res 无该资源）→ 正向自绘，诚实边界见 UI_DESIGN_SDD §4。
+/// ★ UI_DESIGN_SDD §1.3 Slider 组件原语（单一实现）。音量滑轨 = **原版真纹理**：
+///   轨道 = datah_242 灰胶囊（slider_shaft.png 未填充）/ 已填充 = datah_241 蓝胶囊 /
+///   滑块 = datah_244 白圆（slider_thumb.png）。出处 = slider.cfg（datah_240/243 9patch 内边距）。
+///   9patch 水平 (16,0,32,0)（顶/底 0 = 垂直不切，保留胶囊全高）；滑块固定 ch×ch 不拉伸。
+///   滑块 x 按 vol_pct(0..100) 定位；无文字（原版 Slider 无 text）。
+///   ★ 2026-12-07 UI 出处溯源：从"自绘灰条+白方块"改为原版真纹理（此前 slider.cfg 未解包，本轮定位 datah_240/243）。
 pub(crate) fn draw_slider<T: DrawTarget>(t: &mut T, vt: &ViewTransform,
                                           x0: f32, y0: f32, x1: f32, y1: f32, vol_pct: u8) {
-    use crate::ui::token::palette as P;
     let (a, b, cw, ch) = base_rect(vt, x0, y0, x1 - x0, y1 - y0);
-    // 凹槽：高 14 居中；内壁 TRACK_GRAY，上下 2px 高光 bevel（上亮/下暗 → 内凹）
-    let track_h = 14usize;
-    let ty = b + ch.saturating_sub(track_h) / 2;
-    t.fill(a, ty, cw, track_h, [P::TRACK_GRAY[0], P::TRACK_GRAY[1], P::TRACK_GRAY[2], 255]);
-    t.fill(a, ty, cw, 2, [P::TRACK_HL_TOP[0], P::TRACK_HL_TOP[1], P::TRACK_HL_TOP[2], 255]);
-    t.fill(a, ty + track_h - 2, cw, 2, [P::TRACK_HL_BOT[0], P::TRACK_HL_BOT[1], P::TRACK_HL_BOT[2], 255]);
-    // 滑块：蓝渐变竖条（宽 28，高 ch.min(40)），上/中/下三段渐变
+    // 轨道：全宽灰胶囊（未填充）
+    blit_9slice(t, Tex::SliderShaftGray, a, b, cw, ch, 16, 0, 32, 0, [255, 255, 255, 255]);
     let vol = (vol_pct.min(100)) as f32 / 100.0;
-    let knob_w = 28usize;
-    let kx = a + ((cw.saturating_sub(knob_w)) as f32 * vol) as usize;
-    let kh = ch.min(40usize);
-    let ky = b + (ch.saturating_sub(kh)) / 2;
-    let th = kh / 3;
-    t.fill(kx, ky, knob_w, th, [P::KNOB_BLUE_TOP[0], P::KNOB_BLUE_TOP[1], P::KNOB_BLUE_TOP[2], 255]);
-    t.fill(kx, ky + th, knob_w, th.max(1), [P::KNOB_BLUE_MID[0], P::KNOB_BLUE_MID[1], P::KNOB_BLUE_MID[2], 255]);
-    t.fill(kx, ky + th * 2, knob_w, kh - th * 2, [P::KNOB_BLUE_BOT[0], P::KNOB_BLUE_BOT[1], P::KNOB_BLUE_BOT[2], 255]);
-    // 滑块左/右 1px 深边（立体感）
-    t.fill(kx, ky, 1, kh, [20, 60, 110, 255]);
-    t.fill(kx + knob_w - 1, ky, 1, kh, [20, 60, 110, 255]);
+    let thumb_w = ch; // 白圆固定 ch×ch（纹理 48×48）
+    let thumb_cx = a + ((cw.saturating_sub(thumb_w)) as f32 * vol) as usize;
+    // 已填充段：从 a 到滑块中心，蓝胶囊
+    let fill_end = thumb_cx + thumb_w / 2;
+    if fill_end > a + 24 {
+        blit_9slice(t, Tex::SliderShaftBlue, a, b, fill_end - a, ch, 16, 0, 32, 0, [255, 255, 255, 255]);
+    }
+    // 滑块：白圆固定 48×48（不拉伸）
+    t.blit(Tex::SliderThumb, 0, 0, 48, 48, thumb_cx, b, thumb_w, ch, [255, 255, 255, 255]);
 }
 
 pub(crate) fn popup_gameset<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &ViewTransform,
