@@ -31,6 +31,8 @@ fn ai_due_reached(now: u64, due: u64) -> bool {
 #[cfg(target_os = "android")]
 mod android_impl;
 #[cfg(target_os = "android")]
+mod touch; // 触摸入口分发域
+#[cfg(target_os = "android")]
 mod helpers; // JNI 辅助域
 #[cfg(target_os = "android")]
 mod gameplay; // AI 应着 + 玩家触摸分发域
