@@ -225,6 +225,7 @@ java -cp /tmp/opencode/apksigner/apksig.jar:/tmp/opencode/apksigner SignV2 \
 
 ### UI 自主设计基准（2026-11-23 用户定案）
 - `rev64/forward/docs_rs/UI_AUTONOMOUS_DESIGN.md` — **完全正向开发、自主设计**（不追来源存疑的 orig_*.png）：验证过的原版资源 + 业务文档 + 单一几何真值源（720基准+ViewTransform）+ 自洽判据。图标/棋子不再按存疑截图调色。
+- `rev64/forward/docs_rs/UI_SOURCE_TRACE.md` — **UI 出处溯源矩阵**（2026-12-07 用户"所有UI都要有出处和证明"）：每屏每组件 → 出处（S1 原版 XML datah_XXX / S2 皮肤 cfg / S3 原版位图 / S4 原版文字图集 / S5 正向自绘）+ 证明（P1 XML 解码 / P2 像素采样 / P3 9patch / P4 突变判据 / P5 设备截图）；皮肤 cfg 全表（datah_205/206/215/228/240/243 + StyleSet datam_088）；无出处明确标诚实边界（icon_config.png 不可得、Info 7 段数字、面板渐变、字体自烘焙）。
 
 ### 资料归整索引（2026-11-23 新增，正向/逆向事实源单一入口）
 - `rev64/forward/docs_rs/INDEX_FORWARD.md` — **正向资料归整**（Rust src_rs_rust 8092 行、C src_rs 57615 行参考、docs_rs 23 文档、audit 40 台账、正向工具约60、dist 交付物）。
