@@ -1,0 +1,279 @@
+//! ui::tests — UI 屏态/按钮命中测试（从 ui/mod.rs 拆出，ROUND_重构）。
+//! 屏态切换/难度初始化/设置按钮/退出按钮/新局按钮（各 #[cfg(test)] mod，仅测试目标编译）。
+//! 各测试模块 use crate::ui::*（全路径取 ui 模块 pub 项：Ui/Rect/Screen/btn_hit/按钮几何常量）。
+//! ★ 不用 use super::*——tests.rs 内嵌套 mod 的 super=ui::tests（非 ui），取不到 Ui/Screen。
+#[cfg(test)]
+mod tests {
+    use crate::ui::*;
+    use crate::state::{MODE_FLIP, MODE_LAY, SIDE_BLUE, State};
+
+    // ★ ROUND_24 D1-N1 回归测试：restart 同屏调用时 set_screen(Game) 是 no-op，
+    //   旧实现不清 pending/selected → 旧点击在新棋盘兑现（host 实证 pending=Some(6)）。
+    //   三个开局入口统一走 reset_for_new_game，本测试钉死重开路径。
+    #[test]
+    fn new_game_clears_pending_even_on_same_screen() {
+        let mut st = State::new();
+        let mut ui = Ui::new();
+        ui.set_screen(Screen::Game);
+        ui.set_pending(Some(6));
+        ui.set_selected(Some(7));
+        assert_eq!(ui.pending(), Some(6), "前置：缓冲已登记");
+
+        // 同屏 restart（终局"再来一局"的典型路径）
+        ui.restart(&mut st);
+        assert_eq!(ui.screen, Screen::Game, "restart 后仍在 Game 屏");
+        assert_eq!(ui.pending(), None, "重开必须清缓冲输入，否则旧点击在新棋盘兑现");
+        assert_eq!(ui.selected(), None, "重开必须清选中态");
+
+        // difficulty_select / newgame_confirm 同屏调用同样要清
+        ui.set_pending(Some(11));
+        ui.difficulty_select(1, MODE_FLIP, &mut st);
+        assert_eq!(ui.pending(), None, "难度选开局必须清缓冲");
+        ui.set_pending(Some(13));
+        ui.newgame_confirm(&mut st);
+        assert_eq!(ui.pending(), None, "两人新局必须清缓冲");
+    }
+
+    // ★ ROUND_90 D9-01 P1 回归：嵌套弹窗（Game→IngameMenu→Stats→Replay）的
+    //   screen_snap 必须保留【栈底 Game】，不可被内层 begin_popup 覆写成 Stats。
+    //   否则 Replay→BACK 只回 Stats，且 cfg_snap 取历史态 → 规则开关静默回滚。
+    #[test]
+    fn nested_popup_keeps_bottom_screen_snap() {
+        let mut st = State::new();
+        let mut ui = Ui::new();
+        ui.set_screen(Screen::Game);
+        st.cfg = [1, 1, 1, 1, 1];
+        ui.begin_popup(&st); // 栈底：Game
+        assert_eq!(ui.screen_snap, Screen::Game);
+
+        // 第一层弹窗
+        ui.set_screen(Screen::IngameMenu);
+        ui.begin_popup(&st); // 嵌套：当前 IngameMenu 是 covering → 不覆写
+        assert_eq!(ui.screen_snap, Screen::Game, "嵌套不可覆写栈底原屏");
+
+        // 第二层弹窗（Stats→Replay）
+        ui.set_screen(Screen::Stats);
+        ui.begin_popup(&st);
+        assert_eq!(ui.screen_snap, Screen::Game, "深层嵌套仍须保留 Game");
+
+        // 取消回到栈底
+        st.cfg = [0, 0, 0, 0, 0]; // 内层期间"假改"
+        ui.cancel_popup(&mut st);
+        assert_eq!(ui.screen, Screen::Game, "BACK 应回栈底 Game 而非 Stats");
+        assert_eq!(st.cfg, [1, 1, 1, 1, 1], "cfg 快照未被内层历史态污染");
+    }
+
+    // ★ 2026-11-25 架构不变量回归：选中态只在 Game 屏有效，任何屏态切换都清空。
+    //   这是"翻A亮B"反复不稳的结构性根治——不再依赖散落 clear_sel()。
+    #[test]
+    fn selection_cleared_on_every_screen_transition() {
+        let mut ui = Ui::new();
+        ui.set_screen(Screen::Game);
+        assert_eq!(ui.selected(), None);
+        ui.set_selected(Some(6));
+        assert_eq!(ui.selected(), Some(6), "Game 屏可选中");
+        // 切到任何别的屏 → 自动清空
+        for s in [Screen::IngameMenu, Screen::Difficulty, Screen::NewGame, Screen::GameSet,
+                  Screen::Settings, Screen::ExitConfirm, Screen::Replay, Screen::Stats, Screen::Menu] {
+            ui.set_selected(Some(6));
+            ui.set_screen(s);
+            assert_eq!(ui.selected(), None, "切到 {:?} 选中必须清空", s);
+        }
+        // 非 Game 屏 set_selected 无效
+        ui.set_screen(Screen::Menu);
+        ui.set_selected(Some(6));
+        assert_eq!(ui.selected(), None, "非 Game 屏不可选中");
+        // 从非 Game 切回 Game 也不带旧选中
+        ui.set_screen(Screen::Game);
+        assert_eq!(ui.selected(), None);
+
+        // ★ 2026-11-25 用户实锤"我点的子没反应，另一格金黄的自己翻了"根治：
+        //   被缓冲的玩家输入（AI 回合内点击）与选中态同享"屏态切换即作废"不变量。
+        //   漏清一处 = 回主菜单再开局后，旧局的缓冲点击被当成新局的玩家动作执行。
+        ui.set_screen(Screen::Game);
+        ui.set_pending(Some(6));
+        assert_eq!(ui.pending(), Some(6), "Game 屏可登记被缓冲的点击");
+        for s in [Screen::IngameMenu, Screen::Difficulty, Screen::NewGame, Screen::GameSet,
+                  Screen::Settings, Screen::ExitConfirm, Screen::Replay, Screen::Stats, Screen::Menu] {
+            ui.set_pending(Some(6));
+            ui.set_screen(s);
+            assert_eq!(ui.pending(), None, "切到 {:?} 被缓冲输入必须清空", s);
+        }
+        // 非 Game 屏 set_pending 无效
+        ui.set_screen(Screen::Menu);
+        ui.set_pending(Some(6));
+        assert_eq!(ui.pending(), None, "非 Game 屏不可登记被缓冲输入");
+        // 从非 Game 切回 Game 也不带旧的被缓冲输入
+        ui.set_screen(Screen::Game);
+        assert_eq!(ui.pending(), None);
+        // take_pending 消费后不可重放
+        ui.set_pending(Some(9));
+        assert_eq!(ui.take_pending(), Some(9));
+        assert_eq!(ui.take_pending(), None, "被缓冲输入一次性消费");
+    }
+
+    // §10 菜单"人机对战"→难度弹窗
+    #[test]
+    fn menu_to_difficulty() {
+        let mut ui = Ui::new();
+        ui.menu_human();
+        assert_eq!(ui.screen, Screen::Difficulty);
+        assert!(ui.vs_ai);
+    }
+
+    // §10 难度选（level=1 新手 翻棋 mode）→ 开局进对局
+    #[test]
+    fn difficulty_start_game() {
+        let mut ui = Ui::new();
+        let mut st = State::new();
+        ui.menu_human();
+        ui.difficulty_select(1, MODE_FLIP, &mut st);
+        assert_eq!(ui.screen, Screen::Game);
+        assert_eq!(st.mode, MODE_FLIP, "翻棋 mode 应用");
+        assert_eq!(st.turn, SIDE_BLUE, "蓝先手");
+        assert_eq!(st.stage, crate::state::Stage::Play);
+    }
+
+    // §10 NEWGAME 取消/面板外 → 恢复切换前 mode（会话快照）
+    #[test]
+    fn newgame_outside_rollback() {
+        let mut ui = Ui::new();
+        let mut st = State::new();
+        st.mode = MODE_LAY;
+        ui.begin_popup(&st); // 快照 mode=LAY
+        st.mode = MODE_FLIP; // 弹窗内切换（未确认）
+        ui.cancel_popup(&mut st); // 面板外=取消
+        assert_eq!(st.mode, MODE_LAY, "取消恢复快照 mode");
+        assert_eq!(ui.screen, Screen::Menu);
+    }
+
+    // §10 GAMESET 取消 → 恢复原 4 开关
+    #[test]
+    fn gameset_outside_rollback() {
+        let mut ui = Ui::new();
+        let mut st = State::new();
+        st.cfg = [1, 1, 1, 1, 1];
+        ui.begin_popup(&st);
+        st.cfg = [0, 0, 1, 1, 1]; // 弹窗内改开关
+        ui.cancel_popup(&mut st);
+        assert_eq!(st.cfg, [1, 1, 1, 1, 1], "取消恢复原开关");
+    }
+
+    // §10 终局"再来一局"→ 重开（对齐 C jq_restart_game：随 mode 重载布局 + 计数归零 + 回对局）
+    #[test]
+    fn restart_after_over() {
+        let mut ui = Ui::new();
+        let mut st = State::new();
+        st.stage = crate::state::Stage::Over;
+        st.total_moves = 50;
+        ui.restart(&mut st);
+        let pieces = st.cells.iter().filter(|c| !c.is_empty()).count();
+        assert!(pieces == 50, "重开重载布局=50子（原版每方25）；旧实现清空成空棋盘是 bug");
+        assert_eq!(st.total_moves, 0, "计数归零");
+        assert_eq!(st.stage, crate::state::Stage::Play);
+        assert_eq!(ui.screen, Screen::Game);
+    }
+
+    // §10 面板外判定
+    #[test]
+    fn outside_panel_detect() {
+        let panel = Rect { x: 135, y: 445, w: 450, h: 390 };
+        assert!(!is_outside_panel(200, 500, &panel), "面板内非 outside");
+        assert!(is_outside_panel(10, 10, &panel), "面板外=outside");
+    }
+
+    // §10 难度 8 按钮命中解析（col+1=level, row=mode）
+    #[test]
+    fn difficulty_hit_parse() {
+        // ★ 原版 datah_041 真值按钮中心：i=3 = 中级区 Flip → level=2 mode=1
+        let (x0, y0, x1, y1) = DIFF_BTNS_ORIG[3];
+        let cx = (x0 + x1) / 2;
+        let cy = (y0 + y1) / 2;
+        let panel = DIFFICULTY_PANEL;
+        let got = difficulty_hit(cx, cy, &panel).unwrap();
+        assert_eq!(got, (2, 1), "中级区翻棋 → level=2 mode=1");
+    }
+}
+#[cfg(test)]
+mod difficulty_init_tests {
+    use crate::ui::*;
+    #[test]
+    fn difficulty_flip_inits_dark_board() {
+        let mut ui = Ui::new();
+        let mut st = crate::state::State::new();
+        ui.difficulty_select(2, 1, &mut st); // mode=1 暗棋
+        assert_eq!(st.mode, 1);
+        let pieces: Vec<_> = st.cells.iter().filter(|c| !c.is_empty()).collect();
+        assert!(!pieces.is_empty());
+        assert!(pieces.iter().all(|c| c.side == crate::state::SIDE_UNKNOWN), "★ ROUND_40：暗棋全 UNKNOWN（翻棋前零业务）");
+        assert!(pieces.iter().all(|c| !c.revealed), "暗棋全未翻");
+        assert_eq!(st.ai_side, crate::state::SIDE_UNKNOWN, "首翻前 ai_side=UNKNOWN");
+        // 明棋
+        let mut st2 = crate::state::State::new();
+        ui.difficulty_select(2, 0, &mut st2);
+        let pieces2: Vec<_> = st2.cells.iter().filter(|c| !c.is_empty()).collect();
+        assert!(pieces2.iter().all(|c| c.revealed), "明棋全已翻");
+    }
+}
+
+
+
+#[cfg(test)]
+mod settings_btn_tests {
+    use crate::ui::*;
+    #[test]
+    fn settings_btn_hit_grid() {
+        // ★ 原版 datah_012 真值：每个按钮中心命中正确索引（0-3开关/4确定/5取消）
+        for (i, &(x0, y0, x1, y1)) in GAMESET_BTNS_ORIG.iter().enumerate() {
+            let cx = ((x0 + x1) / 2) as f32;
+            let cy = ((y0 + y1) / 2) as f32;
+            assert_eq!(settings_btn_hit(cx, cy, true), Some(i as u8), "原版按钮{} 中心命中", i);
+        }
+        assert_eq!(settings_btn_hit(10.0, 10.0, true), None);
+        // ★ 原版 datah_001 声音设置真值：3 开关(0-2) + 确定(4) + 取消(5)，几何与 GameSet 不同
+        for (i, &(x0, y0, x1, y1)) in SETTINGS_BTNS_ORIG.iter().enumerate() {
+            let cx = ((x0 + x1) / 2) as f32;
+            let cy = ((y0 + y1) / 2) as f32;
+            let want = if i < 3 { i as u8 } else { (i + 1) as u8 };
+            assert_eq!(settings_btn_hit(cx, cy, false), Some(want), "声音设置原版按钮{} 中心命中", i);
+        }
+        // 防复发：GameSet 确定 y=793 与 Settings 确定 y=780 是不同真值，不能混用
+        assert_eq!(settings_btn_hit(255.0, 823.0, true), Some(4), "GameSet 确定 y=823");
+        assert_eq!(settings_btn_hit(255.0, 780.0, false), Some(4), "Settings 确定 y=780");
+        assert_eq!(settings_btn_hit(255.0, 823.0, false), None, "Settings 确定不在 GameSet y");
+    }
+}
+
+#[cfg(test)]
+mod exit_btn_tests {
+    use crate::ui::*;
+    #[test]
+    fn exit_btn_hit_quadrants() {
+        // ★ 原版 datah_025 真值中心：确定(255,695)=退出 / 取消(465,695)=继续
+        assert_eq!(exit_btn_hit(255.0, 695.0), Some(true), "确定=退出");
+        assert_eq!(exit_btn_hit(465.0, 695.0), Some(false), "取消=继续");
+        // 按钮外沿内仍命中（覆盖整块 rect）
+        assert_eq!(exit_btn_hit(170.0, 670.0), Some(true), "确定左上角");
+        assert_eq!(exit_btn_hit(550.0, 720.0), Some(false), "取消右下角");
+        assert_eq!(exit_btn_hit(450.0, 200.0), None, "面板外");
+        // 与 Menu/GameSet 命中同源：均为 720 基准（jni.rs 统一 ×0.8 转入）
+    }
+}
+
+#[cfg(test)]
+mod newgame_btn_tests {
+    use crate::ui::*;
+    #[test]
+    fn newgame_btn_hit_orig_truth() {
+        // ★ 原版 datah_062 真值（720 基准）：0=Ok 1=Cancel 2=Lay 3=Show
+        for (i, &(x0, y0, x1, y1)) in NEWGAME_BTNS_ORIG.iter().enumerate() {
+            let cx = ((x0 + x1) / 2) as f32;
+            let cy = ((y0 + y1) / 2) as f32;
+            assert_eq!(newgame_btn_hit(cx, cy), Some(i as u8), "原版新局按钮{} 中心命中", i);
+        }
+        // 原版 XML 防复发：Lay/Show 同列(x 355-555)上下两行(557-617 / 632-692)，非同一行
+        assert_eq!(NEWGAME_BTNS_ORIG[2].0, NEWGAME_BTNS_ORIG[3].0, "Lay/Show 同列");
+        assert!(NEWGAME_BTNS_ORIG[2].1 < NEWGAME_BTNS_ORIG[3].1, "Lay 在 Show 上方");
+        assert_eq!(newgame_btn_hit(10.0, 10.0), None, "面板外");
+    }
+}
