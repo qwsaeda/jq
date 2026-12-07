@@ -649,10 +649,16 @@ jq.setentry/OnEvent soundset 触发），渲染精确但非 ☰ 常规可达，�
 
 **设备现状（10.0.182.152:5555 MuMu x86_64）**：so `90f73f33` 装机 Success + pid 存活 +
 `jq.gpu_state=render_ok` + `jq.render_loop_hz=11` + 0 Fatal signal；但 `jq.touch_screen` 恒为 `Game`
-且 logcat **无 OnTouch 记录** → 本会话 `adb input tap` 未落到 Menu 分支（App 启动即进对局，主菜单
-不可达），故**新局弹窗的设备截图本轮未取到**。
+且 logcat **无 OnTouch 记录** → 该会话 `adb input tap` 未落到 Menu 分支（App 启动即进对局，主菜单
+不可达），故当时**新局弹窗的设备截图未取到**。
+
+**补证（2026-12-07 完成）**：按 Rust 现有 setprop 钩子范式（`menutest`/`replayuitest` 同款，
+`/data/local/tmp/jq_hook_newgame` 触发 + `jq.newgame_res` 消费标记）补 **`jq.newgame` 钩子**
+（`test_hooks.rs` ⑥b）：任意屏态强开 Screen::NewGame + `begin_popup`（BACK/取消回 screen_snap），
+语义对齐 `ui::menu_two_player()`（vs_ai=false 两人热座）。**设备实测 PASS**：
+`touch jq_hook_newgame` → `jq.newgame_res=newgame_ready` + 截图 `dev_ng_hook_crop.png`
+（新局/玩法:/布局明棋/明暗棋:/翻棋暗棋/确定/取消 各行独立无叠影）+ 取消 tap 后 pid 存活 + 0 Fatal signal。
 
 **结论**：行距修复的桌面判据（`popup_newgame_row_tests`，突变可杀伤）+ arm64 交叉编译 + 装机启动
-均已通过；设备侧弹窗视觉复验**受阻于"主菜单不可达 + jq.newgame104 钩子不存在"**，非渲染缺陷。
-补证路线：按 Rust 现有 setprop 钩子范式补 `jq.newgame`（OnCreate/OnUpdate 双路，任意屏态强开
-Screen::NewGame），一条命令即可在设备截到弹窗。
++ **设备侧弹窗视觉复验全部通过**；此前"取不到截图"是**缺测试钩子**（主菜单不可达 + 文档记载的
+`jq.newgame104` 为旧 C 版钩子、Rust 未迁移），非渲染缺陷。

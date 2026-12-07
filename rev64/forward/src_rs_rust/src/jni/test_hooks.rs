@@ -338,6 +338,21 @@ use crate::jni::inv_violation;
                 crate::log::setprop("jq.menutest_res", "menu_ready");
             });
         }
+        // ⑥b ★ 用户 2026-12-07 "新局弹窗设备截图取不到"补证钩子：jq.newgame=1 → 强开 两人新局
+        //   弹窗（Screen::NewGame，datah_062），任意屏态可用（App 启动即进对局、主菜单不可达时
+        //   设备复验的确定性入口）。语义对齐 ui::menu_two_player()（vs_ai=false 两人热座）
+        //   + replayuitest 同款 begin_popup（BACK/取消经 cancel_popup 回 screen_snap，不丢局）。
+        //   ★ 文档过期核销：AGENTS.md 记载的 jq.newgame104 / jq.login / jq.replay 是旧 C 版钩子，
+        //   Rust 重写未迁移（全仓 grep 0 命中）；本钩子是 Rust 侧唯一新局弹窗测试入口。
+        if crate::log::hook_triggered("newgame") {
+            with_lock(|st, u, _c| {
+                u.begin_popup(st);
+                u.vs_ai = false;
+                u.set_screen(ui::Screen::NewGame);
+                crate::log::setprop("jq.newgame_res", "newgame_ready");
+            });
+            crate::log::setprop("jq.newgame", "0");
+        }
         // ⑦ 终局画面钩子：jq.overtest=1 → 设 stage=Over + winner=Blue（验证终局横幅渲染）
         if crate::log::hook_triggered("overtest") {
             with_lock(|st, u, _c| {
