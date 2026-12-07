@@ -157,6 +157,8 @@ popups.rs/coord.rs 引用令牌而非魔数。**单一真值**：改令牌 = 全
 | UI_DESIGN_SDD.md 成文 | ✅ 本 SDD |
 | 设计令牌收敛（§2.1 ui/token.rs） | ✅ 已落地：`ui/token.rs`（palette/metrics 常量），popup_shell 面板三段色/边框/遮罩、popup_settings 轨道/滑块、popup_stats Info 框、popup_replay 条底全部引用令牌（删裸色魔数） |
 | 组件函数收敛（§2.2 draw_toggle/draw_slider） | ✅ 已落地：`popups.rs` `draw_toggle`（开=蓝渐变+开 / 关=灰+关，settings+gameset 共用，删两处重复分支）+ `draw_slider`（轨道+滑块，颜色走令牌）；`popup_gameset` 签名加 `cfg`，4 规则开关按 cfg 状态（**修复旧 bug：绿块 + 恒"开"不反映状态**） |
-| 判据（§3 突变可杀伤） | ✅ 已落地：`asset::tests::popup_toggle_slider_tests` 3 条（settings_toggle_shows_zh_state_not_english / slider_uses_token_colors / gameset_toggle_reflects_cfg_state）——突变恒开 → gameset 判据 FAIL（实测 [33,130,202] 蓝 vs 断言灰）实锤，还原 PASS；224 lib 测试全绿 |
+| 按钮文字行号集中表（§2.2 DLG_TEXT_ROWS） | ✅ 已落地：`ui/token.rs dlg_rows`（OK_001/CANCEL_001/OK_012/CANCEL_012/LAYOUT/FLIP/STATS_TITLE/REPLAY/DELETE/BACK/INGAME_MENU_8 单一真值）；popups.rs 全部 `dlg_label` 行号改查表，裸写行号清零（判据 `popups_no_literal_dlg_row` 防回退） |
+| 图标切片规范（§2.3） | ✅ 已落地：`ui/token.rs ingame_menu`（ICON_COLS_720/ICON_ROWS_720/ICON_DRAW_W/H/TEXT_ROWS_720/PANEL_RECT_720 集中）；popup_ingamemenu 引用，删函数内魔数 |
+| 判据（§3 突变可杀伤） | ✅ 已落地：`asset::tests` 6 条（popup_toggle_slider_tests 3 + popup_design_tokens_tests 3）——突变恒开→gameset 判据 FAIL（实测 [33,130,202] 蓝 vs 断言灰）、突变集中表值→dlg_rows_centralized_values FAIL，均实锤，还原 PASS；**227 lib 测试全绿** |
 | clippy / 交叉编译 | ✅ 0 error + aarch64 release 0 错 |
 

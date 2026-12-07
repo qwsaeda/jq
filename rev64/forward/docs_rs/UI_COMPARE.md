@@ -724,3 +724,19 @@ jq.setentry/OnEvent soundset 触发），渲染精确但非 ☰ 常规可达，�
 **视觉**：游戏设置弹窗 `crop_06_gameset.png` = 游戏设置/和棋:/大本营:/吃地雷:/吃军旗: + **4 蓝渐变开关（中文"开"，按 cfg）** + 确定/取消，对齐 datah_012 实证；声音设置 `crop_07_settings.png` 同 draw_toggle（开/开）。
 
 **诚实边界**（UI_DESIGN_SDD §4）：字体自烘焙（data_font_all.ttf，非 APK 原版）；音量滑轨 slider.cfg 未解包（自绘）；不输出"vs orig_*.png 平均差"（来源存疑）；datah_001 精确截图未取到（原版房子图标设置入口 MuMu 触摸不响应，"开/关"判定依据 datah_012 实证）。
+
+---
+
+## 36. ★ 2026-12-07 用户"继续"→ UI SDD 剩余项收口（行号集中表 + 图标切片规范）
+
+**用户指正**（续 §35）：继续把 SDD 剩余项做完。本轮落地 §2.2/§2.3 + 全 UI 收口：
+
+- **按钮文字行号集中表** `ui/token.rs dlg_rows`（§2.2 DLG_TEXT_ROWS 单一真值）：OK_001/CANCEL_001/OK_012/CANCEL_012/LAYOUT/FLIP/STATS_TITLE/REPLAY/DELETE/BACK/INGAME_MENU_8；popups.rs 全部 `dlg_label` 行号改查表，**裸写行号清零**（判据 `popups_no_literal_dlg_row` 防回退到散落状态）。
+- **☰ 菜单图标切片规范** `ui/token.rs ingame_menu`（§2.3）：ICON_COLS_720/ICON_ROWS_720/ICON_DRAW_W/H/TEXT_ROWS_720/PANEL_RECT_720 集中，popup_ingamemenu 引用，删函数内魔数。
+- **其余弹窗核对**：newgame/difficulty/exitconfirm/stats/replay 文字行号全部走集中表（几何原已 datah 真值），popups.rs 颜色魔数已基本清零（剩合理白 [255,255,255]）。
+
+**判据**（`popup_design_tokens_tests` 3 条，突变可杀伤）：集中表值==原版图集行号 / 裸写行号==0 / ☰ 图标几何自洽（列中心递增、面板覆盖、文字在图标下）。突变改集中表值 → FAIL 实锤，还原 PASS。**227 lib 测试全绿**（224+3 新）+ clippy 0 error + aarch64 release 0 错。
+
+**视觉**：☰ 菜单重渲 `crop_03_ingamemenu.png` = 8 图标（重新开始/悔棋/电脑变着/游戏规则/功能设置/战况统计/软件信息/退出程序）+ 文字，无偏移/叠影（集中表无视觉回归）。
+
+**诚实边界**（同 §34/§35）：字体自烘焙、slider.cfg 未解包、不输出 orig_*.png 平均差、datah_001 精确截图未取到。

@@ -5,6 +5,9 @@ use crate::asset::{DrawTarget, Tex, blit_9slice, base_rect, dlg_label, dlg_label
 use crate::render::coord::ViewTransform;
 use crate::ui;
 use crate::evt::EventCounter;
+// ★ UI_DESIGN_SDD §2.2/§2.3 集中表（按钮文字行号/☰图标几何单一真值）
+use crate::ui::token::dlg_rows as DLG;
+use crate::ui::token::ingame_menu as INM;
 
 /// ★ UI_DESIGN_SDD §1.3 Toggle 组件原语（单一实现，P3 组件单一实现原则）。
 ///   开 = BtnNormal 蓝渐变 + 状态字"开"（gameset 图集行 5）/ 关 = BtnGray 灰 + "关"（行 6）。
@@ -75,8 +78,8 @@ pub(crate) fn popup_gameset<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &V
             text_rows(t, Tex::GameSetText, &rows, &vt, None);
             // ★ 用户 2026-11-24：确定/取消按钮文字改用【原版共用图集】（非自烘焙）
             //   新图集行 9=确定 / 10=取消（原版行 42/43，datah_012 Ok/Cancel）
-            dlg_label(t, 9, 76, 37, 255.0, 816.0, 30.0, &vt);
-            dlg_label(t, 10, 76, 37, 465.0, 816.0, 30.0, &vt);
+            dlg_label(t, DLG::OK_012.0, DLG::OK_012.1, DLG::OK_012.2, 255.0, 816.0, 30.0, &vt);
+            dlg_label(t, DLG::CANCEL_012.0, DLG::CANCEL_012.1, DLG::CANCEL_012.2, 465.0, 816.0, 30.0, &vt);
     }
 
     /// [Settings] 弹窗覆盖层（从 build_scene 提函数，保绘制顺序，ROUND_重构）。
@@ -115,23 +118,22 @@ pub(crate) fn popup_settings<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &
                 }
             }
             // 确定/取消：原版共用图集行 3=确定 / 行 4=取消（实测 bbox 75×36 / 74×37）
-            dlg_label(t, 3, 75, 36, 255.0, 780.0, 30.0, &vt); // Ok 中心 (255,780)
-            dlg_label(t, 4, 74, 37, 465.0, 780.0, 30.0, &vt); // Cancel 中心 (465,780)
+            dlg_label(t, DLG::OK_001.0, DLG::OK_001.1, DLG::OK_001.2, 255.0, 780.0, 30.0, &vt); // Ok 中心 (255,780)
+            dlg_label(t, DLG::CANCEL_001.0, DLG::CANCEL_001.1, DLG::CANCEL_001.2, 465.0, 780.0, 30.0, &vt); // Cancel 中心 (465,780)
     }
 
     /// [IngameMenu] 弹窗覆盖层（从 build_scene 提函数，保绘制顺序，ROUND_重构）。
 pub(crate) fn popup_ingamemenu<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &ViewTransform) {
             // ★ 正向真值：UI_COMPARE §3 实测 720 基准列中心 125/289/447/606（原 900 系 156/361/559/758 ÷1.25），
             //   行中心与原版一致。统一经 vt 变换，删除私有 kx=w/900, ky=h/1600。
-            const INM_COLS_720: [f32; 4] = [124.8, 288.8, 447.2, 606.4];
-            let (dx0, dy0, dw0, dh0) = base_rect(&vt, 24.0, 424.0, 840.0/1.25, 530.0/1.25);
+            let (dx0, dy0, dw0, dh0) = base_rect(&vt, INM::PANEL_RECT_720.0, INM::PANEL_RECT_720.1, INM::PANEL_RECT_720.2, INM::PANEL_RECT_720.3);
             t.dim(dx0, dy0, dw0, dh0, 55, 255);
             if let Some(&(_, iw, ih)) = super::atlas::texture_rgba(Tex::ImenIcons) {
                 let cw = iw / 4; let ch = ih / 2;
                 for row in 0..2usize {
-                    for (col, &cx) in INM_COLS_720.iter().enumerate() {
-                        let cy = if row == 0 { 464.0 } else { 640.0 }; // 900系 580/800 ÷1.25
-                        let (dx, dy, dw, dh) = base_rect(&vt, cx - 44.0, cy, 88.0, 80.0);
+                    for (col, &cx) in INM::ICON_COLS_720.iter().enumerate() {
+                        let cy = INM::ICON_ROWS_720[row];
+                        let (dx, dy, dw, dh) = base_rect(&vt, cx - INM::ICON_DRAW_W*0.5, cy, INM::ICON_DRAW_W, INM::ICON_DRAW_H);
                         t.blit(Tex::ImenIcons, col as u32 * cw, row as u32 * ch, cw, ch, dx, dy, dw, dh,
                                [255,255,255,255]);
                     }
@@ -139,15 +141,11 @@ pub(crate) fn popup_ingamemenu<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt:
             }
             // ★ 用户 2026-11-24：☰菜单 8 项文字改用原版共用图集（新行13-20）——
             //   每项字形宽高按原版实测（菜单项有长有短：重新开始151px / 悔棋75px …）。
-            const INM_FX: [(usize, usize, usize); 8] = [
-                (13, 151, 38), (14, 75, 37), (15, 148, 37), (16, 150, 37),
-                (17, 152, 37), (18, 150, 37), (19, 150, 37), (20, 151, 37),
-            ];
             for row in 0..2usize {
-                for (col, &cx) in INM_COLS_720.iter().enumerate() {
+                for (col, &cx) in INM::ICON_COLS_720.iter().enumerate() {
                     let i = row * 4 + col;
-                    let cy = if row == 0 { 576.0 } else { 752.0 };
-                    let (atlas_row, wpx, hpx) = INM_FX[i];
+                    let cy = INM::TEXT_ROWS_720[row];
+                    let (atlas_row, wpx, hpx) = DLG::INGAME_MENU_8[i];
                     dlg_label(t, atlas_row, wpx, hpx, cx, cy, 30.4, &vt);
                 }
             }
@@ -173,8 +171,8 @@ pub(crate) fn popup_newgame<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &V
                         (6, -9999.0, -9999.0, 1.0, 1.0)]; // 哑行（行距已不依赖它，保留兼容）
             text_rows(t, Tex::NewGameText, &rows, &vt, None);
             // ★ 用户 2026-11-24：确定/取消改用原版共用图集（新行 9/10）
-            dlg_label(t, 9, 76, 37, 255.0, 741.0, 30.0, &vt);
-            dlg_label(t, 10, 76, 37, 465.0, 741.0, 30.0, &vt);
+            dlg_label(t, DLG::OK_012.0, DLG::OK_012.1, DLG::OK_012.2, 255.0, 741.0, 30.0, &vt);
+            dlg_label(t, DLG::CANCEL_012.0, DLG::CANCEL_012.1, DLG::CANCEL_012.2, 465.0, 741.0, 30.0, &vt);
     }
 
     /// [Difficulty] 弹窗覆盖层（从 build_scene 提函数，保绘制顺序，ROUND_重构）。
@@ -201,8 +199,8 @@ pub(crate) fn popup_difficulty<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt:
             for r in 0..4usize {
                 let cy = 527.0 + r as f32 * 75.0;
                 // 正向文字图集行 12=布局(原版282) / 11=翻棋(原版118)，字形宽高原版实测
-                dlg_label(t, 12, 75, 37, 350.0, cy, 30.0, &vt); // 布局
-                dlg_label(t, 11, 75, 37, 495.0, cy, 30.0, &vt); // 翻棋
+                dlg_label(t, DLG::LAYOUT.0, DLG::LAYOUT.1, DLG::LAYOUT.2, 350.0, cy, 30.0, &vt); // 布局
+                dlg_label(t, DLG::FLIP.0, DLG::FLIP.1, DLG::FLIP.2, 495.0, cy, 30.0, &vt); // 翻棋
             }
     }
 
@@ -225,8 +223,8 @@ pub(crate) fn popup_exitconfirm<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt
                             (4, -9999.0, -9999.0, 1.0, 1.0)];
                 text_rows(t, Tex::ExitText, &rows, &vt, None);
             }
-            dlg_label(t, 3, 76, 37, 255.0, 688.0, 30.0, &vt); // 确定（原版）
-            dlg_label(t, 4, 76, 37, 465.0, 688.0, 30.0, &vt); // 取消（原版）
+            dlg_label(t, DLG::OK_001.0, DLG::OK_001.1, DLG::OK_001.2, 255.0, 688.0, 30.0, &vt); // 确定（原版）
+            dlg_label(t, DLG::CANCEL_001.0, DLG::CANCEL_001.1, DLG::CANCEL_001.2, 465.0, 688.0, 30.0, &vt); // 取消（原版）
     }
 
     /// [Game] 对局 UI（☰/↩ 图标 + stats 角标，从 build_scene 提函数，保序）。
@@ -304,8 +302,8 @@ pub(crate) fn popup_stats<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &Vie
                 text_rows(t, Tex::GameInfoText, &rows, &vt, None);
             }
             // 原版字：标题'对局信息'(新行24) + 3按钮 复盘(25)/删除(26)/返回(27)
-            dlg_label(t, 24, 150, 37, 360.0, 473.0, 30.0, &vt);
-            dlg_label(t, 25, 74, 37, 230.0, 775.0, 30.0, &vt);
-            dlg_label(t, 26, 76, 37, 360.0, 775.0, 30.0, &vt);
-            dlg_label(t, 27, 74, 37, 490.0, 775.0, 30.0, &vt);
+            dlg_label(t, DLG::STATS_TITLE.0, DLG::STATS_TITLE.1, DLG::STATS_TITLE.2, 360.0, 473.0, 30.0, &vt);
+            dlg_label(t, DLG::REPLAY.0, DLG::REPLAY.1, DLG::REPLAY.2, 230.0, 775.0, 30.0, &vt);
+            dlg_label(t, DLG::DELETE.0, DLG::DELETE.1, DLG::DELETE.2, 360.0, 775.0, 30.0, &vt);
+            dlg_label(t, DLG::BACK.0, DLG::BACK.1, DLG::BACK.2, 490.0, 775.0, 30.0, &vt);
     }

@@ -1054,3 +1054,60 @@ mod popup_toggle_slider_tests {
         // 突变：popup_gameset 恒 BtnColor2 绿块 / 恒"开" → 关状态开关非灰 → FAIL（上面断言已锁）
     }
 }
+
+// ★ UI_DESIGN_SDD §2.2/§2.3 判据：按钮文字行号集中表 + ☰ 图标切片规范（突变可杀伤）。
+mod popup_design_tokens_tests {
+    #[test]
+    fn dlg_rows_centralized_values() {
+        // 集中表单一真值（= gen_forward_text_atlas.py 裁剪后新图集行，原版 dlg_batch 视觉确认）。
+        // 突变（改错行号）→ 弹窗文字取错字（叠影/错字）→ 本判据 FAIL。
+        use crate::ui::token::dlg_rows as R;
+        assert_eq!(R::OK_001, (3, 75, 36), "datah_001 确定=forward 行3");
+        assert_eq!(R::CANCEL_001, (4, 74, 37), "datah_001 取消=forward 行4");
+        assert_eq!(R::OK_012, (9, 76, 37), "datah_012/062/025 确定=forward 行9");
+        assert_eq!(R::CANCEL_012, (10, 76, 37), "datah_012/062/025 取消=forward 行10");
+        assert_eq!(R::LAYOUT, (12, 75, 37), "datah_041 布局=forward 行12");
+        assert_eq!(R::FLIP, (11, 75, 37), "datah_041 翻棋=forward 行11");
+        assert_eq!(R::STATS_TITLE, (24, 150, 37), "datah_050 标题=forward 行24");
+        assert_eq!(R::REPLAY, (25, 74, 37), "datah_050 复盘=forward 行25");
+        assert_eq!(R::DELETE, (26, 76, 37), "datah_050 删除=forward 行26");
+        assert_eq!(R::BACK, (27, 74, 37), "datah_050 返回=forward 行27");
+        assert_eq!(R::INGAME_MENU_8.len(), 8, "☰ 菜单 8 项");
+    }
+
+    #[test]
+    fn popups_no_literal_dlg_row() {
+        // UI_DESIGN_SDD §2.2：按钮文字行号必须走 DLG 集中表，禁裸写 dlg_label(t, <数字>。
+        // 突变（有人裸写行号散落）→ 本判据 FAIL（防回退到"散落魔数"状态）。
+        let src = include_str!("popups.rs");
+        let has_literal = src.lines().any(|l| {
+            let t = l.trim();
+            t.starts_with("dlg_label(t, ")
+                && t[13..].chars().next().map_or(false, |c| c.is_ascii_digit())
+        });
+        assert!(!has_literal,
+            "popups.rs 按钮文字行号必须走 DLG 集中表，禁裸写 dlg_label(t, <数字>（UI_DESIGN_SDD §2.2 防散落回退）");
+    }
+
+    #[test]
+    fn ingame_menu_icon_geometry_self_consistent() {
+        // UI_DESIGN_SDD §2.3：☰ 图标切片规范（列/行中心、尺寸、面板覆盖、文字在图标下）。
+        // 突变（改错列中心/尺寸）→ 图标偏移/出面板 → 本判据 FAIL。
+        use crate::ui::token::ingame_menu as INM;
+        // 列中心严格递增（4 列）
+        assert!(INM::ICON_COLS_720[0] < INM::ICON_COLS_720[1]
+            && INM::ICON_COLS_720[1] < INM::ICON_COLS_720[2]
+            && INM::ICON_COLS_720[2] < INM::ICON_COLS_720[3],
+            "☰ 4 列图标中心应严格递增");
+        // 面板水平覆盖全部图标（含半宽）
+        let (px, _, pw, _) = INM::PANEL_RECT_720;
+        assert!(INM::ICON_COLS_720[0] - INM::ICON_DRAW_W * 0.5 >= px - 1.0);
+        assert!(INM::ICON_COLS_720[3] + INM::ICON_DRAW_W * 0.5 <= px + pw + 1.0);
+        // 行中心递增 + 文字行在对应图标下方
+        assert!(INM::ICON_ROWS_720[0] < INM::ICON_ROWS_720[1]);
+        assert!(INM::TEXT_ROWS_720[0] > INM::ICON_ROWS_720[0]);
+        assert!(INM::TEXT_ROWS_720[1] > INM::ICON_ROWS_720[1]);
+        // 绘制尺寸正
+        assert!(INM::ICON_DRAW_W > 0.0 && INM::ICON_DRAW_H > 0.0);
+    }
+}

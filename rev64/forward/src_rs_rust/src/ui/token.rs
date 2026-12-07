@@ -58,3 +58,44 @@ pub mod metrics {
     /// 450 宽弹窗在 720 基准的水平偏移（居中）
     pub const PAD_DIALOG_X: f32 = 135.0;
 }
+
+// ---- UI_DESIGN_SDD §2.2 弹窗按钮文字行号集中表（弹窗族 → 原版图集 row/w/h）----
+// 单一真值：各弹窗按钮文字查本表，不散落 row 魔数（旧 popups.rs 各函数裸写 9/10/3/4/24…）。
+// 行号 = gen_forward_text_atlas.py 裁剪后新图集行（原版 dlg_batch_text 视觉确认行号）。
+pub mod dlg_rows {
+    /// datah_001 声音设置族：确定/取消（forward 行 3/4，原版 dlg_batch 行 5/6）
+    pub const OK_001: (usize, usize, usize) = (3, 75, 36);
+    pub const CANCEL_001: (usize, usize, usize) = (4, 74, 37);
+    /// datah_012/062/025 族：确定/取消（forward 行 9/10，原版 dlg_batch 行 42/43）
+    pub const OK_012: (usize, usize, usize) = (9, 76, 37);
+    pub const CANCEL_012: (usize, usize, usize) = (10, 76, 37);
+    /// datah_041 难度：布局/翻棋（forward 行 12/11，原版 282/118）
+    pub const LAYOUT: (usize, usize, usize) = (12, 75, 37);
+    pub const FLIP: (usize, usize, usize) = (11, 75, 37);
+    /// datah_050 对局信息：标题/复盘/删除/返回（forward 行 24/25/26/27）
+    pub const STATS_TITLE: (usize, usize, usize) = (24, 150, 37);
+    pub const REPLAY: (usize, usize, usize) = (25, 74, 37);
+    pub const DELETE: (usize, usize, usize) = (26, 76, 37);
+    pub const BACK: (usize, usize, usize) = (27, 74, 37);
+    /// ☰ 菜单 8 项（forward 行 13-20）：重新开始/悔棋/电脑变着/游戏规则/功能设置/战况统计/软件信息/退出程序
+    pub const INGAME_MENU_8: [(usize, usize, usize); 8] = [
+        (13, 151, 38), (14, 75, 37), (15, 148, 37), (16, 150, 37),
+        (17, 152, 37), (18, 150, 37), (19, 150, 37), (20, 151, 37),
+    ];
+}
+
+// ---- UI_DESIGN_SDD §2.3 ☰ 菜单图标切片规范（渲染与触摸同源单一真值）----
+// 列/行中心、绘制尺寸、面板、文字行中心（720 基准，UI_COMPARE §3 实测 ÷1.25）。
+pub mod ingame_menu {
+    /// 4 列图标中心 x（720 基准，原 900 系 156/361/559/758 ÷1.25）
+    pub const ICON_COLS_720: [f32; 4] = [124.8, 288.8, 447.2, 606.4];
+    /// 2 行图标中心 y（上排 464 / 下排 640）
+    pub const ICON_ROWS_720: [f32; 2] = [464.0, 640.0];
+    /// 图标绘制尺寸（720 基准）
+    pub const ICON_DRAW_W: f32 = 88.0;
+    pub const ICON_DRAW_H: f32 = 80.0;
+    /// 文字行中心 y（图标下方：上排 576 / 下排 752）
+    pub const TEXT_ROWS_720: [f32; 2] = [576.0, 752.0];
+    /// 半透明面板（24,424,672,424；原 900 系 840×530 ÷1.25）
+    pub const PANEL_RECT_720: (f32, f32, f32, f32) = (24.0, 424.0, 840.0 / 1.25, 530.0 / 1.25);
+}
