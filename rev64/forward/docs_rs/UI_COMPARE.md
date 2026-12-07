@@ -755,7 +755,7 @@ jq.setentry/OnEvent soundset 触发），渲染精确但非 ☰ 常规可达，�
 - **判据 +2 突变可杀伤**：`settings_cancel_is_blue_not_gray`/`gameset_cancel_is_blue_not_gray`（突变改回 BtnGray → FAIL 实测 [170,170,170] 灰，还原 PASS）。**229 lib 测试全绿** + clippy 0 error + aarch64 release 0 错。
 - **视觉**：`crop_07_settings` = 声音设置（确定+取消**双蓝**、滑轨蓝渐变、白标签）+ `crop_06_gameset`（4 开关蓝渐变+取消蓝）——对齐 datah_012 实证。
 
-**诚实边界**：`icon_config.png` 与 `slider.cfg` **spak_res 无该资源**（XML 引用但 pak 内未解出）→ **icon 无法画（缺）**、滑轨正向自绘（已做成贴合原版光泽风的蓝渐变，**非原版位图**）；datah_001 原版精确截图仍不可得（原版房子图标 MuMu 触摸不响应，皮肤判定依据 datah_012 实证 + datah_001 XML 真值）。
+**诚实边界**：`icon_config.png` **全部 44 处控件 rect 宽高全 0**（`datah_001 rect="5,4,0,0"`）→ 原版引擎不渲染 → 正向不画=与原版一致（非"资源缺失"，UI_SOURCE_TRACE §4.1 已溯源）；滑轨已升级为**原版真纹理**（datah_241/242/244，非自绘）；datah_001 原版精确截图仍不可得（原版房子图标 MuMu 触摸不响应，皮肤判定依据 datah_012 实证 + datah_001 XML 真值）。
 
 ---
 
@@ -770,7 +770,7 @@ jq.setentry/OnEvent soundset 触发），渲染精确但非 ☰ 常规可达，�
 
 **视觉**：声音设置滑轨 = **原版蓝胶囊轨道 + 白圆滑块**（`crop_07_settings_v3.png`），不再是自绘灰条。
 
-**诚实边界**（UI_SOURCE_TRACE §4）：`icon_config.png`（弹窗左上角图标）spak_res 无资源 + datah/datax 图标集逐一目视无齿轮图标→**无法画**；Info 框数字 7 段自绘（原版系统字体不可得）；弹窗面板米色渐变自绘（色值采样原版 (207,180,133)）；字体自烘焙（data_font_all.ttf 非 APK 内）。
+**诚实边界**（UI_SOURCE_TRACE §4）：`icon_config.png` 控件 rect 全 **0×0** → 原版引擎**不渲染**（已溯源，非"资源缺失"）；Info 7 段数字 / 弹窗面板米色渐变 / 字体自烘焙 → **已按用户 2026-12-07"你自己画的UI全删除"指令移除**（无原版出处，UI_SOURCE_TRACE §4.2-4.6），保留全部有出处位图皮肤。
 
 ---
 
@@ -798,4 +798,6 @@ jq.setentry/OnEvent soundset 触发），渲染精确但非 ☰ 常规可达，�
 
 **门禁**：`ui_source_check.py` 新增 Check F（popups.rs/mod.rs 静态禁自绘绘制入口与自绘令牌回流）+ Check G（矩阵 §4 必须登记 4 类已删元素）；突变全 FAIL 实测。
 
-**结果**：231 lib 测试全绿（227 存量 + 4 新增）+ clippy 0 error + aarch64 release 0 错。
+**★ 2026-12-08 icon_config 决定性溯源 + 连锁回归修复**：`icon_config.png`（弹窗左上角小图标）全部 **44 处**控件 `rect` 宽高全 **0**（`datah_001 rect="5,4,0,0"`）→ 原版引擎**不渲染** → 正向不画 = 与原版一致（**非"资源缺失"**，UI_SOURCE_TRACE §4.1 已溯源；`ui_source_check` 新增 **Check H** 机读断言，突变某处非 0→FAIL）。UI 删除连锁回归 8 处全修（popups.rs 空实现 / G1 61 未用 import+clippy 39 警 / geometry_const+ui_color+ui_offline+ui_control_audit+fx_clear_gate_check 五脚本过期路径与判据），**G0–G7 全流程 PASS**。
+
+**结果**：299 lib 测试全绿 + clippy `--all-targets -D warnings` 0 警 + aarch64 release 0 警 + 14 JNI 符号。

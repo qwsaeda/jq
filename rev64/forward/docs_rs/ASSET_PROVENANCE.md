@@ -37,11 +37,11 @@ python3 -c "from PIL import Image,ImageChops; a=Image.open('rev64/forward/src_rs
 | `btn_pressed.png` (24×64) | `datah_208_8c0c41cb…bin` | 按下态 9-patch（稍亮蓝）| C 同处；datah_208 |
 | `btn_gray.png` (24×64) | `datah_209_42d62578…bin` | 取消按钮 9-patch 灰渐变 | datah_209；解码图灰色 |
 | `btn_color2.png` (244×61) | `spak_res/btn_color2.png`（datax_195）| 开关绿块（第3块 61×61）| C render.c:854-860 实锤 4 块渐变圆角橙/紫/绿/蓝 |
-| `popup_panel.png` (320×80) | `spak_res/popup.png` | 暂未用于面板（该图实为 4 色按钮条，非面板皮肤）| 审计：原版 dlg.png 面板位图从未定位，面板暂保留程序化米色渐变 fallback |
+| `popup_panel.png` (320×80) | `spak_res/popup.png` | 暂未用于面板（该图实为 4 色按钮条，非面板皮肤）| 审计：原版 dlg.png 面板位图从未定位；面板米色渐变**已按用户 2026-12-07 指令删除**（UI_SOURCE_TRACE §4.5，非 fallback） |
 
 实现：`asset.rs::blit_9slice()` 通用九宫格（边距 8/16/8/16），Difficulty 8 按钮 + GameSet/Settings/NewGame/Exit/Stats 按钮全部换成原版皮肤。棋子尺寸改用原版真值 `格宽×0.59 / 格高×0.82`（C render.c:10535，旧 0.92 自创大 13%）。
 
-**诚实边界**：弹窗面板皮肤（原版 dlg.png）仍未定位，保留自绘米色渐变 fallback；所有文字图集仍为 PIL 用原版字体自烘焙（原版 32 个 text_atlas 存在但未逐字替换）；终局横幅/复盘条颜色无原版截图证据自绘。这些是本轮未覆盖的"皮肤自创"残留，不包装成已对齐。
+**诚实边界**：弹窗面板皮肤（原版 dlg.png）仍未定位——面板米色渐变**已按用户 2026-12-07 指令删除**（无原版位图出处，UI_SOURCE_TRACE §4.5，非"保留自绘 fallback"）；所有自烘焙文字图集**已删除**（原版 32 个 text_atlas 存在但字形未逐字替换，无原版位图出处→整体移除）。**保留全部有原版出处的位图皮肤**（按钮 datah_207/209/208、开关 btn.cfg、滑轨 datah_241/242/244、☰ 图标）。这些"无出处自绘"已全部清理，不包装成已对齐。
 
 ## ★ 弹窗皮肤"无法对齐"死结（2026-11-23 第四次用户指正后彻底厘清）
 **结论**：UI 的**几何**（按钮 rect / 棋盘格 / 棋子中心 / ☰↩位置）有 datah_*.bin XML + orig_*.png 真机截图支撑，是真对齐的（对局画面 vs orig_game_real.png 平均差 9.5）。

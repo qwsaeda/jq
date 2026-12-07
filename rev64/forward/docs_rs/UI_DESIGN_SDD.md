@@ -84,7 +84,7 @@
 
 | 组件 | 规范（设计决定） | 实现入口 | 状态 |
 |---|---|---|---|
-| **Dialog 弹窗面板** | `popup_shell`：①全屏模态遮罩 dim 65% ②米色渐变三段（15/70/15%）③深色边框 2px。几何经 vt 统一变换。 | `asset::popup_shell` | ✅ 已有，★ 本 SDD 把三段色/边框收敛到 Palette 令牌 |
+| **Dialog 弹窗面板** | `popup_shell`：①全屏模态遮罩（alpha 0.35）②米色渐变三段+深色边框**已按用户 2026-12-07 指令删除**（UI_SOURCE_TRACE §4.5，防回流 `popup_shell_draws_no_beige_panel`）。几何经 vt 统一变换。 | `asset::popup_shell` | ✅ 已有，★ 渐变/边框已移除 |
 | **Button 按钮** | 9-patch 皮肤（BtnNormal 蓝渐变 / BtnGray 灰 / BtnColor2 绿块），边距 8/16/8/16；文字用原版图集 `dlg_label` 居中。**语义：正常=蓝、取消/关闭=灰、开关=状态色**。 | `blit_9slice` + `dlg_label` | ✅ 已有，★ 语义三态集中声明（§2.2） |
 | **Toggle 开关** | 皮肤 开=BtnNormal 蓝 / 关=BtnGray 灰（状态可视）；状态字"开/关"（gameset 行5/6，data_font_all.ttf）居中，target_h=TOGGLE_TEXT_H(22)。**不画英文控件名**（datah_012 实证）。 | `popup_settings`/`popup_gameset` 开/关分支 | ✅ 已修（d7378546），★ 收敛到 `draw_toggle` 组件函数 |
 | **Slider 滑轨** | 轨道 TRACK_GRAY + 滑块 KNOB_LIGHT（上沿 KNOB_EDGE 高光）；滑块 x 按 volume 定位；无文字（原版 Slider 无 text）。 | `popup_settings` Volume 分支 | ⚠ 已有，★ 收敛到 `draw_slider` + Palette 令牌；slider.cfg 未解包（§4） |
@@ -160,7 +160,8 @@ popups.rs/coord.rs 引用令牌而非魔数。**单一真值**：改令牌 = 全
 | 按钮文字行号集中表（§2.2 DLG_TEXT_ROWS） | ✅ 已落地：`ui/token.rs dlg_rows`（OK_001/CANCEL_001/OK_012/CANCEL_012/LAYOUT/FLIP/STATS_TITLE/REPLAY/DELETE/BACK/INGAME_MENU_8 单一真值）；popups.rs 全部 `dlg_label` 行号改查表，裸写行号清零（判据 `popups_no_literal_dlg_row` 防回退） |
 | 图标切片规范（§2.3） | ✅ 已落地：`ui/token.rs ingame_menu`（ICON_COLS_720/ICON_ROWS_720/ICON_DRAW_W/H/TEXT_ROWS_720/PANEL_RECT_720 集中）；popup_ingamemenu 引用，删函数内魔数 |
 | 判据（§3 突变可杀伤） | ✅ 已落地：`asset::tests` 6 条（popup_toggle_slider_tests 3 + popup_design_tokens_tests 3）——突变恒开→gameset 判据 FAIL（实测 [33,130,202] 蓝 vs 断言灰）、突变集中表值→dlg_rows_centralized_values FAIL，均实锤，还原 PASS；**227 lib 测试全绿** |
-| ★ 2026-12-07 用户"声音设置UI是傻逼你自己画的"→ 原版皮肤实证修正 | ✅ 已落地：datah_001/datah_012 XML 一手真值核验几何全对（GAMESET_BTNS_ORIG/SETTINGS_BTNS_ORIG = XML rect 换算一致）；实锤视觉 3 处错→修：①**取消按钮灰色→蓝渐变**（原版 datah_012 实证采样 (69,161,230) 确定+取消**双蓝**）②**滑轨→原版真纹理**（slider.cfg datah_240/243 9patch 内边距 + 纹理 datah_241/242/244 蓝/灰胶囊+白圆，取代自绘灰条）③标签/面板/开关皮肤确认已对。判据 +2（取消双蓝突变→FAIL）+ 滑轨判据改查原版纹理像素（突变→FAIL）；**229 lib 测试全绿**。诚实边界：icon_config.png 资源不可得→icon 无法画；datah_001 原版截图不可得（房子图标触摸不响应） |
+| ★ 2026-12-07 用户"声音设置UI是傻逼你自己画的"→ 原版皮肤实证修正 | ✅ 已落地：datah_001/datah_012 XML 一手真值核验几何全对（GAMESET_BTNS_ORIG/SETTINGS_BTNS_ORIG = XML rect 换算一致）；实锤视觉 3 处错→修：①**取消按钮灰色→蓝渐变**（原版 datah_012 实证采样 (69,161,230) 确定+取消**双蓝**）②**滑轨→原版真纹理**（slider.cfg datah_240/243 9patch 内边距 + 纹理 datah_241/242/244 蓝/灰胶囊+白圆，取代自绘灰条）③标签/面板/开关皮肤确认已对。判据 +2（取消双蓝突变→FAIL）+ 滑轨判据改查原版纹理像素（突变→FAIL）；**229 lib 测试全绿**。诚实边界：icon_config.png 控件 rect 全 0×0→原版引擎不渲染（**已溯源**，非"资源缺失"）；datah_001 原版截图不可得（房子图标触摸不响应） |
 | ★ 2026-12-07 用户"所有的UI都要有出处和证明"→ UI 出处溯源矩阵 | ✅ 已落地：**UI_SOURCE_TRACE.md**（溯源矩阵：每屏每组件 → 出处 S1-S5 → 证明 P1-P5）；滑轨从诚实边界升级为**有出处**（原版纹理）；判据 8 条突变可杀伤；229 全绿 + clippy 0 + 交叉编译 0 错 |
 | ★ 2026-12-07 用户"你自己画的UI全删除"→ 4 类无出处自绘元素全移除 | ✅ 已落地：删除弹窗面板米色渐变（popup_shell 渐变三段+边框，保留模态遮罩）/ Info 7 段数字（draw_number+SEG_DIGITS 函数移除）/ 复盘回放控制条（popup_replay 清空）/ 全部文字字形（dlg_label/dlg_label_tex/text_rows 函数移除，popups.rs 文字调用清零）/ ☰ 深色面板底。**保留全部有原版出处的位图皮肤**（按钮 datah_207/209/208、开关 btn.cfg、滑轨 datah_241/242/244、☰ 图标）；编译期强制（函数本体已删）+ 4 条防回流判据 + ui_source_check Check F/G；231 全绿 + clippy 0 + 交叉编译 0 错 |
+| ★ 2026-12-08 UI 删除连锁回归修复 + icon_config 决定性溯源 | ✅ 已闭环：G0-G7 全流程 PASS。修复 8 处（popups.rs 空实现 `let _ = stats;` / G1 cargo fix 61 未用 import + clippy 39 警（含测试目标 17）/ geometry_const+ui_color+ui_offline+ui_control_audit+fx_clear_gate_check 五脚本过期路径与判据 / icon_config 溯源）；**299 lib 测试全绿** + clippy --all-targets -D warnings 0 警 + android 0 警 + 14 符号。icon_config：全部 44 处控件 rect 宽高全 0→原版不渲染（非缺失）；ui_source_check 新增 Check H 机读断言 |
 
