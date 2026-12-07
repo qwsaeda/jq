@@ -635,3 +635,24 @@ jq.setentry/OnEvent soundset 触发），渲染精确但非 ☰ 常规可达，�
 （450×335，新手区/中级区/高级区/好友区 × 布局/翻棋 = 8 按钮，UI_COMPARE §11 已对齐 Δ≤2px）；
 `datah_062` 才是两人新局（玩法/明暗棋+确定/取消），`datah_104`/`datah_061` 是含"电脑水平"的新局完整版。
 → 本轮实锤的是**正向渲染缺陷**（文字叠影），非"原版没有该 UI"；难度弹窗本身在原版有据。
+
+### 33.1 ★ 2026-12-07 设备侧复核结论（诚实边界，不谎报"已装机验证"）
+
+**实锤三点**（源码 + 设备，grep 可复现）：
+1. **菜单按钮几何一致**：`MENU_BTN_TWOPLAYER` (202,982)-(516,1058) 与 `MENU_BTNS[1]` 绘制 rect
+   `asset/mod.rs:29` 同源，`menu_btns_match_touch_hit` 判据锁定 Δ≤1px；OnTouch 坐标换算
+   `base = view × VIRTUAL_720(0.8)`，设备 900×1600 两人按钮 = (449,1275)，命中区与绘制同源。
+2. **新局弹窗唯一入口 = 主菜单"两人"按钮**：全仓 grep，`set_screen(Screen::NewGame)` 仅
+   `ui::menu_two_player()` 一处（人机走 `Screen::Difficulty` = datah_041）。
+3. **文档过期实锤**：AGENTS.md 记载的 `setprop jq.newgame104` 测试钩子**在 src_rs_rust 中不存在**
+   （全仓 grep 0 命中）——旧 C 版钩子，Rust 重写未迁移。`jq.replay`/`jq.login` 同理。
+
+**设备现状（10.0.182.152:5555 MuMu x86_64）**：so `90f73f33` 装机 Success + pid 存活 +
+`jq.gpu_state=render_ok` + `jq.render_loop_hz=11` + 0 Fatal signal；但 `jq.touch_screen` 恒为 `Game`
+且 logcat **无 OnTouch 记录** → 本会话 `adb input tap` 未落到 Menu 分支（App 启动即进对局，主菜单
+不可达），故**新局弹窗的设备截图本轮未取到**。
+
+**结论**：行距修复的桌面判据（`popup_newgame_row_tests`，突变可杀伤）+ arm64 交叉编译 + 装机启动
+均已通过；设备侧弹窗视觉复验**受阻于"主菜单不可达 + jq.newgame104 钩子不存在"**，非渲染缺陷。
+补证路线：按 Rust 现有 setprop 钩子范式补 `jq.newgame`（OnCreate/OnUpdate 双路，任意屏态强开
+Screen::NewGame），一条命令即可在设备截到弹窗。
