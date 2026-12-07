@@ -31,6 +31,8 @@ fn ai_due_reached(now: u64, due: u64) -> bool {
 #[cfg(target_os = "android")]
 mod android_impl;
 #[cfg(target_os = "android")]
+mod test_hooks; // 设备测试钩子域（从 android_impl.rs 拆出）
+#[cfg(target_os = "android")]
 use android_impl::*; // re-export android_impl 内部项（JNI 导出等，桌面不编译）
 
 /// ★ ROUND_99 D5-01：棋子守恒看门狗的【纯判定】（提到 crate 根，桌面可测）。
@@ -72,7 +74,7 @@ pub use android_impl::board_snapshot;
 pub fn board_snapshot() -> Option<()> { None }
 
 #[cfg(target_os = "android")]
-pub use android_impl::run_test_hooks;
+pub(crate) use test_hooks::run_test_hooks;
 #[cfg(not(target_os = "android"))]
 pub fn run_test_hooks(_env: *mut ()) {}
 
