@@ -1,9 +1,6 @@
-//! fuzztest — Rust 正向逻辑层渗透测试（对齐 fuzz_probe 4 变异器理念，无蓝牙）
-//! 纯逻辑层随机变异 0 崩溃 + 状态域不变量 + 可复现性。
-//! ★ 与 C fuzz_probe（src_rs）物理隔离：这是 Rust 版 src_rs_rust 的渗透判据。
-
-#[cfg(test)]
-mod tests {
+//! fuzztest::tests — 测试（从 fuzztest.rs 拆出，ROUND_重构）。
+//! #[cfg(test)] 门控，仅测试目标编译。
+//! use crate::fuzztest::* 全路径（tests.rs 顶层 super=crate 根）。
     use crate::state::{Side, State, Stage, Winner, SIDE_BLUE, SIDE_RED, Rank};
     use crate::{ai, rules};
 
@@ -156,4 +153,3 @@ mod tests {
         assert_eq!(neg.pieces_left, [0, 0]);
         assert_eq!(neg.mines_cleared, [0, 0]);
     }
-}

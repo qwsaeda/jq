@@ -13,7 +13,7 @@
 //! 关键：EV_MINE(5) 名级 = "Junqi.Move"（与 EV_MOVE(0) 同名不同码）；
 //! EV_FLIP(6) 名级 = "Junqi.Flip"。分发成功 ≠ 业务实现（部分事件为分发桩）。
 
-use crate::state::Ev;
+pub(crate) use crate::state::Ev;
 
 /// 7 事件名级映射（规格 §11，对齐 C ev7_name[7]）
 /// 索引 = 事件码值 0-6
@@ -89,50 +89,6 @@ impl EventCounter {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    // §11 事件名级映射（EV_MINE 名级=Junqi.Move 与 EV_MOVE 同名）
-    #[test]
-    fn ev_name_mapping() {
-        assert_eq!(ev_name(Ev::Move), "Junqi.Move");
-        assert_eq!(ev_name(Ev::Eat), "Junqi.Eat");
-        assert_eq!(ev_name(Ev::Bomb), "Junqi.Bomb");
-        assert_eq!(ev_name(Ev::Flag), "Junqi.Flag");
-        assert_eq!(ev_name(Ev::Dead), "Junqi.Dead");
-        assert_eq!(ev_name(Ev::Mine), "Junqi.Move", "EV_MINE 名级=Junqi.Move（与 MOVE 同名）");
-        assert_eq!(ev_name(Ev::Flip), "Junqi.Flip");
-    }
-
-    // §11 事件码值
-    #[test]
-    fn ev_code_values() {
-        assert_eq!(Ev::Move.as_u8(), 0);
-        assert_eq!(Ev::Eat.as_u8(), 1);
-        assert_eq!(Ev::Bomb.as_u8(), 2);
-        assert_eq!(Ev::Flag.as_u8(), 3);
-        assert_eq!(Ev::Dead.as_u8(), 4);
-        assert_eq!(Ev::Mine.as_u8(), 5);
-        assert_eq!(Ev::Flip.as_u8(), 6);
-        assert_eq!(Ev::from_u8(5), Some(Ev::Mine));
-        assert_eq!(Ev::from_u8(7), None, "越界返 None");
-    }
-
-    // §11 统计器（码分流 + 总数）
-    #[test]
-    fn counter_by_code() {
-        let mut c = EventCounter::new();
-        c.record(Ev::Move);
-        c.record(Ev::Move);
-        c.record(Ev::Mine); // 挖雷（码 5，名 Junqi.Move 但码独立）
-        c.record(Ev::Eat);
-        assert_eq!(c.count(Ev::Move), 2, "EV_MOVE 计数 2");
-        assert_eq!(c.count(Ev::Mine), 1, "EV_MINE 计数 1（与 MOVE 码分流）");
-        assert_eq!(c.count(Ev::Eat), 1);
-        assert_eq!(c.total, 4, "总数 4");
-    }
-}
 
 /// ★ 原版 73 事件名表（业务真值，逐名对齐 C jq_event_names_73.c / 原版 .rodata）
 /// 索引 = 73 名表索引（注意：与 7 码域 EV_* 的码值不同层）
@@ -216,30 +172,6 @@ pub const JQ_EVENT_NAMES_73: [&str; 73] = [
 pub fn name_to_73_index(name: &str) -> Option<usize> {
     JQ_EVENT_NAMES_73.iter().position(|&n| n == name)
 }
-#[cfg(test)]
-mod names_73_tests {
-    use super::*;
-    #[test]
-    fn names_73_count_and_key() {
-        assert_eq!(JQ_EVENT_NAMES_73.len(), 73, "原版 73 名表完整");
-        assert_eq!(JQ_EVENT_NAMES_73[0], "Junqi.Move");
-        assert_eq!(JQ_EVENT_NAMES_73[5], "Junqi.Flip");
-        // ★ P2-03（P2，2026-12-03）：主事件链逐名断言（旧只抽查 [0]/[5]，未逐一断
-        //   Eat/Bomb/Flag/Dead 的 name_to_73_index 命中——73 表 [0..5] 六主名须全命中）。
-        for (name, idx) in [
-            ("Junqi.Move", 0),
-            ("Junqi.Eat", 1),
-            ("Junqi.Bomb", 2),
-            ("Junqi.Flag", 3),
-            ("Junqi.Dead", 4),
-            ("Junqi.Flip", 5),
-        ] {
-            assert_eq!(name_to_73_index(name), Some(idx), "73 名表主事件 {} 应命中索引 {}", name, idx);
-        }
-        assert_eq!(name_to_73_index("Junqi.BlueWin"), Some(9));
-        assert_eq!(name_to_73_index("Junqi.NotExist"), None);
-    }
-}
 
 /// ★ 原版事件名→音效 WAV 映射（业务真值，对齐 C evt55_sfx.c jq_evt55_sfx_for_name）
 /// 7 码事件 → WAV 名；未知/空 → "move"（原版默认）
@@ -255,10 +187,23 @@ pub fn sfx_for_code(code: Ev) -> &'static str {
     }
 }
 
-/// 原版事件名字符串→WAV 名（73 名表映射，终局类归并）
-///
-/// ★ ROUND_97 D5-01 P1 补齐：原实现只覆盖 9 个游戏事件名，漏 3 个原版真值名
-///   ——`Junqi.Start`（开局音）/ `Junqi.Select`（选子音）与 UI 音 `close`/`pop`。
+/// ★ F-05：73 名表中的主事件名 → 7 码 Ev（名级接口，供 OnEvent 接线时计入 EventCounter）。
+///   ★ P2-06 更正（2026-12-03）：**接口就绪、消费端未接线**——OnEvent 导出 smali 声明但
+///   未主动调用（jni.rs:1329 自述 + App.smali invoke-static 计数=0），本函数为名级可消费接口，
+///   不声称"已有生产消费者"。
+///   EV_MINE 无独立名（名级=Junqi.Move），归 EV_MOVE 码；终局/登录/联机等非主事件名返回 None。
+pub fn code_for_event_name(name: &str) -> Option<Ev> {
+    match name {
+        "Junqi.Move" => Some(Ev::Move),
+        "Junqi.Eat" => Some(Ev::Eat),
+        "Junqi.Bomb" => Some(Ev::Bomb),
+        "Junqi.Flag" => Some(Ev::Flag),
+        "Junqi.Dead" => Some(Ev::Dead),
+        "Junqi.Flip" => Some(Ev::Flip),
+        _ => None,
+    }
+}
+
 ///   原版 data/config/sound.xml：Junqi SoundSet 12 项（start/flip/select/move/eat/
 ///   flag/dead/bomb/win/lose/draw/over）+ Ui SoundSet 3 项（Click 资源缺失→pop 替代/
 ///   close/pop）。assets/wav 已内嵌 14 WAV（data_junqi_start / data_junqi_select /
@@ -284,52 +229,5 @@ pub fn sfx_for_name(name: &str) -> &'static str {
     }
 }
 
-/// ★ F-05：73 名表中的主事件名 → 7 码 Ev（名级接口，供 OnEvent 接线时计入 EventCounter）。
-///   ★ P2-06 更正（2026-12-03）：**接口就绪、消费端未接线**——OnEvent 导出 smali 声明但
-///   未主动调用（jni.rs:1329 自述 + App.smali invoke-static 计数=0），本函数为名级可消费接口，
-///   不声称"已有生产消费者"。
-///   EV_MINE 无独立名（名级=Junqi.Move），归 EV_MOVE 码；终局/登录/联机等非主事件名返回 None。
-pub fn code_for_event_name(name: &str) -> Option<Ev> {
-    match name {
-        "Junqi.Move" => Some(Ev::Move),
-        "Junqi.Eat" => Some(Ev::Eat),
-        "Junqi.Bomb" => Some(Ev::Bomb),
-        "Junqi.Flag" => Some(Ev::Flag),
-        "Junqi.Dead" => Some(Ev::Dead),
-        "Junqi.Flip" => Some(Ev::Flip),
-        _ => None,
-    }
-}
-
-
 #[cfg(test)]
-mod sfx_tests {
-    use super::*;
-    #[test]
-    fn sfx_mapping_matches_original() {
-        assert_eq!(sfx_for_code(Ev::Move), "move");
-        assert_eq!(sfx_for_code(Ev::Eat), "eat");
-        assert_eq!(sfx_for_code(Ev::Bomb), "bomb");
-        assert_eq!(sfx_for_code(Ev::Mine), "move"); // 挖雷同 move
-        assert_eq!(sfx_for_name("Junqi.BlueWin"), "win");
-        assert_eq!(sfx_for_name("Junqi.Draw"), "draw");
-        assert_eq!(sfx_for_name("Junqi.Unknown"), "move"); // 默认
-    }
-
-    /// ★ F-05：名级事件生产链（名→73 表→7 码→音效）可消费，且与码级链逐码一致。
-    #[test]
-    fn event_name_dispatch_chain() {
-        // 73 表命中（OnEvent 用它写 jq.on_event 属性，证明名级表有生产消费者）
-        assert!(name_to_73_index("Junqi.Move").is_some());
-        assert!(name_to_73_index("Junqi.BlueWin").is_some());
-        assert!(name_to_73_index("Junqi.NotExist").is_none());
-        // 名 → 7 码（主事件命中，终局类无 7 码）
-        assert_eq!(code_for_event_name("Junqi.Move"), Some(Ev::Move));
-        assert_eq!(code_for_event_name("Junqi.Flip"), Some(Ev::Flip));
-        assert_eq!(code_for_event_name("Junqi.BlueWin"), None);
-        // 码级 sfx_for_code 与名级 sfx_for_name(ev_name) 对 7 码全等（防两链静默分叉）
-        for c in [Ev::Move, Ev::Eat, Ev::Bomb, Ev::Flag, Ev::Dead, Ev::Mine, Ev::Flip] {
-            assert_eq!(sfx_for_code(c), sfx_for_name(ev_name(c)), "码/名音效链对齐 {:?}", c);
-        }
-    }
-}
+mod tests;
