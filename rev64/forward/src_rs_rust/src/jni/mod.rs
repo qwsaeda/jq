@@ -31,6 +31,8 @@ fn ai_due_reached(now: u64, due: u64) -> bool {
 #[cfg(target_os = "android")]
 mod android_impl;
 #[cfg(target_os = "android")]
+mod helpers; // JNI 辅助域
+#[cfg(target_os = "android")]
 mod gameplay; // AI 应着 + 玩家触摸分发域
 #[cfg(target_os = "android")]
 mod state_impl; // 全局锁/状态域
@@ -85,12 +87,12 @@ pub(crate) use test_hooks::run_test_hooks;
 pub fn run_test_hooks(_env: *mut ()) {}
 
 #[cfg(target_os = "android")]
-pub(crate) use android_impl::render_size;
+pub(crate) use helpers::render_size;
 #[cfg(not(target_os = "android"))]
 #[allow(dead_code)] // 仅 android 渲染线程消费；桌面保留签名供静态门禁
 pub(crate) fn render_size() -> (u32, u32) { (900, 1600) }
 #[cfg(target_os = "android")]
-pub(crate) use android_impl::set_render_size;
+pub(crate) use helpers::set_render_size;
 #[cfg(not(target_os = "android"))]
 #[allow(dead_code)]
 pub(crate) fn set_render_size(_w: u32, _h: u32) {}
