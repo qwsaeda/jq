@@ -353,6 +353,18 @@ use crate::jni::inv_violation;
             });
             crate::log::setprop("jq.newgame", "0");
         }
+        // ⑥c ★ 用户 2026-12-07 "声音设置UI到现在都没有改"补证钩子：jq.settings=1 → 强开
+        //   声音设置弹窗（Screen::Settings，datah_001），任意屏态可用——设备 ☰→功能设置 路径
+        //   在 MuMu 转译下触摸 flaky（tap ☰ 不弹菜单），钩子是设备复验声音设置 UI 的确定性入口。
+        //   语义 = ☰"功能设置"入口（begin_popup + set_screen(Settings)），同 newgame 范式。
+        if crate::log::hook_triggered("settings") {
+            with_lock(|st, u, _c| {
+                u.begin_popup(st);
+                u.set_screen(ui::Screen::Settings);
+                crate::log::setprop("jq.settings_res", "settings_ready");
+            });
+            crate::log::setprop("jq.settings", "0");
+        }
         // ⑦ 终局画面钩子：jq.overtest=1 → 设 stage=Over + winner=Blue（验证终局横幅渲染）
         if crate::log::hook_triggered("overtest") {
             with_lock(|st, u, _c| {

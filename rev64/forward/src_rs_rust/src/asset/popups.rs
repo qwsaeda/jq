@@ -73,33 +73,23 @@ pub(crate) fn popup_settings<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &
                     _ => { blit_9slice(t, Tex::BtnGray, a,b,cw,ch, 8,16,8,16, [255,255,255,255]); }
                 }
             }
-            // ★ 用户 2026-11-24 再指正"声音设置 UI 是瞎画的屎"根治：
-            //   原版 datah_001 XML 的 Sound/BtnSound/Volume 控件【均无 text 属性】——
-            //   开关状态用"开/关"字（原版共用图集行），音量用滑块，不画英文 Sound/BtnSound。
-            //   旧实现在按钮上写英文 Sound/BtnSound = 自创 UI，本轮删除。
-            //   开/关 字形取 gameset_text_atlas 行 5=开 / 行 6=关（原版共用图集，非自烘焙）。
-            let &(sx0,sy0,sx1,sy1) = &crate::ui::SETTINGS_BTNS_ORIG[0];
-            let s_cx = (sx0 + sx1) as f32 * 0.5;
-            let s_cy = (sy0 + sy1) as f32 * 0.5;
-            let &(bx0,by0,bx1,by1) = &crate::ui::SETTINGS_BTNS_ORIG[1];
-            let b_cx = (bx0 + bx1) as f32 * 0.5;
-            let b_cy = (by0 + by1) as f32 * 0.5;
-            if let Some(&(_, _, _gth)) = super::atlas::texture_rgba(Tex::GameSetText) {
-                let kh = 46usize; // gameset 图集 220×414 = 9 行×46（烘焙真值），标准行距
-                let open_row = 5usize; // 开
-                let close_row = 6usize; // 关
-                // 静音模式开关：开=用行5字 / 关=用行6字（白字压在蓝/灰按钮上）
-                let srow = if super::ui_sound_on() { open_row } else { close_row };
-                let brow = if super::ui_btn_sound_on() { open_row } else { close_row };
-                let row_w = 30usize;
-                let glyph_sx = 90u32; // gameset 图集字形居中，实测 x∈[91,127]
-                dlg_label_tex(t, Tex::GameSetText, 9, srow, glyph_sx, row_w, kh, s_cx, s_cy, 30.0, &vt);
-                dlg_label_tex(t, Tex::GameSetText, 9, brow, glyph_sx, row_w, kh, b_cx, b_cy, 30.0, &vt);
-            }
-            // 确定/取消：原版共用图集 forward_text_atlas 行 3=确定 / 行 4=取消
-            //   （原 dlg_batch_text 行 5/6，裁剪图集里对应行 3/4）
-            dlg_label(t, 3, 76, 37, 255.0, 780.0, 30.0, &vt); // Ok 中心 (255,780)
-            dlg_label(t, 4, 76, 37, 465.0, 780.0, 30.0, &vt); // Cancel 中心 (465,780)
+            // ★ 用户 2026-12-07 再指正"声音设置UI到现在都没有改"实锤根因：
+            //   原版 datah_001 的 5 个控件文字真值在【原版共用图集】forward_text_atlas 行 0/1/2/3/4
+            //   = Sound / BtnSound / Volume / 确定 / 取消（裁剪自原版 dlg_batch_text.png 视觉确认行号，
+            //   gen_forward_text_atlas.py ROWS 表第一手依据）。即原版 Sound/BtnSound/Volume 按钮/滑轨上
+            //   显示的是**英文控件名 Sound/BtnSound/Volume**（原版开发者未给中文字，直接显示控件名）。
+            //   旧实现（2026-11-24 修复）误删英文换成**自烘焙"开/关"**（gameset 图集行 5/6，
+            //   make_gameset_atlas.py 烘焙，非原版）→ 原版实为英文控件名，本实现方向错了。
+            //   本轮改回原版字形：Sound(行0,106×29)/BtnSound(行1,162×29)/Volume(行2,128×29)。
+            //   ★ 字形尺寸 = 本仓 forward_text_atlas.png 实测 bbox（非自估）。
+            //   Sound/BtnSound 按钮（SETTINGS_BTNS_ORIG[0]/[1] 中心 455,550 / 455,625）；
+            //   Volume 字画滑轨（[2] 255,677-562,725）中心（滑块在右端按 vol 定位，不覆盖 128 宽字）。
+            dlg_label(t, 0, 106, 29, 455.0, 550.0, 30.0, &vt); // Sound（原版行 0）
+            dlg_label(t, 1, 162, 29, 455.0, 625.0, 30.0, &vt); // BtnSound（原版行 1）
+            dlg_label(t, 2, 128, 29, 408.5, 701.0, 30.0, &vt); // Volume（原版行 2，滑轨中心）
+            // 确定/取消：原版共用图集行 3=确定 / 行 4=取消（实测 bbox 75×36 / 74×37）
+            dlg_label(t, 3, 75, 36, 255.0, 780.0, 30.0, &vt); // Ok 中心 (255,780)
+            dlg_label(t, 4, 74, 37, 465.0, 780.0, 30.0, &vt); // Cancel 中心 (465,780)
     }
 
     /// [IngameMenu] 弹窗覆盖层（从 build_scene 提函数，保绘制顺序，ROUND_重构）。

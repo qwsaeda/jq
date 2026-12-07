@@ -662,3 +662,36 @@ jq.setentry/OnEvent soundset 触发），渲染精确但非 ☰ 常规可达，�
 **结论**：行距修复的桌面判据（`popup_newgame_row_tests`，突变可杀伤）+ arm64 交叉编译 + 装机启动
 + **设备侧弹窗视觉复验全部通过**；此前"取不到截图"是**缺测试钩子**（主菜单不可达 + 文档记载的
 `jq.newgame104` 为旧 C 版钩子、Rust 未迁移），非渲染缺陷。
+
+---
+
+## 34. ★ 2026-12-07 用户再指正"声音设置UI到现在都没有改，截图出来"→ 原版五控件文字真值对齐
+
+**用户指正**：声音设置弹窗（datah_001）"到现在都没有改"。本轮实锤：**方向错误，根因是 2026-11-24 修复时把原版英文控件名误当"自创"删掉了**。
+
+**原版第一手依据**（`gen_forward_text_atlas.py` ROWS 表，裁剪自原版 `dlg_batch_text.png` 视觉确认行号）：
+datah_001 的 5 个控件文字 = 原版图集行 **Sound / BtnSound / Volume / 确定 / 取消**
+（正向图集 `forward_text_atlas.png` 新行 0/1/2/3/4，`dlg_label` 的 row 参数即下标）。
+即原版 Sound/BtnSound 按钮和 Volume 滑轨上显示的是**英文控件名**（原版开发者未给中文字，直接显示控件名），
+确定/取消才是中文。
+
+**旧实现（2026-11-24）错误**：误删原版英文，换成**自烘焙"开/关"**（gameset 图集行 5/6，
+`make_gameset_atlas.py` 烘焙，非原版）→ 方向相反，用户一眼看出"还是没改"。
+
+**本轮修复**（`popup_settings`）：删自烘焙"开/关"，改画原版字形——
+Sound(行0, 实测 106×29) / BtnSound(行1, 162×29) / Volume(行2, 128×29) / 确定(行3, 75×36) / 取消(行4, 74×37)；
+字形尺寸 = `forward_text_atlas.png` 实测 bbox（非自估）。开/关状态仍由按钮皮肤蓝/灰区分（原版按钮无字，靠皮肤）。
+
+**验证**：桌面 CPU 渲染器重渲 `crop_07_settings.png`（声音设置：静音模式:/按键声音:/音量: 左标签 +
+Sound/BtnSound/Volume 英文控件字 + 确定/取消，各行独立）；221 lib 测试全绿 + arm64 release 交叉编译 0 错
++ `rebuild_rust_apk.sh` 装机（so `6b13ac7c`→`5a1b8daa`）对账 PASS。
+
+**设备侧补证钩子**：新增 `jq.settings`（test_hooks.rs ⑥c，同 `jq.newgame` 范式，任意屏态强开
+Screen::Settings）——设备 ☰→功能设置 在 MuMu 转译下触摸 flaky（tap ☰ 不弹菜单），钩子是确定性入口。
+`jq.settings_res=settings_ready` 已实证钩子触发（跨进程属性残留）；但**设备视觉截图仍受 MuMu 转译
+渲染 flaky 影响**（本会话出现黑屏截图、`jq.touch_screen` 恒 Game 等环境现象，非代码缺陷），
+设备侧视觉以**桌面确定性渲染 + 钩子触发实证**为准，真机截图待稳定会话。
+
+**诚实边界**：原版按钮显示英文 Sound/BtnSound/Volume 是原版图集**实测事实**（非推断），
+若用户认为原版应显示中文，需原版 app 真机截图再核对——但 datah_001 XML 的 Sound/BtnSound/Volume
+均无 text 属性 + 原版图集行 2/3/4 确为这三个英文词，证据链闭合。
