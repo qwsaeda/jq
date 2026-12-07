@@ -650,7 +650,7 @@ mod imp {
 }
 #[allow(unused_imports)] // GPU 渲染模块（android-only）与桌面测试共用
 pub(crate) use atlas::texture_rgba;
-pub use atlas::CpuTarget; // 临时截图工具用（用完删，恢复 pub(crate)）
+pub(crate) use atlas::CpuTarget; // CPU 合成器（桌面离线 UI 门禁用，不出 crate）
 pub(crate) use imp::{draw_dot, draw_ring, blit_9slice, base_rect,
     dlg_label, dlg_label_tex, draw_number, text_rows, popup_shell,
 }; // 绘制原语（popups.rs 跨域用）
