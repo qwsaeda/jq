@@ -1093,7 +1093,7 @@ mod self_drawn_ui_removed_tests {
         buf.fill(0, 0, w, h, [206, 178, 126, 255]);
         let vt = ViewTransform::new(w as i32, h as i32);
         // 面板 rect 取 NewGame 原值（135,482,450,315）
-        popup_shell(&mut buf, w, h, 135.0, 482.0, 450.0, 315.0, &vt);
+        popup_shell(&mut buf, w, h, 135.0, 482.0, 450.0, 315.0, &vt, PanelSkin::default());
         let rgba = buf.into_rgba();
         // 面板体 over 木 = 深炭灰 (45,41,38)，采样面板中部
         let mut hit = false;

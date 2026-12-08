@@ -23,6 +23,22 @@ pub mod palette {
     /// 弹窗面板 alpha（半透明，原版板透出）
     pub const PANEL_DARK_ALPHA: u8 = 204;
 
+    // ---- 弹窗面板皮肤二分类（★ 2026-12-08 军棋.apk 资源证据重建）----
+    // 原版 StyleSet（datah_117）定义两种弹窗皮肤，**按 datah XML 的 style= 区分**：
+    //   ① style="Dialog" → image="dlg.cfg"（datah_215 = dlg.png 24×67 浅灰渐变 + 深色底边 + 灰边）
+    //   ② 显式 image="popup.cfg"（data_114 = popup.png,8,8,16,16）→ 深色半透明面板（上条）
+    /// ① 类弹窗面板体（dlg.cfg）：浅灰渐变中位。dlg.png 垂直剖面 顶 237 → 底 184，
+    ///   取中位 210 作平坦填充近似渐变（渐变自上而下，中心值最接近视觉平均）。
+    ///   **判据**：datah_001（声音设置）/ datah_012（游戏设置）Title `color="black"`——
+    ///   黑字只在浅色面板可见；深色半透明面板会把黑标题完全吞没（原版不可能）。
+    pub const PANEL_DIALOG_BODY: [u8; 3] = [210, 210, 210];
+    /// ① 类面板边框色（dlg.png 左右/上边 (105,105,105)）
+    pub const PANEL_DIALOG_BORDER: [u8; 3] = [105, 105, 105];
+    /// ① 类面板底边色（dlg.png 底部数行深色 (10,10,10)）
+    pub const PANEL_DIALOG_BOTTOM: [u8; 3] = [10, 10, 10];
+    /// ① 类面板不透明度（dlg.png 为不透明 9patch，alpha 255）
+    pub const PANEL_DIALOG_ALPHA: u8 = 255;
+
     /// 音量滑轨轨道（凹槽内壁深，beveled groove；原版 slider.cfg 不可得 → 正向自绘，UI_DESIGN_SDD §4）
     pub const TRACK_GRAY: [u8; 3] = [90, 90, 90];
     /// 音量滑轨滑块手柄（亮）

@@ -29,7 +29,7 @@
 | ☰ 菜单 IngameMenu | **datah_006** XML（450×285，8 IconBtn：重新开始/悔棋/电脑变着/游戏规则/功能设置/战况统计/软件信息/退出程序，icon=new/regret/change/rule/config/stat/about/exit.png）（S1） | P1 解码全文 + P5 截图 |
 | 新局 NewGame | **datah_062** XML（450×315，icon_file.png+Title"新局"+玩法:/明暗棋:+Lay/Show+Ok/Cancel）（S1） | P1 + P5 截图（`dev_ng_final_c.png` 各行独立） |
 | 难度 Difficulty | **datah_041** XML（450×335 popup.cfg，新手/中级/高级/好友 4 区 × 布局/翻棋 8 按钮）（S1） | P1 + P5 |
-| 游戏设置 GameSet | **datah_012** XML（450×465，icon_config.png+Title"游戏设置"+和棋:/大本营:/吃地雷:/吃军旗:+Draw/Command/BingLei/BingQi+Ok/Cancel）（S1） | P1 + P2（sound.png 真原版实测：面板深炭灰/开关绿/确定蓝/取消灰） + P5 |
+| 游戏设置 GameSet | **datah_012** XML（450×465，icon_config.png+Title"游戏设置"+和棋:/大本营:/吃地雷:/吃军旗:+Draw/Command/BingLei/BingQi+Ok/Cancel）（S1） | P1（XML：`style="Dialog"`→dlg.cfg 浅色面板 / Title `color="black"` / 取消=BtnGray datah_209）+ P2（dlg.png 采样）+ P5 |
 | 声音设置 Settings | **datah_001** XML（450×390，icon_config.png+Title"声音设置"+静音模式:/按键声音:/音量:+Sound/BtnSound/Volume(Slider)+Ok/Cancel）（S1） | P1 + P5 |
 | 退出确认 ExitConfirm | **datah_025** XML（450×220，Msg+Ok/Confirm/Cancel，visible 切换）（S1） | P1 |
 | 对局信息 Stats | **datah_050** XML（420×380，icon_info.png+Title"对局信息"+Info TransTextBox+复盘/删除/返回）（S1） | P1 |
@@ -40,7 +40,7 @@
 
 | 组件 | 出处（皮肤配置 + 纹理） | 证明 |
 |---|---|---|
-| 弹窗面板（深灰） | **dlg.cfg** = `datah_215`（`dlg.png,8,55,16,59` 9patch 内边距）；StyleSet datam_088 `Dialog→dlg.cfg`；面板深炭灰半透明主体（引擎绘制，★ 2026-12-08 sound.png 真原版截图实测基色 (23,22,27)@alpha204，木透 (45,41,38)，无边框） | P2 采样（木透 (45,41,38)/绿透 (37,44,20)）+ P5（sound.png 与原版同渲染） |
+| 弹窗面板（二分类） | **按 datah XML 的 `style=`/`image=` 区分**（StyleSet `datah_117`）：① `Dialog` 默认 → **dlg.cfg**=`datah_215`（`dlg.png,8,55,16,59`；`dlg.png` 24×67 浅灰渐变 237→184 + 深底边 10 + 灰边 105）= **浅色**；② `image="popup.cfg"`（`data_114`=`popup.png,8,8,16,16`）= **深色半透明**（★ `PanelSkin` 枚举，见 §4.5） | P1（XML style/image 属性）+ P2（dlg.png 采样 237→184；`orig_ingame_menu` 颜色代数 α0.786） |
 | 按钮（蓝渐变） | **btn.cfg** = `datah_205`（`btn.png,8,29,16,30`）；纹理 **datah_207**（24×64 蓝渐变圆角 9patch）；StyleSet `Button→btn.cfg` | P3（24×64 ≥ 29+30）+ P2（蓝 (69,161,230)） |
 | 按钮按下态 | **btn1.cfg** = `datah_206`（`btn1.png,8,31,16,32`）；纹理 **datah_208**（24×64） | P3 |
 | 灰按钮 | 纹理 **datah_209**（24×64 灰） | P3 + P2 |
@@ -104,14 +104,20 @@
 - 防回流判据：`popup_replay_draws_nothing`（渲染后 buf 全 0）+ 静态令牌检查。
 - 突变验证：加回控制条 fill → **FAIL**（实测）。
 
-### 4.5 弹窗面板深炭灰**半透明**主体 —— ★ 2026-12-08 已恢复（sound.png 真原版实测）
-- **★ 2026-12-08 决定性溯源**：原版 Dialog 皮肤 = `datam_088` StyleSet `Dialog→dlg.cfg`（dlg.png/popup.png **位图未解出**，只有 9patch cfg datah_215 + 文本引用表 datax_215="dlg.png,"），原版引擎**用该皮肤自绘**。唯一证据 = **`sound.png` 真原版设备截图**（显示 datah_001 声音设置弹窗，与 orig_game_real/orig_ingame_menu 同渲染，已确认真原版）。
-- **★ 2026-12-08 晚再实证（半透明）**：面板**板透出**——面板体随底变化（板后木 (133,115,82)→(45,41,38)；绿子透出 (73,101,0)→(37,44,20)；暗轨 (18,24,0)→(22,22,22)）→ 解出基色 **(23,22,27) @ alpha 204(0.80)**。四边扫描板→面板**直接过渡（无边框/高光/渐变）**。
-- **★ 排除误用**：`dlg.png`（SPAK datah_216, 24×67 浅灰渐变）经 dlg.cfg 9patch 校验（8,55,16,59 需 ≥24×114）**不满足** → 非面板皮肤（实为滑块/滚动条轨道）；`popup.png`（320×80）实为彩色按钮。
-- **恢复内容**：`popup_shell` 深炭灰**半透明填充**（基色 (23,22,27) @ alpha 204）——**无边框/高光/渐变**；over 木渲染 (45,41,38)。
-- **★ 2026-12-08 误用已纠正**：初误用米色渐变（PANEL_BEIGE 历史值），再误用 dlg.png 浅灰渐变皮肤（datah_216，9patch 不匹配），又误用均匀深灰 (45,45,45)+深棕边框（gameset_orig_vs_fw.png 左半——**实为正向自渲染冒充原版**，非军棋.apk 证据），又误用不透明 (45,41,38) 平坦（掩盖板透出）；本版改回 sound.png 实测**半透明**。
-- 2026-12-07 曾误删（当时未见位图 + 未按"引擎自绘"判出处），2026-12-08 按"我要的是原版的"恢复。
-- 防回流判据：`popup_shell_draws_dark_panel`（**必须**画深炭灰半透明；突变删填充/改不透明 → FAIL）。
+### 4.5 弹窗面板皮肤**二分类**（`PanelSkin`）—— ★ 2026-12-08 按军棋.apk 资源重建（`sound.png` 证据已作废）
+- **★ 作废声明**：旧版"唯一证据 = `sound.png`"已作废——`sound.png` 系**正向自渲染冒充原版**（棋子=小绿块+圆环，与真原版 `orig_game_real.png` 大绿块+橙条不符）。基于它的全部"面板深炭灰半透明"结论**撤销**。
+- **★ 重建依据（全部来自解包业务资源 `spak_res`，零猜测）**：
+  - 原版 `StyleSet`（`datah_117`）定义**两种**弹窗皮肤：
+    - `Dialog` 默认 `image="dlg.cfg"`（`datah_215` = `dlg.png,8,55,16,59`；`dlg.png` 24×67 浅灰渐变 顶237→底184 + 深色底边10 + 灰边105）
+    - 显式 `image="popup.cfg"`（`data_114` = `popup.png,8,8,16,16`）→ 深色半透明
+  - **按 datah XML 的 `style=`/`image=` 属性区分**：
+    - `datah_001`（声音设置）/ `datah_012`（游戏设置）均 `style="Dialog"` → **`PanelSkin::Dialog` 浅色**
+      **判据 = Title `color="black"`**（黑字只在浅色面板可见；深色面板会把黑标题完全吞没）
+    - `datah_006`（☰ 菜单）/ 人机难度 `image="popup.cfg"` → **`PanelSkin::Dark` 深色半透明**
+      （真原版 `orig_ingame_menu.png` 颜色代数解出 纯黑 @α0.786）
+- **实现**：`popup_shell(..., skin: PanelSkin)` 二分支；`Dialog` 画浅灰 (210,210,210) + 灰边 105 + 深色底边 10（`PANEL_DIALOG_*` 令牌）；`Dark` 画深炭灰 (23,22,27)@204（`PANEL_DARK_*` 令牌）。
+- **★ 诚实边界（证据矛盾，未解决）**：`datah_001`/`datah_012` 的**标签字 `color="white"`（白字）与 `PanelSkin::Dialog` 浅色面板冲突**——白字在浅灰 (210) 上不可读；而 Title `color="black"` 又要求浅色面板。两条证据（Title 黑 / 标签白）互相矛盾，**疑原版引擎的 `dlg.cfg` 皮肤未实际生效**（引擎回退到某种深色自绘面板，使白标签可见，Title 黑字则不可见）。本版按 **Title 黑字 + dlg.cfg** 的规格证据取浅色，**标签白字在浅色面板上的可读性缺口如实登记**，待真原版声音设置截图（当前**无**）裁决。
+- 防回流判据：`popup_shell_draws_dark_panel`（`PanelSkin::Dark` 分支，☰ 菜单/人机难度）+ `ui_color_check` 的 `panel_light_count`（`Dialog` 浅色，声音设置/游戏设置）+ `panel_wood_count`（`Dark` 深色，人机难度）。
 
 ### 4.6 ☰ 菜单深色面板底 —— ★ 2026-12-08 已恢复（原版出处实锤）
 - **★ 2026-12-08 决定性溯源**：`orig_ingame_menu.png` 原版截图实锤——☰ 菜单有**深色半透明面板底**（datah_006 `<Window style="Dialog" rect="0,0,450,285" image="popup.cfg" modal="true">`）；P2 采样：面板内 (22,31,0)/边框 (105,105,105)（棋盘透出微光=半透明）。

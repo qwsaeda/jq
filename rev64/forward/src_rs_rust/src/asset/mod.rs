@@ -247,20 +247,60 @@ mod imp {
     /// 历史误用已纠正：米色渐变（PANEL_BEIGE 历史值）/ 均匀深灰 (45,45,45)
     /// （gameset_orig_vs_fw.png 左半——实为正向自渲染冒充原版，非军棋.apk 证据）。
     /// ☰ 菜单（popup.cfg）是半透明深色，走 popup_ingamemenu 不在此。
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn popup_shell<T: DrawTarget>(t: &mut T, w: usize, h: usize,
-                                  px: f32, py: f32, pw: f32, ph: f32, vt: &ViewTransform) {
-        // ① 全屏模态遮罩（黑 alpha 0.35）——★ UI_DESIGN_SDD §1.2 令牌（Palette::MODAL_DIM_DIV）
-        //   （原版 modal=true 全屏遮罩，保留）
-        t.dim(0, 0, w, h, 255 * crate::ui::token::palette::MODAL_DIM_DIV as u32 / 100, 255);
-        // ② 弹窗面板 = 深炭灰半透明填充（★ sound.png 真原版截图实测：板透出——面板体随底变化，
-        //   基色 (23,22,27) @ alpha 204；over 木渲染 (45,41,38)。四边扫描板→面板直接过渡无边框/渐变；
-        //   dlg.png datah_216 经 9patch 校验非面板，popup.png 实为彩色按钮）
-        let (x0, y0, pw2, ph2) = base_rect(vt, px, py, pw, ph);
-        use crate::ui::token::palette as P;
-        t.fill(x0, y0, pw2, ph2,
-               [P::PANEL_DARK_BODY[0], P::PANEL_DARK_BODY[1], P::PANEL_DARK_BODY[2], P::PANEL_DARK_ALPHA]);
+    /// 弹窗面板皮肤（★ 2026-12-08 军棋.apk 资源证据：原版两种皮肤，按 datah XML 区分）。
+/// 见 [`crate::ui::token::palette`] 的分类依据与证据。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum PanelSkin {
+    /// ① dlg.cfg（StyleSet `Dialog` 默认）：dlg.png 24×67 浅灰渐变 + 灰边 + 深色底边。
+    ///    用于 datah_001 声音设置 / datah_012 游戏设置 等 `style="Dialog"` 弹窗
+    ///    （Title `color="black"` 要求浅色面板）。
+    Dialog,
+    /// ② popup.cfg（深色半透明，PANEL_DARK_BODY）：用于显式 `image="popup.cfg"` 的
+    ///    ☰ 菜单 / 人机难度 等弹窗（真原版 orig_ingame_menu 颜色代数解出 α0.786）。
+    #[default]
+    Dark,
+}
+
+/// 弹窗外壳（全屏模态遮罩 + 面板底）。★ 2026-12-08 用户"要原版的"+原版=军棋.apk：
+/// 面板皮肤按 [`PanelSkin`] 二分类，**依据全部来自解包业务资源**（spak_res）：
+///
+///     - `Dialog` = `dlg.cfg`（datah_215 → dlg.png，浅灰渐变 237→184 + 灰边 105 + 深色底边 10）
+///     - `Dark`   = `popup.cfg`（data_114 → popup.png,8,8,16,16；真原版 ☰ 菜单颜色代数 α0.786）
+/// 历史：2026-12-08 曾把所有弹窗统一为深色半透明，依据仅为已作废的自渲染 `sound.png`；
+/// 现按 datah XML 的 `style=`/`image=` 属性区分（Title `color="black"` 须浅色面板）。
+/// ☰ 菜单（popup.cfg，深色）走 popup_ingamemenu 的 t.dim，不在此。
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn popup_shell<T: DrawTarget>(t: &mut T, w: usize, h: usize,
+                                  px: f32, py: f32, pw: f32, ph: f32, vt: &ViewTransform,
+                                  skin: PanelSkin) {
+    // ① 全屏模态遮罩（黑 alpha 0.35）——★ UI_DESIGN_SDD §1.2 令牌（Palette::MODAL_DIM_DIV）
+    //   （原版 modal=true 全屏遮罩，保留）
+    t.dim(0, 0, w, h, 255 * crate::ui::token::palette::MODAL_DIM_DIV as u32 / 100, 255);
+    // ② 面板 = 按皮肤绘制
+    let (x0, y0, pw2, ph2) = base_rect(vt, px, py, pw, ph);
+    use crate::ui::token::palette as P;
+    match skin {
+        PanelSkin::Dark => {
+            // 深色半透明（popup.cfg 类：☰ 菜单/人机难度）。面板体随底透出，四边直接过渡。
+            t.fill(x0, y0, pw2, ph2,
+                   [P::PANEL_DARK_BODY[0], P::PANEL_DARK_BODY[1], P::PANEL_DARK_BODY[2], P::PANEL_DARK_ALPHA]);
+        }
+        PanelSkin::Dialog => {
+            // 浅色（dlg.cfg 类）。dlg.png 9patch 参数 (8,55,16,59) 对 24×67 越界（55+59>67），
+            // 引擎按 9patch 拉伸时中段退化；以渐变中位平坦填充 + 边框线近似
+            // （dlg.png：左右/上边灰 105，底边深色 10，体浅灰 237→184 取中位 210）。
+            let [br, bg, bb] = P::PANEL_DIALOG_BODY;
+            t.fill(x0, y0, pw2, ph2, [br, bg, bb, P::PANEL_DIALOG_ALPHA]);
+            // 边框（灰 105，宽 2）+ 底边（深 10，宽 3）
+            let [er, eg, eb] = P::PANEL_DIALOG_BORDER;
+            t.fill(x0, y0, pw2, 2, [er, eg, eb, 255]);
+            t.fill(x0, y0, 2, ph2, [er, eg, eb, 255]);
+            t.fill(x0.saturating_add(pw2).saturating_sub(2), y0, 2, ph2, [er, eg, eb, 255]);
+            let [fr, fg, fb] = P::PANEL_DIALOG_BOTTOM;
+            t.fill(x0, y0.saturating_add(ph2).saturating_sub(3), pw2, 3, [fr, fg, fb, 255]);
+        }
     }
+}
 
 
     /// [GameSet] 弹窗覆盖层（从 build_scene 提函数，保绘制顺序，ROUND_重构）。
@@ -609,7 +649,7 @@ mod imp {
 pub(crate) use atlas::texture_rgba;
 pub(crate) use atlas::CpuTarget; // CPU 合成器（桌面离线 UI 门禁用，不出 crate）
 pub(crate) use imp::{blit_9slice, base_rect,
-    popup_shell, dlg_label, text_rows,
+    popup_shell, dlg_label, text_rows, PanelSkin,
 }; // 绘制原语（popups.rs 跨域用）
 pub use imp::build_scene; // 临时截图工具用（用完删，恢复 pub(crate)）
 pub use imp::compose_board_rgba;

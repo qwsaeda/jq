@@ -13,7 +13,7 @@
 //!   **保留**：全部有原版出处（S3 位图 / S2 cfg）的皮肤——按钮 BtnNormal/BtnGray
 //!   （datah_207/209）、开关（btn.cfg）、滑轨（datah_241/242/244）、☰ 图标位图
 //!   （imen_icons_atlas）、☰/↩ 图标（imen_hamburger_atlas）。
-use crate::asset::{DrawTarget, Tex, blit_9slice, base_rect, dlg_label, text_rows, popup_shell};
+use crate::asset::{DrawTarget, Tex, blit_9slice, base_rect, dlg_label, text_rows, popup_shell, PanelSkin};
 use crate::render::coord::ViewTransform;
 // ★ 2026-12-07：EventCounter import 已删——popup_game/popup_stats 签名用全路径
 //   crate::evt::EventCounter（删除自绘数字/标签后不再需要此别名）。
@@ -86,7 +86,8 @@ pub(crate) fn draw_slider<T: DrawTarget>(t: &mut T, vt: &ViewTransform,
 pub(crate) fn popup_gameset<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &ViewTransform,
                                            cfg: &[u8; 5]) {
             let p = &crate::ui::SETTINGS_PANEL;
-            popup_shell(t, w, h, p.x as f32, p.y as f32, p.w as f32, p.h as f32, vt);
+            popup_shell(t, w, h, p.x as f32, p.y as f32, p.w as f32, p.h as f32, vt,
+                        PanelSkin::Dialog); // ★ datah_012 style="Dialog"→dlg.cfg 浅色
             // ★ UI_DESIGN_SDD §1.3：4 规则开关（和棋/大本营/吃地雷/吃军旗）用 draw_toggle 单一实现
             //   （开=原版纯绿 / 关=灰，按 cfg[i] 状态）。
             //   4=确定(蓝) 5=取消(灰)——★ 2026-12-08 原版截图实测取消=灰（gameset_orig_vs_fw 左半 (160,160,160)），
@@ -118,7 +119,8 @@ pub(crate) fn popup_gameset<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &V
     /// [Settings] 弹窗覆盖层（从 build_scene 提函数，保绘制顺序，ROUND_重构）。
 pub(crate) fn popup_settings<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &ViewTransform) {
             let p = &crate::ui::SETTINGS_PANEL_ORIG;
-            popup_shell(t, w, h, p.x as f32, p.y as f32, p.w as f32, p.h as f32, vt);
+            popup_shell(t, w, h, p.x as f32, p.y as f32, p.w as f32, p.h as f32, vt,
+                        PanelSkin::Dialog); // ★ datah_001 style="Dialog"→dlg.cfg 浅色
             // 5 控件：0=Sound 1=BtnSound 2=Volume 3=Ok 4=Cancel
             //   toggle（原版 btn.cfg 皮肤）/ slider（原版 datah_241/242/244 纹理）保留。
             // ★ 2026-12-08 文字恢复（运行时原版字体光栅化）：标题/标签/确定/取消。
@@ -183,7 +185,7 @@ pub(crate) fn popup_ingamemenu<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt:
 
     /// [NewGame] 弹窗覆盖层（从 build_scene 提函数，保绘制顺序，ROUND_重构）。
 pub(crate) fn popup_newgame<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &ViewTransform) {
-            popup_shell(t, w, h, 135.0, 482.0, 450.0, 315.0, vt);
+            popup_shell(t, w, h, 135.0, 482.0, 450.0, 315.0, vt, PanelSkin::default());
             for (i, &(x0,y0,x1,y1)) in crate::ui::NEWGAME_BTNS_ORIG.iter().enumerate() {
                 let (a,b,cw,ch) = base_rect(vt, x0 as f32, y0 as f32, (x1-x0) as f32, (y1-y0) as f32);
                 if i == 1 { blit_9slice(t, Tex::BtnGray, a,b,cw,ch, 8,16,8,16, [255,255,255,255]); }
@@ -203,7 +205,7 @@ pub(crate) fn popup_newgame<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &V
     /// [Difficulty] 弹窗覆盖层（从 build_scene 提函数，保绘制顺序，ROUND_重构）。
 pub(crate) fn popup_difficulty<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &ViewTransform) {
             let p = crate::ui::DIFFICULTY_PANEL;
-            popup_shell(t, w, h, p.x as f32, p.y as f32, p.w as f32, p.h as f32, vt);
+            popup_shell(t, w, h, p.x as f32, p.y as f32, p.w as f32, p.h as f32, vt, PanelSkin::default());
             // ★ 2026-12-08 文字恢复（运行时原版字体光栅化）：区域标签/布局/翻棋。
             //   保留：8 个难度按钮皮肤（datah_207 原版蓝渐变 9patch）。
             for &(x0,y0,x1,y1) in crate::ui::DIFF_BTNS_ORIG.iter() {
@@ -224,7 +226,7 @@ pub(crate) fn popup_difficulty<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt:
 
     /// [ExitConfirm] 弹窗覆盖层（从 build_scene 提函数，保绘制顺序，ROUND_重构）。
 pub(crate) fn popup_exitconfirm<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &ViewTransform) {
-            popup_shell(t, w, h, 135.0, 530.0, 450.0, 220.0, vt);
+            popup_shell(t, w, h, 135.0, 530.0, 450.0, 220.0, vt, PanelSkin::default());
             // 原版皮肤：退出(确定)=蓝渐变 / 继续(取消)=灰
             for (rect, skin) in &[
                 (crate::ui::EXIT_BTN_QUIT, Tex::BtnNormal),
@@ -272,7 +274,7 @@ pub(crate) fn popup_replay<T: DrawTarget>(t: &mut T, vt: &ViewTransform,
 pub(crate) fn popup_stats<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &ViewTransform,
                                  stats: Option<&crate::evt::EventCounter>) {
             let px = 150.0f32; let py = 450.0f32;
-            popup_shell(t, w, h, px, py, 420.0, 380.0, vt);
+            popup_shell(t, w, h, px, py, 420.0, 380.0, vt, PanelSkin::default());
             // ★ 2026-12-07 用户"你自己画的UI全删除"：Info 数值框背景（t.fill 半透明深色自绘）
             //   无原版出处，已移除且不再恢复。仅保留原版皮肤（3 按钮 9patch）+ 原版字体文字。
             // ★ 2026-12-08 用户"我要的是原版出处"：文字恢复，图集=运行时原版字体光栅化。

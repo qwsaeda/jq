@@ -31,6 +31,22 @@ def is_switch_gray(r, g, b):
     # ★ 2026-12-08 sound.png 真原版实测：开关'开'/'关'均为平坦灰 (130,130,141)。
     return abs(r - 130) <= 12 and abs(g - 130) <= 12 and abs(b - 141) <= 12
 
+def is_dialog_light(r, g, b):
+    # ★ 2026-12-08 军棋.apk 资源证据：声音设置/游戏设置 = StyleSet `Dialog` → dlg.cfg
+    #   (datah_215 = dlg.png 24×67 浅灰渐变 237→184)。取渐变中位 (210,210,210) 平坦填充。
+    #   判据：面板体落在浅灰区间（非深炭灰/非米色/非纯白）。
+    return 195 <= r <= 225 and 195 <= g <= 225 and 195 <= b <= 225
+
+def panel_light_count(im, x0, y0, x1, y1):
+    """浅色 dlg.cfg 面板像素计数（dlg.png 浅灰中位 210）。≥3000 判 PASS。
+    防：深色半透明 (45,41,38) → 0；防米色/纯白/纯黑回流。"""
+    n = 0
+    for y in range(y0, y1, 2):
+        for x in range(x0, x1, 2):
+            if is_dialog_light(*im.getpixel((x, y))):
+                n += 1
+    return n
+
 def panel_wood_count(im, x0, y0, x1, y1):
     """面板区域内"木透过面板"=深炭灰 (45,41,38) 像素计数（半透明面板，板上木色透出）。
     ≥3000 判 PASS（防：不透明纯黑/米色/白 → 0；防半透明但基色错 → 也接近 0）。"""
@@ -48,9 +64,14 @@ CHECKS = [
     # ★ 2026-12-08 sound.png 真原版实测：弹窗面板=深炭灰半透明（板上木色透出 (45,41,38)）。
     #   区域扫描计数（防单点落在棋子/暗轨上误判；防 dlg.png 浅灰/米色/纯黑/纯白回流）。
     ("difficulty", (250, 700), lambda r, g, b: panel_wood_count(_IMG["difficulty"], 130, 440, 750, 1110) >= 3000,
-     "难度面板=原版深炭灰半透明(木透(45,41,38))"),
-    ("gameset",    (250, 700), lambda r, g, b: panel_wood_count(_IMG["gameset"], 130, 440, 750, 1110) >= 3000,
-     "游戏设置面板=原版深炭灰半透明(木透(45,41,38))"),
+     "难度面板=原版深炭灰半透明(popup.cfg,木透(45,41,38))"),
+    # ★ 2026-12-08 军棋.apk 资源证据：声音设置 datah_001 / 游戏设置 datah_012 均 style="Dialog"
+    #   → dlg.cfg（dlg.png 浅灰渐变），且 Title `color="black"` 要求浅色面板（黑字须可见）。
+    #   旧断言"深炭灰半透明"系已作废的自渲染 sound.png 误判，已纠正。
+    ("gameset",    (250, 700), lambda r, g, b: panel_light_count(_IMG["gameset"], 130, 440, 750, 1110) >= 3000,
+     "游戏设置面板=dlg.cfg浅色(dlg.png中位210,Title黑字可见)"),
+    ("settings",   (250, 700), lambda r, g, b: panel_light_count(_IMG["settings"], 130, 440, 750, 1110) >= 3000,
+     "声音设置面板=dlg.cfg浅色(dlg.png中位210,Title黑字可见)"),
     # ★ 2026-12-08 sound.png 真原版实测：开关'开'/'关'均为平坦灰 (130,130,141)，仅状态字区分。
     #   旧"开=纯绿 (80,190,140)"系 gameset_orig_vs_fw 左半（自渲染冒充）误判，已纠正。
     ("gameset",    (650, 620), is_switch_gray, "游戏设置开关=原版平坦灰(130,130,141)"),
