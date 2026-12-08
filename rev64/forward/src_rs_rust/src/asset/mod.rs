@@ -68,7 +68,7 @@ pub enum Tex {
     BtnNormal,   // datah_207 蓝渐变圆角按钮 9-patch (24×64)
     BtnPressed,  // datah_208 蓝渐变按下态 9-patch (24×64)
     BtnGray,     // datah_209 灰色圆角按钮 9-patch (24×64)
-    PopupPanel,  // popup.png 原版弹窗面板 9-patch (320×80)
+    PopupPanel,  // popup.png 原版弹窗面板 9-patch (320×80)（★ 2026-12-08 实锤：popup.png 实为彩色按钮，非面板）
     BtnColor2,   // btn_color2.png 4 块渐变圆角彩色按钮 (244×61, 每块61×61)
     /// ★ 原版音量滑轨真纹理（datah_241/242/244，出处 datah_240/243 slider.cfg 9patch 内边距）：
     ///   datah_241 蓝胶囊=已填充段 / datah_242 灰胶囊=未填充轨道 / datah_244 白圆=滑块手柄
@@ -239,33 +239,25 @@ mod imp {
         }
     }
 
-    /// 弹窗外壳。2026-12-08 用户"要原版的"实锤：原版弹窗面板 = **均匀深灰 (45,45,45)**
-    /// = gameset_orig_vs_fw.png 左半 + difficulty_orig_vs_fw.png 左半 P2 采样（无渐变），
-    /// 深棕细边框 (77,67,49) + 内侧灰高光 (120,120,120)。原版 Dialog 皮肤 = dlg.cfg
-    /// （datam_088 StyleSet Dialog→dlg.cfg；dlg.png 位图未解出但引擎用皮肤自绘）。
-    /// token.rs palette::PANEL_DARK_BODY/BORDER/EDGE → **有原版出处**。
-    /// 注意：2026-12-08 上午曾误恢复为米色渐变（PANEL_BEIGE，源采样错误），下午按原版截图
-    /// 实测改正为深灰面板。☰ 菜单（popup.cfg）是半透明深色，走 popup_ingamemenu 不在此。
+    /// 弹窗外壳。★ 2026-12-08 用户"要原版的"+原版=军棋.apk：唯一证据 = `sound.png`
+    /// **真原版设备截图**（与 orig_game_real/orig_ingame_menu 同渲染，已确认真原版）。
+    /// 面板体 = 深炭灰 (45,41,38) 平坦填充，四边扫描板→面板直接过渡（无边框/高光/渐变）。
+    /// 排除：dlg.png (SPAK datah_216, 24×67) 经 dlg.cfg 9patch 校验（8,55,16,59 需 ≥24×114）
+    /// 不满足 → 非面板皮肤（实为滑块/滚动条轨道）；popup.png (320×80) 实为彩色按钮。
+    /// 历史误用已纠正：米色渐变（PANEL_BEIGE 历史值）/ 均匀深灰 (45,45,45)
+    /// （gameset_orig_vs_fw.png 左半——实为正向自渲染冒充原版，非军棋.apk 证据）。
+    /// ☰ 菜单（popup.cfg）是半透明深色，走 popup_ingamemenu 不在此。
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn popup_shell<T: DrawTarget>(t: &mut T, w: usize, h: usize,
                                   px: f32, py: f32, pw: f32, ph: f32, vt: &ViewTransform) {
         // ① 全屏模态遮罩（黑 alpha 0.35）——★ UI_DESIGN_SDD §1.2 令牌（Palette::MODAL_DIM_DIV）
         //   （原版 modal=true 全屏遮罩，保留）
         t.dim(0, 0, w, h, 255 * crate::ui::token::palette::MODAL_DIM_DIV as u32 / 100, 255);
-        // ② 深灰面板主体（均匀，无渐变）——★ 令牌（Palette::PANEL_DARK_BODY），不写裸色魔数
+        // ② 弹窗面板 = 深炭灰平坦填充（★ sound.png 真原版截图四边扫描：面板体 (45,41,38)~(45,42,40)，
+        //   板→面板直接过渡无边框/渐变；dlg.png datah_216 经 9patch 校验非面板，popup.png 实为彩色按钮）
         let (x0, y0, pw2, ph2) = base_rect(vt, px, py, pw, ph);
         use crate::ui::token::palette as P;
         t.fill(x0, y0, pw2, ph2, [P::PANEL_DARK_BODY[0], P::PANEL_DARK_BODY[1], P::PANEL_DARK_BODY[2], 255]);
-        // ③ 深棕细边框（2px，原版面板轮廓）——★ 重构消重复：4 边矩形提取 draw_glow_border
-        let bd = (crate::ui::token::metrics::PANEL_BORDER_W * vt.s).max(1.0) as usize;
-        super::draw_glow_border(t, x0, y0, pw2, ph2, bd,
-            [P::PANEL_DARK_BORDER[0], P::PANEL_DARK_BORDER[1], P::PANEL_DARK_BORDER[2], 255]);
-        // ④ 内侧灰高光边（1px，原版内嵌边框）——仅顶/左（高光方向），细线即可
-        if pw2 > 2 && ph2 > 2 {
-            let e = [P::PANEL_DARK_EDGE[0], P::PANEL_DARK_EDGE[1], P::PANEL_DARK_EDGE[2], 255];
-            t.fill(x0 + bd, y0 + bd, pw2 - 2 * bd, 1, e);
-            t.fill(x0 + bd, y0 + bd, 1, ph2 - 2 * bd, e);
-        }
     }
 
 

@@ -96,7 +96,9 @@ const EXIT_ROWS: &[RowSpec] = &[
     RowSpec::new("您真的要认输吗？", C), RowSpec::new("确定", C), RowSpec::new("取消", C),
 ];
 const SOUND_ROWS: &[RowSpec] = &[
-    RowSpec::with_color("声音设置", C, [0, 0, 0, 255]),
+    // ★ 2026-12-08 sound.png 真原版设备截图实测：标题'声音设置'=(227,226,226) 浅灰
+    //   （非黑——旧烘焙 [0,0,0,255] 在深炭灰面板上不可见；亦非纯白——标题比标签暗一档）。
+    RowSpec::with_color("声音设置", C, [227, 226, 226, 255]),
     RowSpec::new("静音模式:", L), RowSpec::new("按键声音:", L), RowSpec::new("音量:", L),
 ];
 const GAMEINFO_ROWS: &[RowSpec] = &[

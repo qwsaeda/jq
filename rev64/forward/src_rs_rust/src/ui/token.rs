@@ -7,19 +7,16 @@
 
 // ---- 调色板（u8 三元组，RGBA 语义见各组件）----
 pub mod palette {
-    /// 弹窗面板主体：均匀深灰（★ 2026-12-08 原版实测 gameset/difficulty 弹窗 =
-    ///   gameset_orig_vs_fw.png 左半 + difficulty_orig_vs_fw.png 左半，P2 采样 (45,45,45)，
-    ///   无渐变）。原版 Dialog 皮肤 = dlg.cfg（datam_088 StyleSet），不透明深灰面板。
-    pub const PANEL_DARK_BODY: [u8; 3] = [45, 45, 45];
-    /// 弹窗面板深棕/金细边框（原版实测 (77,67,49)）
-    pub const PANEL_DARK_BORDER: [u8; 3] = [77, 67, 49];
-    /// 面板内侧灰高光边（原版实测 (120,120,120)，内嵌 1px）
-    pub const PANEL_DARK_EDGE: [u8; 3] = [120, 120, 120];
     /// 开关「开」= 纯绿（★ 2026-12-08 原版 gameset 弹窗 P2 实测 (80,190,140)，无渐变；
     ///   原版开关皮肤 = btn.cfg 渲染，无独立绿色 PNG → 用原版采样色填充）
     pub const TOGGLE_ON_GREEN: [u8; 3] = [80, 190, 140];
     /// 全屏模态遮罩压暗分母（dim(num,den) → RGB×num/den；65 = 压暗到 35%）
     pub const MODAL_DIM_DIV: u8 = 65;
+
+    /// 弹窗面板主体（★ 2026-12-08 sound.png 真原版设备截图 P2 实测：面板体多点 (45,41,38)~(45,42,40)，
+    ///   四边扫描板→面板直接过渡，无边框/高光/渐变 → 平坦深炭灰。唯一证据 = sound.png；
+    ///   dlg.png(datah_216) 经 9patch 校验非面板，popup.png 实为彩色按钮——均不用。）
+    pub const PANEL_DARK_BODY: [u8; 3] = [45, 41, 38];
 
     /// 音量滑轨轨道（凹槽内壁深，beveled groove；原版 slider.cfg 不可得 → 正向自绘，UI_DESIGN_SDD §4）
     pub const TRACK_GRAY: [u8; 3] = [90, 90, 90];

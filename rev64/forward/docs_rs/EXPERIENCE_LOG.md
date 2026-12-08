@@ -48,19 +48,20 @@ cargo test 236 全绿（含 5 新文字判据）/ clippy -D warnings 0 警 / and
 ### 决定性发现（实锤，P2 像素采样原版截图）
 | 元素 | 误判（已推翻） | ★ 原版实测（正确） | 出处 |
 |---|---|---|---|
-| 弹窗面板 | 米色渐变（PANEL_BEIGE 历史值） | **均匀深灰 (45,45,45) 无渐变** + 深棕边框 (77,67,49) + 内高光 (120,120,120) | gameset_orig_vs_fw/difficulty_orig_vs_fw 左半（P2）+ datam_088 StyleSet Dialog→dlg.cfg |
+| 弹窗面板 | 米色渐变（PANEL_BEIGE 历史值） | **深炭灰 (45,41,38) 平坦无边框** | ★ 2026-12-08 晚 sound.png 真原版截图（P2）+ datam_088 StyleSet Dialog→dlg.cfg；★ 中午误用 (45,45,45)+边框系 gameset_orig_vs_fw 左半（**实为自渲染冒充，非原版**），已纠正 |
 | 开关「开」 | 蓝渐变（BtnNormal） | **纯绿 (80,190,140)** | 原版 gameset 弹窗（P2），btn.cfg 皮肤渲染 |
-| 取消按钮 | 蓝渐变（"datah_012 双蓝实证"） | **灰 (160,160,160)**（确定仍蓝 (58,103,189)） | gameset_orig_vs_fw 左半（P2） |
+| 取消按钮 | 蓝渐变（"datah_012 双蓝实证"） | **灰（BtnGray）**（确定仍蓝） | sound.png 真原版（P2，取消体灰渐变 ~(195,195,200)-(230,230,232)）；gameset_orig_vs_fw 左半系自渲染冒充 |
 | ☰ 面板底 | 已删（无出处） | **深色半透明**（t.dim 55/255≈0.78 压暗） | orig_ingame_menu.png 截图（P5）+ 采样内 (22,31,0)/边 (105,105,105) |
 
 **"datah_012 双蓝实证"系误判**：datah_012 是 XML，只含 text/rect，**不含颜色**——颜色来自皮肤 btn.cfg；原版截图实测取消=灰。
 
 ### 修复
-- `token.rs`：PANEL_BEIGE_* → `PANEL_DARK_BODY(45,45,45)/PANEL_DARK_BORDER(77,67,49)/PANEL_DARK_EDGE(120,120,120)` + `TOGGLE_ON_GREEN(80,190,140)`。
-- `popup_shell`：米色三段渐变 → 深灰主体填充 + 深棕边框 + 内高光边（原版截图实测）。
+- `token.rs`：PANEL_BEIGE_* → `PANEL_DARK_BODY(45,41,38)`（★ 2026-12-08 晚 sound.png 实测；中午 (45,45,45)+边框已纠正）+ `TOGGLE_ON_GREEN(80,190,140)`。
+- `popup_shell`：米色三段渐变 → 深炭灰主体**平坦填充**（★ 晚改：无边框/高光/渐变，sound.png 四边扫描实锤）。
 - `popup_ingamemenu`：☰ 深色半透明面板底（t.dim(PANEL_RECT_720,55,255)）恢复。
 - `draw_toggle`：开=原版纯绿填充（btn.cfg 皮肤渲染无独立 PNG → 用原版 P2 采样色）；关=BtnGray。
 - gameset/settings 取消：BtnNormal(蓝) → BtnGray(灰)。
+- ★ 2026-12-08 晚：声音设置标题'声音设置' 黑→浅灰 (227,226,226)（sound.png 实测；黑在深炭灰面板上不可见）。
 
 ### 判据（突变可杀伤，反转）
 - `popup_shell_draws_beige_panel` → **`popup_shell_draws_dark_panel`**（必须深灰主体，删填充→FAIL）。
@@ -77,8 +78,9 @@ cargo test 236 全绿 / clippy 0 警 / android release 0 错 / 14 JNI 符号 / `
 
 ### 诚实边界
 - 原版开关绿无独立 PNG（btn.cfg 皮肤渲染）→ 用原版 P2 采样色 (80,190,140) 填充（有出处）。
-- settings 无独立原版截图 → 取消/开关按同 Dialog 皮肤（gameset 实测外推）。
-- `dlg.png`/`popup.png` 位图未解出（只有 9patch cfg + 文本引用表）→ 面板按引擎自绘 + P2 实测色。
+- settings 无独立原版截图 → 取消/开关按同 Dialog 皮肤（sound.png 实测外推）。
+- `dlg.png`（SPAK datah_216, 24×67）经 dlg.cfg 9patch 校验（8,55,16,59 需 ≥24×114）**不满足** → 非面板皮肤（实为滑块/滚动条轨道）；`popup.png`（320×80）实为彩色按钮——均不用，面板按引擎自绘 + sound.png P2 实测色。
+- ★ 2026-12-08 晚用户指正：`gameset_orig_vs_fw.png`/`difficulty_orig_vs_fw.png` 左半**实为正向自渲染冒充原版**（"原版根本没有"）→ 已淘汰作证据，唯一弹窗面板证据 = `sound.png`（与 orig_game_real/orig_ingame_menu 同渲染，已确认真原版）。
 
 ## ROUND_53（2026-12-04，AI 挖雷驱动修复：暗棋"从不挖雷"根因）
 

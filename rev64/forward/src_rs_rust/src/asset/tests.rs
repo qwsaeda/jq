@@ -1091,9 +1091,10 @@ mod self_drawn_ui_removed_tests {
     use crate::asset::*;
     use crate::render::coord::ViewTransform;
 
-    /// ① 弹窗面板深灰主体（★ 2026-12-08 下午按原版截图实测：gameset_orig_vs_fw 左半 +
-    ///   difficulty_orig_vs_fw 左半 P2 采样 (45,45,45)，无渐变；原版 Dialog 皮肤 dlg.cfg）
-    ///   已【恢复】。突变：删深灰填充 → 面板区无 PANEL_DARK_BODY 像素 → FAIL。
+    /// ① 弹窗面板 = 深炭灰平坦填充（★ 2026-12-08 sound.png 真原版设备截图四边扫描实锤：
+    ///   面板体多点 (45,41,38)~(45,42,40)，板→面板四边直接过渡，无边框/高光/渐变。
+    ///   dlg.png(datah_216,24×67) 经 9patch 校验非面板，popup.png 实为彩色按钮——均不用。
+    ///   突变删填充 → FAIL）。
     #[test]
     fn popup_shell_draws_dark_panel() {
         let _l = crate::asset::TEST_FX_LOCK.lock().unwrap();
@@ -1103,20 +1104,20 @@ mod self_drawn_ui_removed_tests {
         // 面板 rect 取 NewGame 原值（135,482,450,315）
         popup_shell(&mut buf, w, h, 135.0, 482.0, 450.0, 315.0, &vt);
         let rgba = buf.into_rgba();
-        use crate::ui::token::palette as P;
-        let c = P::PANEL_DARK_BODY;
+        // 面板体 = 深炭灰 (45,41,38)，采样面板中部
         let mut hit = false;
-        // 采样面板中部（避开边框/高光），步长 2
-        for y in (500..780usize).step_by(2) {
-            for x in (150..570usize).step_by(2) {
+        for y in (520..780usize).step_by(2) {
+            for x in (160..560usize).step_by(2) {
                 let i = (y * w + x) * 4;
-                if rgba[i] == c[0] && rgba[i + 1] == c[1] && rgba[i + 2] == c[2] {
+                let (r, g, b) = (rgba[i], rgba[i + 1], rgba[i + 2]);
+                // 深炭灰 (45,41,38)
+                if (r as i32 - 45).abs() <= 3 && (g as i32 - 41).abs() <= 3 && (b as i32 - 38).abs() <= 3 {
                     hit = true; break;
                 }
             }
             if hit { break; }
         }
-        assert!(hit, "弹窗面板深灰主体必须渲染（原版截图实测 (45,45,45)；突变删填充 → FAIL）");
+        assert!(hit, "弹窗面板必须渲染深炭灰 (45,41,38)；突变删填充 → FAIL");
     }
 
     /// ② 复盘回放控制条（无对应 datah XML，纯自绘）已移除——popup_replay 不得写任何像素。

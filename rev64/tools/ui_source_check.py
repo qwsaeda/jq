@@ -146,12 +146,12 @@ if os.path.exists(ASSET_MOD):
     if "fn draw_number" in ms:
         fail("F: mod.rs 出现 fn draw_number（7 段自绘无原版出处，不得回流）")
     if "PANEL_DARK_BODY" in ms and "popup_shell" in ms:
-        # ★ 2026-12-08 下午按原版截图实测（gameset_orig_vs_fw/difficulty_orig_vs_fw 左半 P2 采样
-        #   (45,45,45) 深灰，无渐变；原版 Dialog 皮肤 dlg.cfg）→ 深灰面板已恢复，
-        #   popup_shell 必须画深灰主体（突变删填充 → FAIL）。上午误恢复米色渐变已改正。
+        # ★ 2026-12-08 sound.png 真原版设备截图实测：弹窗面板=深炭灰 (45,41,38) 平坦填充
+        #   （无边框/高光/渐变；dlg.png datah_216 经 9patch 校验非面板，popup.png 实为彩色按钮），
+        #   popup_shell 必须用 PANEL_DARK_BODY 渲染（突变删填充 → FAIL）。
         shell = ms.split("pub(crate) fn popup_shell")[1][:800] if "pub(crate) fn popup_shell" in ms else ""
         if "PANEL_DARK_BODY" not in shell:
-            fail("F: popup_shell 内缺 PANEL_DARK_BODY（弹窗面板深灰主体已按原版实测恢复，不得再删）")
+            fail("F: popup_shell 内缺 PANEL_DARK_BODY（弹窗面板=深炭灰 (45,41,38)，不得删）")
 if os.path.exists(ATLAS_RS):
     asrc = open(ATLAS_RS, encoding="utf-8").read()
     # 文字变体必须走运行时原版字体光栅化（TextAtlasKind），禁止自烘焙 PNG include_bytes!
@@ -173,9 +173,10 @@ for key, name in (("7 段数字", "Info 7 段数字"), ("复盘回放控制条",
 # ★ 2026-12-08：字体字形已恢复为原版出处（data_029），矩阵必须登记该 S4 溯源
 if "data_029" not in mx:
     fail("G: 矩阵未登记原版字体 data_029（字体字形恢复的出处链，缺失=出处断链）")
-# ★ 2026-12-08：弹窗面板深灰/☰ 面板底已恢复（原版截图实测），矩阵须登记恢复状态
-if "PANEL_DARK_BODY" not in mx and "深灰面板" not in mx:
-    fail("G: 矩阵未登记弹窗面板深灰主体恢复（原版截图实测 (45,45,45) + dlg.cfg，已恢复）")
+# ★ 2026-12-08：弹窗面板=原版深炭灰 (45,41,38)（sound.png 真原版设备截图实测，平坦无边框），
+#   矩阵必须登记该出处链（缺失=出处断链）
+if "PANEL_DARK_BODY" not in mx and "sound.png" not in mx and "(45,41,38)" not in mx:
+    fail("G: 矩阵未登记弹窗面板深炭灰 (45,41,38)（sound.png 真原版实测，出处链缺失）")
 
 # ── H. icon_config 弹窗图标：原版控件 rect 宽高全 0（引擎不渲染）─────────
 # ★ 2026-12-07 决定性溯源：datah/datax/datam 全部 44 处 <Window name="Icon"

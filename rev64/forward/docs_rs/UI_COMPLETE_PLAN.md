@@ -47,7 +47,7 @@
 | 开关（开/关） | `draw_toggle` | 皮肤 btn.cfg `datah_205`（★ 2026-12-08 原版 P2 实测开=纯绿 (80,190,140)）/`datah_209`(关)；状态字=原版字体 | 开=原版纯绿 + "开"；关=灰 + "关"（状态字 `TOGGLE_TEXT_H=22` 原版字体） |
 | 滑轨（音量） | `draw_slider` | slider.cfg `datah_240/243` + 纹理 `datah_241`(蓝胶囊)/`datah_242`(灰)/`datah_244`(白圆) | 轨道全宽灰 + 填充蓝（至滑块）+ 白圆滑块（48×48 不拉伸），滑块 x=vol% |
 | 弹窗遮罩 | `popup_shell` → `t.dim` | 模态交互遮罩（黑 alpha 0.35，`MODAL_DIM_DIV=65`） | 全屏 dim |
-| 弹窗面板 | **深灰主体 + 深棕边框**（★ 2026-12-08 原版截图实测：gameset_orig_vs_fw/difficulty_orig_vs_fw 左半 P2 采样 (45,45,45) 无渐变 + 边框 (77,67,49) + 内高光 (120,120,120)；原版 Dialog 皮肤 dlg.cfg） | 原版截图实测 (45,45,45)/(77,67,49)/(120,120,120) | `popup_shell` 深灰填充 + 2px 边框 + 内高光边 |
+| 弹窗面板 | **深炭灰主体平坦填充**（★ 2026-12-08 sound.png 真原版设备截图实测：面板体多点 (45,41,38)~(45,42,40)，四边扫描板→面板直接过渡，**无边框/高光/渐变**；原版 Dialog 皮肤 dlg.cfg；dlg.png datah_216 经 9patch 校验非面板） | sound.png P2 采样 (45,41,38) | `popup_shell` 深炭灰填充（PANEL_DARK_BODY，无边框） |
 | 文字（标题/标签/按钮） | `text_rows`/`dlg_label` | 字形=原版字体 `data_029`（运行时光栅化）；字串=原版 datah XML `text=` | `dlg_label`：按该行字形真实像素宽等比缩放至 `target_h`（`DLG_BTN_TEXT_H=30`）；`text_rows`：竖排行距 `ATLAS_ROW_STRIDE=46`（sound 40） |
 
 ---
@@ -269,7 +269,7 @@
 |---|---|---|
 | `text_rendered_from_original_font_not_selfbaked` | 文字必须存在 + 禁自烘焙 PNG 回流 + draw_number/自绘令牌仍禁 | 删文字调用/引用 PNG→FAIL |
 | `text_rasterizer_tests`（5 条） | 原版字体尺寸/中文光栅化/图集行布局/7 图集有像素/行号契约 | 改字号/行号→FAIL |
-| `popup_shell_draws_dark_panel` | 弹窗面板深灰主体已恢复（原版截图实测 (45,45,45)） | 删深灰填充→FAIL |
+| `popup_shell_draws_dark_panel` | 弹窗面板深炭灰主体已恢复（sound.png 真原版实测 (45,41,38)） | 删深炭灰填充→FAIL |
 | `popup_replay_draws_nothing` | 复盘控制条已删（无原版出处） | 加回控制条→FAIL |
 | `replay_screen_suppresses_anim_feedback` | Replay 屏抑制当前局动画 | 删抑制→FAIL |
 | `ingamemenu_keeps_original_icon_bitmaps` | ☰ 图标位图必须保留（防过度删除） | 删图标→FAIL |
@@ -288,7 +288,7 @@
 
 | 元素 | 状态 | 依据 |
 |---|---|---|
-| 弹窗面板深灰主体 + 深棕边框 | **已恢复**（原版截图实测 (45,45,45) + dlg.cfg，2026-12-08） | UI_SOURCE_TRACE §4.5 |
+| 弹窗面板深炭灰主体 | **已恢复**（sound.png 真原版实测 (45,41,38) 平坦，2026-12-08） | UI_SOURCE_TRACE §4.5 |
 | Info 数值框背景（INFO_BOX_BG） | **已删**（自绘半透明深色） | §4.3 |
 | 复盘回放控制条 | **已删**（无独立 datah XML） | §4.4 |
 | ☰ 菜单深色面板底 | **已恢复**（orig_ingame_menu 截图实锤 + P2 采样，2026-12-08） | §4.6 |
