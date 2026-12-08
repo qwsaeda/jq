@@ -312,10 +312,21 @@ pub(crate) fn popup_stats<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &Vie
                     + st.by_code[crate::state::Ev::Dead as usize];
                 let flips = st.by_code[crate::state::Ev::Flip as usize];
                 // 数值移到标签右侧（标签 cx=300，数值 x=410）
+                // ★ 2026-12-08 资源证据：datah_050 `Info` = `TransTextBox`（无 color 覆盖）
+                //   → StyleSet `TransTextBox color="white"` → **白字**，而面板 = dlg.cfg 浅灰
+                //   → 白字必须带黑描边（TransLabel 惯例，+2,+2 偏移先画黑字形，与 text_rows
+                //   shadow 同口径），否则白字在浅灰上不可读（ROUND_62 遗漏的缺陷）。
                 for (v, y720) in [(blue, 560.0f32), (red, 620.0), (st.total, 680.0), (flips, 718.0)] {
-                    if let Some((buf, bw, bh)) = super::text::render_string(&v.to_string(), 30, [255,255,255,255]) {
-                        let (dx, dy, dw, dh) = base_rect(vt, px + 260.0, py + (y720 - 450.0) - 14.0, 90.0, 28.0);
-                        // 等比缩放至目标高（数字宽按比例）
+                    let s = v.to_string();
+                    let (dx, dy, dw, dh) = base_rect(vt, px + 260.0, py + (y720 - 450.0) - 14.0, 90.0, 28.0);
+                    // 黑描边（先画 +2,+2 偏移黑字形）
+                    if let Some((sbuf, sbw, sbh)) = super::text::render_string(&s, 30, [0, 0, 0, 255]) {
+                        let scale = dh as f32 / sbh as f32;
+                        let dw_eff = (sbw as f32 * scale) as usize;
+                        t.blit_rgba(&sbuf, sbw, sbh, dx + (dw - dw_eff) / 2 + 2, dy + 2, dw_eff, dh);
+                    }
+                    // 白字本体（等比缩放至目标高，数字宽按比例）
+                    if let Some((buf, bw, bh)) = super::text::render_string(&s, 30, [255, 255, 255, 255]) {
                         let scale = dh as f32 / bh as f32;
                         let dw_eff = (bw as f32 * scale) as usize;
                         t.blit_rgba(&buf, bw, bh, dx + (dw - dw_eff) / 2, dy, dw_eff, dh);

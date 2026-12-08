@@ -1237,3 +1237,41 @@ mod self_drawn_ui_removed_tests {
         assert!(nonempty, "☰ 菜单原版图标位图应仍在（防过度删除：有出处元素不许删）");
     }
 }
+
+/// ★ 2026-12-08 ROUND_62 遗漏修复判据：datah_050 `Info` = `TransTextBox`（无 color 覆盖）
+///   → StyleSet `TransTextBox color="white"` → **白字**，面板 = dlg.cfg 浅灰
+///   → 数值必须带黑描边（+2,+2 先画黑字形，与 text_rows shadow 同口径），否则白字浅灰上不可读。
+///   突变：删数值黑描边 → 数值区黑像素归零 → FAIL。
+mod popup_stats_number_shadow_tests {
+    use crate::asset::*;
+    use crate::render::coord::ViewTransform;
+
+    #[test]
+    fn stats_numbers_have_black_shadow_on_light_panel() {
+        let _l = crate::asset::TEST_FX_LOCK.lock().unwrap();
+        let (w, h) = (720usize, 1280usize); // 720 基准 = 像素 1:1
+        let mut buf = CpuTarget::new(w, h);
+        let vt = ViewTransform::new(w as i32, h as i32);
+        let mut c = crate::evt::EventCounter::new();
+        for _ in 0..12 { c.record(crate::state::Ev::Move); }
+        for _ in 0..3 { c.record(crate::state::Ev::Eat); }
+        c.record(crate::state::Ev::Flip);
+        popup_stats(&mut buf, w, h, &vt, Some(&c));
+        let rgba = buf.into_rgba();
+        // 数值区（仅数值：避开标签 cx=300、标题 cx=360@473、底部按钮 y≥745）
+        //   720 基准：x 410-500（数值 x=410,宽 90）；y 546-732（4 数值 546/606/666/704 各高 28）
+        let (mut black, mut white) = (0usize, 0usize);
+        for y in 546..732usize {
+            for x in 410..500usize {
+                let i = (y * w + x) * 4;
+                let (r, g, b) = (rgba[i], rgba[i + 1], rgba[i + 2]);
+                if r < 60 && g < 60 && b < 60 { black += 1; }
+                if r > 235 && g > 235 && b > 235 { white += 1; }
+            }
+        }
+        assert!(white > 20,
+            "数值应有白字本体（TransTextBox color=white）；实测 white={}", white);
+        assert!(black > 20,
+            "数值白字在浅灰面板上必须有黑描边（突变删描边 → 黑像素 0 → FAIL）；实测 black={}", black);
+    }
+}
