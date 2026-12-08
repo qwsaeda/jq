@@ -275,7 +275,7 @@
 | `replay_screen_suppresses_anim_feedback` | Replay 屏抑制当前局动画 | 删抑制→FAIL |
 | `ingamemenu_keeps_original_icon_bitmaps` | ☰ 图标位图必须保留（防过度删除） | 删图标→FAIL |
 | `ingamemenu_has_original_panel_background` | ☰ 深色面板底已恢复（orig_ingame_menu 实锤） | 删 t.dim→FAIL |
-| `settings_cancel_is_gray_not_blue` / `gameset_cancel_is_gray_not_blue` | 取消=灰（原版实测 (160,160,160)） | 改蓝→FAIL |
+| `settings_cancel_is_blue` / `gameset_cancel_is_blue` | 取消=灰（原版实测 (160,160,160)） | 改蓝→FAIL |
 | `gameset_toggle_reflects_cfg_state` / `settings_toggle_skin_reflects_state` | 开关反映 cfg 状态 | 恒开→FAIL |
 | `slider_uses_token_colors` | 滑轨 = 原版平坦灰 (130,130,141) + 电平白字 | 改蓝胶囊/白圆→FAIL |
 | `ingame_menu_icon_geometry_self_consistent` | 图标几何集中表（无裸魔数） | 改魔数→FAIL |

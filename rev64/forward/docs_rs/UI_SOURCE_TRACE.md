@@ -57,7 +57,7 @@
 | 元素 | 此前（无出处/自绘） | 本轮溯源后（出处 + 证明） |
 |---|---|---|
 | 音量滑轨 | 自绘灰条 + 白方块（**无出处**，被用户指"自己画的"） | ★ 2026-12-08 二次纠正：旧"平坦灰 + 电平字"唯一依据是已作废的自渲染 sound.png → **回退为原版真纹理**：轨道 `datah_241` 蓝胶囊 9patch 拉伸 + 滑块 `datah_244` 白圆（并加滑块 clamp 到轨道内，端点不溢出）；电平字无第一手出处已删。判据 `slider_uses_original_textures`（突变改回平坦灰/删白圆 → FAIL） |
-| 取消按钮 | 灰色 BtnGray（**与原版不符**） | **★ 2026-12-08 终审：取消=蓝**（datah_001/012 Ok/Cancel 均 `style="Button"` 无覆盖 image → StyleSet Button 默认 `image="btn.cfg"` **蓝渐变**；旧"取消=灰（BtnGray）"系已作废 sound.png 误判，已改回 BtnNormal）；判据 `settings/gameset_cancel_is_gray_not_blue` 改断言蓝（突变改 BtnGray→FAIL） |
+| 取消按钮 | 灰色 BtnGray（**与原版不符**） | **★ 2026-12-08 终审：取消=蓝**（datah_001/012 Ok/Cancel 均 `style="Button"` 无覆盖 image → StyleSet Button 默认 `image="btn.cfg"` **蓝渐变**；旧"取消=灰（BtnGray）"系已作废 sound.png 误判，已改回 BtnNormal）；判据 `settings/gameset_cancel_is_blue` 改断言蓝（突变改 BtnGray→FAIL） |
 | 开关按钮 | BtnColor2 绿块 + 恒"开"（**无出处+不反映状态**） | **★ 2026-12-08 重新读 datah XML 纠正类型误判**：4 项 `Draw`/`Command`/`BingLei`/`BingQi` **全 `style="Button"`（非开关 Toggle）**，皮肤统一 = BtnNormal 蓝渐变（StyleSet Button 默认 `image="btn.cfg"`）；开/关仅状态字区分。旧"平坦灰 (130,130,141)"唯一依据是已作废的自渲染 sound.png。判据 `gameset_toggle_reflects_cfg_state`（突变改回灰方块/绿块 → FAIL） |
 | 按钮文字行号 | 各弹窗裸写 9/10/3/4/24…（**散落魔数**） | **dlg_rows 集中表**（ui/token.rs，行号=原版图集行）+ 判据 `dlg_rows_centralized_values`/`popups_no_literal_dlg_row`（突变改值→FAIL） |
 | ☰ 图标几何 | 函数内魔数 | **ingame_menu 集中表**（ui/token.rs）+ 判据 `ingame_menu_icon_geometry_self_consistent` |
@@ -143,7 +143,7 @@
   `datah_001`/`002`/`007`/`012` 的 Ok/Cancel/退出/继续按钮**全部 `style="Button"` 且无自定义 `image`**
   → StyleSet `Button` 默认 `image="btn.cfg"` **蓝色**，**确定/取消同为蓝渐变**（实测 (33,130,203)）。
   旧实现把取消/继续做成 `BtnGray` 灰，系已作废 `sound.png` 误判，**已全部改回 `BtnNormal`**。
-  判据：`ui_color_check` 10/10（含"取消=蓝渐变"）+ 单测 `settings_cancel_is_gray_not_blue`/`gameset_cancel_is_gray_not_blue` 已改断言蓝。
+  判据：`ui_color_check` 10/10（含"取消=蓝渐变"）+ 单测 `settings_cancel_is_blue`/`gameset_cancel_is_blue` 已改断言蓝。
 - 防回流判据：`popup_shell_draws_dark_panel`（`PanelSkin::Dark` 分支 = popup.cfg 深色，☰菜单/难度）+ `popup_shell_draws_dialog_light_panel`（`PanelSkin::Dialog` 分支 = dlg.cfg 浅灰，settings/gameset/newgame/exit/stats）+ `ui_color_check` 的 `panel_light_count`（浅灰，声音/游戏设置）+ `panel_wood_count`（深炭灰，人机难度）+ `is_blue_btn` 单测（取消=蓝）。
 - **★ 2026-12-08 深夜终审（用户"原版的apk不都项目里，自己分析"）—— ROUND_62：面板二分类按资源证据启用**：
   ① 全仓扫描 `datah_*` XML 的 `style=`/`image=`：**绝大多数弹窗 `style="Dialog"` 无 `image=` 覆盖**
@@ -185,8 +185,8 @@
 | `slider_uses_original_textures` | 滑轨 = datah_241 蓝胶囊轨道 + datah_244 白圆滑块（clamp 轨道内） | 改回平坦灰填充/删白圆→FAIL |
 | `gameset_toggle_reflects_cfg_state` | 4 设置项皮肤=BtnNormal 蓝渐变（datah_012 全 style=Button） | 改回灰方块/绿块→FAIL（实测蓝 (33,130,203)） |
 | `settings_toggle_skin_reflects_state` | Sound 设置项=蓝按钮（datah_001 style=Button） | 改回灰方块/恒绿→FAIL |
-| `settings_cancel_is_gray_not_blue` | settings 取消 = **蓝渐变**（★ 2026-12-08 重新读 datah_001：Cancel `style="Button"` 无覆盖 image → btn.cfg 蓝；旧"灰"系已作废 sound.png 误判） | 改 BtnGray→FAIL |
-| `gameset_cancel_is_gray_not_blue` | gameset 取消 = **蓝渐变**（同上，datah_012） | 改 BtnGray→FAIL |
+| `settings_cancel_is_blue` | settings 取消 = **蓝渐变**（★ 2026-12-08 重新读 datah_001：Cancel `style="Button"` 无覆盖 image → btn.cfg 蓝；旧"灰"系已作废 sound.png 误判） | 改 BtnGray→FAIL |
+| `gameset_cancel_is_blue` | gameset 取消 = **蓝渐变**（同上，datah_012） | 改 BtnGray→FAIL |
 | `dlg_rows_centralized_values` | 按钮文字行号集中表值（★ 文字已删，集中表仅留数据真值，防将来误改行号） | 改集中表值→FAIL |
 | `ingame_menu_icon_geometry_self_consistent` | ☰ 图标几何自洽（列/行/尺寸递增与面板覆盖） | 改列中心/尺寸→FAIL |
 | `ingamemenu_keeps_original_icon_bitmaps` | ★ 防**过度**删除：☰ 原版图标位图必须在 | 删图标位图→FAIL |

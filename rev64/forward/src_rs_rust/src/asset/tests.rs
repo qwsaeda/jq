@@ -992,7 +992,7 @@ mod popup_toggle_slider_tests {
 
 
     #[test]
-    fn settings_cancel_is_gray_not_blue() {
+    fn settings_cancel_is_blue() {
         let _l = crate::asset::TEST_FX_LOCK.lock().unwrap();
         crate::asset::FX_SOUND_ON.store(1, std::sync::atomic::Ordering::Relaxed);
         crate::asset::FX_BTN_SOUND_ON.store(1, std::sync::atomic::Ordering::Relaxed);
@@ -1013,7 +1013,7 @@ mod popup_toggle_slider_tests {
     }
 
     #[test]
-    fn gameset_cancel_is_gray_not_blue() {
+    fn gameset_cancel_is_blue() {
         let _l = crate::asset::TEST_FX_LOCK.lock().unwrap();
         let (w, h) = (720usize, 1280usize);
         let mut buf = CpuTarget::new(w, h);

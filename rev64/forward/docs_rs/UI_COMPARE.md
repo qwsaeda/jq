@@ -774,7 +774,7 @@ jq.setentry/OnEvent soundset 触发），渲染精确但非 ☰ 常规可达，�
 | 标题文字 | 自烘焙 | 浅灰（sound.png）——已作废 | **黑**（Title `color="black"`，浅灰面板上可见；`dlg_label_black`/`text_rows tint` 染黑） |
 | 标签文字 | 自烘焙 | 白（sound.png）——已作废 | **白 + 黑描边**（`color="white"` + TransLabel 惯例描边，白字浅灰上可读） |
 
-- **判据链**：`settings/gameset_cancel_is_gray_not_blue` → 改回断言**蓝**（`is_blue_btn`，突变改 BtnGray→FAIL）；`settings_toggle_skin_reflects_state`/`gameset_toggle_reflects_cfg_state` 改断言**蓝渐变**；`slider_uses_token_colors` → `slider_uses_original_textures`（蓝轨道+白圆，突变改平坦灰→FAIL）；`popup_shell_draws_dialog_light_panel`（Dialog 浅灰，突变改深色→FAIL）。
+- **判据链**：`settings/gameset_cancel_is_blue` → 改回断言**蓝**（`is_blue_btn`，突变改 BtnGray→FAIL）；`settings_toggle_skin_reflects_state`/`gameset_toggle_reflects_cfg_state` 改断言**蓝渐变**；`slider_uses_token_colors` → `slider_uses_original_textures`（蓝轨道+白圆，突变改平坦灰→FAIL）；`popup_shell_draws_dialog_light_panel`（Dialog 浅灰，突变改深色→FAIL）。
 - **视觉**：`ui_preview/gameset.png`/`settings.png`（**浅灰渐变面板** + 黑标题 + 白标签带黑边 + 蓝设置项 + 蓝确定/取消 + 蓝滑轨/白圆滑块），对齐军棋.apk 资源。
 - **门禁**：`ui_color_check.py` 13 项（面板浅灰×2/难度深炭灰/设置项蓝×2/蓝轨道/白圆滑块/确定取消蓝）+ `ui_source_check.py`；237 测试全绿 + clippy 0 警 + android 0 错 + 四门禁 PASS。
 - **诚实边界**：dlg.png 9patch (8,55,16,59) 对 24×67 退化 → 引擎 fallback 直接拉伸；体渐变按实测逐行近似（非逐像素 blit）。真原版声音/游戏设置截图**仍无**（dlg.cfg 生效与否无法最终自证，资源证据已压倒性支持浅灰）。

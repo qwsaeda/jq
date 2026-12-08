@@ -67,7 +67,7 @@ cargo test 236 全绿（含 5 新文字判据）/ clippy -D warnings 0 警 / and
 ### 判据（突变可杀伤，反转）
 - `popup_shell_draws_beige_panel` → **`popup_shell_draws_dark_panel`**（必须深灰半透明主体，删填充/改不透明→FAIL）。
 - `ingamemenu_has_no_self_drawn_overlay` → **`ingamemenu_has_original_panel_background`**（必须有半透明面板，删 t.dim→FAIL）。
-- `settings/gameset_cancel_is_blue_not_gray` → **`settings/gameset_cancel_is_gray_not_blue`**（必须灰，改蓝→FAIL）。
+- `settings/gameset_cancel_is_blue_not_gray` → **`settings/gameset_cancel_is_gray_not_blue`**（必须灰，改蓝→FAIL）→ **★ ROUND_62 再改名 `settings/gameset_cancel_is_blue`**（资源证据：Cancel `style="Button"` 无覆盖 → btn.cfg 蓝；"必须灰"系已作废 sound.png 误判，撤销）。
 - `settings_toggle_skin_reflects_state`/`gameset_toggle_reflects_cfg_state`：开态断言蓝→绿→**灰 (130,130,141)**。
 - `ui_color_check.py` CHECKS：面板 is_deep_charcoal（区域扫描木透计数）/ 开关 is_switch_gray / 取消 is_gray（7/7 PASS）。
 - `ui_source_check.py` Check F/G：PANEL_BEIGE → PANEL_DARK_BODY；矩阵登记深灰半透明恢复。
