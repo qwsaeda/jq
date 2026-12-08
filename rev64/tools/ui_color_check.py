@@ -65,6 +65,28 @@ def panel_light_count(im, x0, y0, x1, y1):
                 n += 1
     return n
 
+def text_black_count(im, x0, y0, x1, y1):
+    """区域内近黑像素计数（标题 color="black" → tint 黑；白标签的黑描边）。
+    面板最暗浅灰 184 > 80 → 面板不计入；蓝按钮不计入（r 不低）。"""
+    n = 0
+    for y in range(y0, y1, 2):
+        for x in range(x0, x1, 2):
+            r, g, b = im.getpixel((x, y))
+            if r < 80 and g < 80 and b < 80:
+                n += 1
+    return n
+
+def text_white_count(im, x0, y0, x1, y1):
+    """区域内纯白像素计数（标签 color="white" → tint 白）。
+    ★ 阈值 r>=250：纯白字形 254，面板最亮浅灰 237 —— 必须区分，否则面板顶会被误计为白字。"""
+    n = 0
+    for y in range(y0, y1, 2):
+        for x in range(x0, x1, 2):
+            r, g, b = im.getpixel((x, y))
+            if r >= 250 and g >= 250 and b >= 250:
+                n += 1
+    return n
+
 CHECKS = [
     # 难度按钮：原版九宫格蓝渐变（布局/翻棋列统一用 btn.png 蓝，无自创紫）
     ("difficulty", (390, 658), is_blue,  "难度布局按钮=原版蓝渐变皮肤"),
@@ -94,6 +116,24 @@ CHECKS = [
     ("gameset",    (581, 1028), is_blue, "游戏设置取消=原版蓝渐变(与确定同色,XML未覆盖image)"),
     ("settings",   (362, 974),  is_blue, "声音设置确定=原版蓝渐变皮肤(btn.cfg)"),
     ("settings",   (629, 974),  is_blue, "声音设置取消=原版蓝渐变(与确定同色,XML未覆盖image)"),
+    # ★ 2026-12-09 补门禁缺口：原 13 项只覆盖面板/按钮/滑轨，**文字色无回归判据** ——
+    #   ROUND_62 stats 数值白字描边遗漏正因该缺口（面板改浅灰后白字不可读却无门禁报警）。
+    #   资源证据：Title color="black" → 染黑；标签 color="white" + 黑描边（TransLabel 惯例）。
+    ("settings", (477, 594), lambda r, g, b: text_black_count(_IMG["settings"], 380, 570, 580, 620) >= 100,
+     "声音设置标题=黑字(Title color=black,浅灰面板上可见)"),
+    ("settings", (296, 688), lambda r, g, b: (text_white_count(_IMG["settings"], 250, 660, 420, 720) >= 40
+                                              and text_black_count(_IMG["settings"], 250, 660, 420, 720) >= 30),
+     "声音设置标签=白字+黑描边(color=white,浅灰上可读)"),
+    ("gameset",  (450, 541), lambda r, g, b: text_black_count(_IMG["gameset"], 380, 510, 580, 580) >= 100,
+     "游戏设置标题=黑字(Title color=black)"),
+    ("gameset",  (294, 641), lambda r, g, b: (text_white_count(_IMG["gameset"], 250, 610, 420, 680) >= 40
+                                              and text_black_count(_IMG["gameset"], 250, 610, 420, 680) >= 30),
+     "游戏设置标签=白字+黑描边"),
+    ("stats",    (375, 700), lambda r, g, b: (text_white_count(_IMG["stats"], 300, 675, 450, 725) >= 40
+                                              and text_black_count(_IMG["stats"], 300, 675, 450, 725) >= 30),
+     "对局信息数据标签=白字+黑描边"),
+    ("stats",    (450, 591), lambda r, g, b: text_black_count(_IMG["stats"], 300, 560, 600, 620) >= 100,
+     "对局信息标题=黑字(Title color=black)"),
 ]
 
 _IMG = {}
