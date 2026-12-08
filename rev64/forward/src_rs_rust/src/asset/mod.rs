@@ -252,8 +252,13 @@ mod imp {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum PanelSkin {
     /// ① dlg.cfg（StyleSet `Dialog` 默认）：dlg.png 24×67 浅灰渐变 + 灰边 + 深色底边。
-    ///    用于 datah_001 声音设置 / datah_012 游戏设置 等 `style="Dialog"` 弹窗
-    ///    （Title `color="black"` 要求浅色面板）。
+    ///    datah_001 声音设置 / datah_012 游戏设置 等 `style="Dialog"` 弹窗的**规格出处**。
+    ///    ★ 2026-12-08 **多数决回退：当前未启用**（dead_code）——datah_001/012 的 Title + 3 标签 +
+    ///    按钮文字**全是白字**（`color="white"` / StyleSet Button 默认 `color="white"`），占绝对多数；
+    ///    Title `color="black"` 系少数派且与白字矛盾（浅色面板会让白字全灭，UI 不可用）。
+    ///    故原版实际渲染=深色面板+白字（dlg.cfg 位图未生效），本变体仅作规格证据保留，
+    ///    待真原版声音设置截图（当前**无**）裁决后启用。见 UI_SOURCE_TRACE §4.5。
+    #[allow(dead_code)]
     Dialog,
     /// ② popup.cfg（深色半透明，PANEL_DARK_BODY）：用于显式 `image="popup.cfg"` 的
     ///    ☰ 菜单 / 人机难度 等弹窗（真原版 orig_ingame_menu 颜色代数解出 α0.786）。

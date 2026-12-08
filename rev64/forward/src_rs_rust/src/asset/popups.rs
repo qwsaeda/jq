@@ -10,7 +10,7 @@
 //!   ③ Info 7 段数字（原版为系统字体 TransTextBox，Rust 无字体渲染）
 //!   ④ 复盘回放控制条（无对应 datah XML）
 //!   ☰ 菜单深色面板底（t.dim 自绘）一并移除。
-//!   **保留**：全部有原版出处（S3 位图 / S2 cfg）的皮肤——按钮 BtnNormal/BtnGray
+//!   **保留**：全部有原版出处（S3 位图 / S2 cfg）的皮肤——按钮 BtnNormal
 //!   （datah_207/209）、开关（btn.cfg）、滑轨（datah_241/242/244）、☰ 图标位图
 //!   （imen_icons_atlas）、☰/↩ 图标（imen_hamburger_atlas）。
 use crate::asset::{DrawTarget, Tex, blit_9slice, base_rect, dlg_label, text_rows, popup_shell, PanelSkin};
@@ -87,19 +87,20 @@ pub(crate) fn popup_gameset<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &V
                                            cfg: &[u8; 5]) {
             let p = &crate::ui::SETTINGS_PANEL;
             popup_shell(t, w, h, p.x as f32, p.y as f32, p.w as f32, p.h as f32, vt,
-                        PanelSkin::Dialog); // ★ datah_012 style="Dialog"→dlg.cfg 浅色
+                        PanelSkin::Dark); // ★ 2026-12-08 多数决回退：同 popup_settings 依据
             // ★ UI_DESIGN_SDD §1.3：4 规则开关（和棋/大本营/吃地雷/吃军旗）用 draw_toggle 单一实现
-            //   （开=原版纯绿 / 关=灰，按 cfg[i] 状态）。
-            //   4=确定(蓝) 5=取消(灰)——★ 2026-12-08 原版截图实测取消=灰（gameset_orig_vs_fw 左半 (160,160,160)），
-            //   此前"原版 datah_012 实证双蓝"系误判（XML 不含颜色，颜色来自皮肤 btn.cfg）。
+            //   （开/关=原版平坦灰 (130,130,141)，按 cfg[i] 状态）。
+            //   ★ 2026-12-08 用户"取消按钮是灰的 说明你不对"实锤：4=确定/5=取消**同为蓝**
+            //   （datah_012 Ok/Cancel 均 style="Button" 无自定义 image → StyleSet Button 默认 btn.cfg 蓝）。
             for (i, &(x0,y0,x1,y1)) in crate::ui::GAMESET_BTNS_ORIG.iter().enumerate() {
                 if i < 4 {
                     draw_toggle(t, vt, x0 as f32, y0 as f32, x1 as f32, y1 as f32, cfg[i] == 1);
                 } else {
-                    // ★ 原版截图实测：4=确定蓝（BtnNormal）/ 5=取消灰（BtnGray）
-                    let skin = if i == 4 { Tex::BtnNormal } else { Tex::BtnGray };
+                    // ★ 2026-12-08 用户"取消按钮是灰的 说明你不对"实锤：datah_012 的 Ok/Cancel 均
+                    //   style="Button" 且无自定义 image → StyleSet Button 默认 image="btn.cfg" **蓝色**，
+                    //   确定/取消**同为蓝渐变**（旧 BtnGray 系已作废 sound.png 误判，已纠正）。
                     let (a,b,cw,ch) = base_rect(vt, x0 as f32, y0 as f32, (x1-x0) as f32, (y1-y0) as f32);
-                    blit_9slice(t, skin, a,b,cw,ch, 8,16,8,16, [255,255,255,255]);
+                    blit_9slice(t, Tex::BtnNormal, a,b,cw,ch, 8,16,8,16, [255,255,255,255]);
                 }
             }
             // ★ 2026-12-08 用户"我要的是原版出处"：文字恢复，图集已改【运行时原版字体光栅化】
@@ -120,7 +121,10 @@ pub(crate) fn popup_gameset<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &V
 pub(crate) fn popup_settings<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &ViewTransform) {
             let p = &crate::ui::SETTINGS_PANEL_ORIG;
             popup_shell(t, w, h, p.x as f32, p.y as f32, p.w as f32, p.h as f32, vt,
-                        PanelSkin::Dialog); // ★ datah_001 style="Dialog"→dlg.cfg 浅色
+                        PanelSkin::Dark); // ★ 2026-12-08 多数决回退：datah_001 白字占绝对多数
+                        //   （Title + 3 标签 color="white" + 按钮文字 Button 默认 white）→ 浅色面板
+                        //   会让全部文字不可见；原版实际渲染=深色面板+白字（dlg.cfg 位图未生效）。
+                        //   Title color="black" 是少数派且与白字矛盾，已按多数决取深色，见 UI_SOURCE_TRACE §4.5
             // 5 控件：0=Sound 1=BtnSound 2=Volume 3=Ok 4=Cancel
             //   toggle（原版 btn.cfg 皮肤）/ slider（原版 datah_241/242/244 纹理）保留。
             // ★ 2026-12-08 文字恢复（运行时原版字体光栅化）：标题/标签/确定/取消。
@@ -130,11 +134,11 @@ pub(crate) fn popup_settings<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &
                     1 => draw_toggle(t, vt, x0 as f32, y0 as f32, x1 as f32, y1 as f32, super::ui_btn_sound_on()),
                     2 => draw_slider(t, vt, x0 as f32, y0 as f32, x1 as f32, y1 as f32, super::ui_volume()),
                     3 | 4 => {
-                        // ★ 2026-12-08 原版截图实测：3=确定蓝（BtnNormal）/ 4=取消灰（BtnGray），
-                        //   此前"原版 datah_012 实证双蓝"系误判（XML 不含颜色，颜色来自皮肤 btn.cfg）。
-                        let skin = if i == 3 { Tex::BtnNormal } else { Tex::BtnGray };
+                        // ★ 2026-12-08 用户"取消按钮是灰的 说明你不对"实锤：datah_001 的 Ok/Cancel 均
+                        //   style="Button" 且无自定义 image → StyleSet Button 默认 image="btn.cfg" **蓝色**，
+                        //   确定/取消**同为蓝渐变**（旧 BtnGray 系已作废 sound.png 误判，已纠正）。
                         let (a,b,cw,ch) = base_rect(vt, x0 as f32, y0 as f32, (x1-x0) as f32, (y1-y0) as f32);
-                        blit_9slice(t, skin, a,b,cw,ch, 8,16,8,16, [255,255,255,255]);
+                        blit_9slice(t, Tex::BtnNormal, a,b,cw,ch, 8,16,8,16, [255,255,255,255]);
                     }
                     _ => {}
                 }
@@ -186,10 +190,12 @@ pub(crate) fn popup_ingamemenu<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt:
     /// [NewGame] 弹窗覆盖层（从 build_scene 提函数，保绘制顺序，ROUND_重构）。
 pub(crate) fn popup_newgame<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &ViewTransform) {
             popup_shell(t, w, h, 135.0, 482.0, 450.0, 315.0, vt, PanelSkin::default());
-            for (i, &(x0,y0,x1,y1)) in crate::ui::NEWGAME_BTNS_ORIG.iter().enumerate() {
+            for &(x0,y0,x1,y1) in crate::ui::NEWGAME_BTNS_ORIG.iter() {
                 let (a,b,cw,ch) = base_rect(vt, x0 as f32, y0 as f32, (x1-x0) as f32, (y1-y0) as f32);
-                if i == 1 { blit_9slice(t, Tex::BtnGray, a,b,cw,ch, 8,16,8,16, [255,255,255,255]); }
-                else { blit_9slice(t, Tex::BtnNormal, a,b,cw,ch, 8,16,8,16, [255,255,255,255]); }
+                // ★ 2026-12-08 用户"取消按钮是灰的 说明你不对"实锤：datah_002 Ok/Cancel 均
+                //   style="Button" 且无自定义 image → StyleSet Button 默认 image="btn.cfg" **蓝色**，
+                //   确定/取消**同为蓝渐变**（旧 i==1 走 BtnGray 系已作废 sound.png 误判，已纠正）。
+                blit_9slice(t, Tex::BtnNormal, a,b,cw,ch, 8,16,8,16, [255,255,255,255]);
             }
             // ★ 2026-12-08 文字恢复（运行时原版字体光栅化）：标题/玩法标签/值/确定/取消。
             let rows = [(0usize, 360.0f32, 508.0f32, 200.0f32, 46.0f32),
@@ -227,10 +233,12 @@ pub(crate) fn popup_difficulty<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt:
     /// [ExitConfirm] 弹窗覆盖层（从 build_scene 提函数，保绘制顺序，ROUND_重构）。
 pub(crate) fn popup_exitconfirm<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &ViewTransform) {
             popup_shell(t, w, h, 135.0, 530.0, 450.0, 220.0, vt, PanelSkin::default());
-            // 原版皮肤：退出(确定)=蓝渐变 / 继续(取消)=灰
+            // ★ 2026-12-08 用户"取消按钮是灰的 说明你不对"实锤：datah_007 Ok/Cancel 均
+            //   style="Button" 且无自定义 image → StyleSet Button 默认 image="btn.cfg" **蓝色**，
+            //   退出/继续**同为蓝渐变**（旧 EXIT_BTN_STAY 走 BtnGray 系已作废 sound.png 误判，已纠正）。
             for (rect, skin) in &[
                 (crate::ui::EXIT_BTN_QUIT, Tex::BtnNormal),
-                (crate::ui::EXIT_BTN_STAY, Tex::BtnGray),
+                (crate::ui::EXIT_BTN_STAY, Tex::BtnNormal),
             ] {
                 let (rx,ry,rw,rh) = base_rect(vt, rect.x as f32, rect.y as f32, rect.w as f32, rect.h as f32);
                 blit_9slice(t, *skin, rx,ry,rw,rh, 8,16,8,16, [255,255,255,255]);

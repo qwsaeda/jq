@@ -893,10 +893,14 @@ mod popup_toggle_slider_tests {
     use crate::asset::*;
     use crate::render::coord::ViewTransform;
 
-    fn is_gray_btn(a: &[u8]) -> bool {
-        // BtnGray 灰渐变：r≈g≈b（±12），排除蓝按钮
-        a[3] >= 200 && (a[0] as i32 - a[2] as i32).abs() <= 12
-            && (a[0] as i32 - a[1] as i32).abs() <= 12
+    fn is_blue_btn(a: &[u8]) -> bool {
+        // BtnNormal（btn.png 蓝渐变 96,179,241→10,85,164；@900 基准实测 (33,130,203)）：
+        // b 显著大于 r/g，排除灰按钮（r≈g≈b）。
+        // ★ 2026-12-08 用户"取消按钮是灰的 说明你不对"实锤：datah XML 的 Ok/Cancel 均
+        //   style="Button" 且无自定义 image → StyleSet Button 默认 image="btn.cfg" **蓝色**，
+        //   确定/取消**同为蓝渐变**（旧 is_gray_btn 系已作废 sound.png 误判，已删除）。
+        a[3] >= 200 && a[2] > 150 && (a[2] as i32 - a[0] as i32) > 60
+            && (a[2] as i32 - a[1] as i32) > 30
     }
 
     fn is_switch_gray(a: &[u8]) -> bool {
@@ -973,12 +977,12 @@ mod popup_toggle_slider_tests {
         popup_settings(&mut buf, w, h, &vt);
         let rgba = buf.into_rgba();
         // SETTINGS_BTNS_ORIG[4] = 取消 375,750-555,810；中心 (465,780)。取左缘内侧 (400,780)。
-        // ★ 2026-12-08 原版截图实测：取消=灰（gameset_orig_vs_fw 左半 (160,160,160)）；
-        //   此前"原版 datah_012 实证双蓝"系误判（XML 不含颜色）。
+        // ★ 2026-12-08 用户"取消按钮是灰的 说明你不对"实锤：datah_001 Ok/Cancel 均 style="Button"
+        //   且无自定义 image → StyleSet Button 默认 image="btn.cfg" **蓝色**，取消=蓝渐变。
         let i = (780 * w + 400) * 4;
         let px = &rgba[i..i + 4];
-        assert!(is_gray_btn(px),
-            "settings 取消按钮应为灰（原版截图实测 (160,160,160)），实测 {:?}（突变改回 BtnNormal 蓝 → FAIL）",
+        assert!(is_blue_btn(px),
+            "settings 取消按钮应为蓝渐变（datah_001 style=Button 无覆盖 image → btn.cfg 蓝），实测 {:?}（突变改回 BtnGray 灰 → FAIL）",
             &px[..3]);
     }
 
@@ -992,10 +996,12 @@ mod popup_toggle_slider_tests {
         popup_gameset(&mut buf, w, h, &vt, &cfg);
         let rgba = buf.into_rgba();
         // GAMESET_BTNS_ORIG[5] = 取消 375,793-555,853；中心 (465,823)。取左缘内侧 (400,823)。
+        // ★ 2026-12-08 用户"取消按钮是灰的 说明你不对"实锤：datah_012 Ok/Cancel 均 style="Button"
+        //   且无自定义 image → StyleSet Button 默认 image="btn.cfg" **蓝色**，取消=蓝渐变。
         let i = (823 * w + 400) * 4;
         let px = &rgba[i..i + 4];
-        assert!(is_gray_btn(px),
-            "gameset 取消按钮应为灰（原版截图实测 (160,160,160)），实测 {:?}（突变改回 BtnNormal 蓝 → FAIL）",
+        assert!(is_blue_btn(px),
+            "gameset 取消按钮应为蓝渐变（datah_012 style=Button 无覆盖 image → btn.cfg 蓝），实测 {:?}（突变改回 BtnGray 灰 → FAIL）",
             &px[..3]);
     }
 

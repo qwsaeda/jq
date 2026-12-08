@@ -111,13 +111,23 @@
     - `Dialog` 默认 `image="dlg.cfg"`（`datah_215` = `dlg.png,8,55,16,59`；`dlg.png` 24×67 浅灰渐变 顶237→底184 + 深色底边10 + 灰边105）
     - 显式 `image="popup.cfg"`（`data_114` = `popup.png,8,8,16,16`）→ 深色半透明
   - **按 datah XML 的 `style=`/`image=` 属性区分**：
-    - `datah_001`（声音设置）/ `datah_012`（游戏设置）均 `style="Dialog"` → **`PanelSkin::Dialog` 浅色**
-      **判据 = Title `color="black"`**（黑字只在浅色面板可见；深色面板会把黑标题完全吞没）
+    - `datah_001`（声音设置）/ `datah_012`（游戏设置）均 `style="Dialog"` → 规格出处 = dlg.cfg 浅色
     - `datah_006`（☰ 菜单）/ 人机难度 `image="popup.cfg"` → **`PanelSkin::Dark` 深色半透明**
       （真原版 `orig_ingame_menu.png` 颜色代数解出 纯黑 @α0.786）
-- **实现**：`popup_shell(..., skin: PanelSkin)` 二分支；`Dialog` 画浅灰 (210,210,210) + 灰边 105 + 深色底边 10（`PANEL_DIALOG_*` 令牌）；`Dark` 画深炭灰 (23,22,27)@204（`PANEL_DARK_*` 令牌）。
-- **★ 诚实边界（证据矛盾，未解决）**：`datah_001`/`datah_012` 的**标签字 `color="white"`（白字）与 `PanelSkin::Dialog` 浅色面板冲突**——白字在浅灰 (210) 上不可读；而 Title `color="black"` 又要求浅色面板。两条证据（Title 黑 / 标签白）互相矛盾，**疑原版引擎的 `dlg.cfg` 皮肤未实际生效**（引擎回退到某种深色自绘面板，使白标签可见，Title 黑字则不可见）。本版按 **Title 黑字 + dlg.cfg** 的规格证据取浅色，**标签白字在浅色面板上的可读性缺口如实登记**，待真原版声音设置截图（当前**无**）裁决。
-- 防回流判据：`popup_shell_draws_dark_panel`（`PanelSkin::Dark` 分支，☰ 菜单/人机难度）+ `ui_color_check` 的 `panel_light_count`（`Dialog` 浅色，声音设置/游戏设置）+ `panel_wood_count`（`Dark` 深色，人机难度）。
+  - **★ 2026-12-08 多数决回退（Dialog 变体现为 `dead_code` 保留，不启用）**：
+    `datah_001`/`datah_012` 内**白字占绝对多数**——Title 外的 3 个标签均 `color="white"`，
+    确定/取消文字走 StyleSet `Button` 默认 `color="white"`；唯 Title 一处 `color="black"`。
+    若面板取 dlg.cfg 浅色 (210)，**全部白字（标签+按钮文字）在浅灰上不可读，UI 直接不可用**；
+    反之取深色面板则白字全可见，仅 Title 黑字不可见（原版缺陷，诚实登记）。
+    → 原版实际渲染必为**深色面板 + 白字**（`dlg.cfg` 位图未实际生效），故 `PanelSkin::Dialog`
+    仅作**规格证据保留**（`#[allow(dead_code)]`），待真原版声音设置截图（当前**无**）裁决后才启用。
+- **实现**：`popup_shell(..., skin: PanelSkin)` 二分支；`Dialog` 分支已写全（浅灰 (210,210,210) + 灰边 105 + 深色底边 10，`PANEL_DIALOG_*` 令牌）但当前不构造；`Dark` 画深炭灰 (23,22,27)@204（`PANEL_DARK_*` 令牌），**全部弹窗当前走 `Dark`**。
+- **★ 2026-12-08 用户"取消按钮是灰的 说明你不对"实锤（同一轮纠正）**：
+  `datah_001`/`002`/`007`/`012` 的 Ok/Cancel/退出/继续按钮**全部 `style="Button"` 且无自定义 `image`**
+  → StyleSet `Button` 默认 `image="btn.cfg"` **蓝色**，**确定/取消同为蓝渐变**（实测 (33,130,203)）。
+  旧实现把取消/继续做成 `BtnGray` 灰，系已作废 `sound.png` 误判，**已全部改回 `BtnNormal`**。
+  判据：`ui_color_check` 10/10（含"取消=蓝渐变"）+ 单测 `settings_cancel_is_gray_not_blue`/`gameset_cancel_is_gray_not_blue` 已改断言蓝。
+- 防回流判据：`popup_shell_draws_dark_panel`（`PanelSkin::Dark` 分支，全部弹窗）+ `ui_color_check` 的 `panel_wood_count`（深炭灰，声音设置/游戏设置/人机难度）+ `is_blue_btn` 单测（取消=蓝）。
 
 ### 4.6 ☰ 菜单深色面板底 —— ★ 2026-12-08 已恢复（原版出处实锤）
 - **★ 2026-12-08 决定性溯源**：`orig_ingame_menu.png` 原版截图实锤——☰ 菜单有**深色半透明面板底**（datah_006 `<Window style="Dialog" rect="0,0,450,285" image="popup.cfg" modal="true">`）；P2 采样：面板内 (22,31,0)/边框 (105,105,105)（棋盘透出微光=半透明）。
