@@ -13,7 +13,7 @@
 >
 > 证明类别：
 > - **P1 XML 解码**：datah_XXX.bin GBK 解码全文可读，控件 rect 逐条核对。
-> - **P2 像素采样**：原版实证截图采样色值（如按钮蓝 (69,161,230) / 面板深炭灰（木透 (45,41,38)）/ 开关灰 (130,130,141)）。
+> - **P2 像素采样**：原版实证截图采样色值（如按钮蓝 (69,161,230) / 面板深炭灰（木透 (45,41,38)）/ 设置项按钮蓝 (33,130,203)）。
 > - **P3 9patch 内边距**：切片定义 `image,l,t,r,b` 与纹理尺寸匹配（拉伸区 ≥0）。
 > - **P4 突变判据**：`asset::tests` 挂组件/颜色/行号，突变删改→FAIL（判据非空转）。
 > - **P5 设备视觉验证**：装机后 `screencap` 截图人工/像素核对，pid 存活 + 0 Fatal。
@@ -44,8 +44,8 @@
 | 按钮（蓝渐变） | **btn.cfg** = `datah_205`（`btn.png,8,29,16,30`）；纹理 **datah_207**（24×64 蓝渐变圆角 9patch）；StyleSet `Button→btn.cfg` | P3（24×64 ≥ 29+30）+ P2（蓝 (69,161,230)） |
 | 按钮按下态 | **btn1.cfg** = `datah_206`（`btn1.png,8,31,16,32`）；纹理 **datah_208**（24×64） | P3 |
 | 灰按钮 | 纹理 **datah_209**（24×64 灰） | P3 + P2 |
-| 开关状态字"开/关" | **★ 2026-12-08 已恢复**：字形 = 原版字体 `data_029`（运行时光栅化）+ 字串 = 原版 datah_012 `text=`（开/关）；开关皮肤（btn.cfg 原版蓝/灰）**保留** | P4（`text_rendered_from_original_font_not_selfbaked`）+ P2（开关蓝/灰皮肤） |
-| 音量滑轨 | **slider.cfg** = `datah_240`（`slider_shaft.png,16,0,32,48`）+ `datah_243`（`slider_thumb.png,0,0,48,48`）；纹理 **datah_241**(蓝胶囊)/**datah_242**(灰胶囊)/**datah_244**(白圆)（**S3**，2026-12-07 溯源接入） | ★ 2026-12-08 sound.png 真原版实测：**滑轨=平坦灰 (130,130,141) 无蓝填充/白圆滑块**，当前音量以白字电平「低/中/高」显示在值位置（实测「中」白字 @42%）。datah_241/242/244 纹理**未在渲染中使用**（原版引擎按 slider.cfg 皮肤自绘平坦灰 + 电平字，非位图） |
+| 设置项状态字"开/关" | **★ 2026-12-08 已恢复**：字形 = 原版字体 `data_029`（运行时光栅化）+ 字串 = 原版 datah_012 `text=`（开/关）；**皮肤 = 原版 Button 蓝渐变**（datah_001 `Sound`/`BtnSound`、datah_012 `Draw`/`Command`/`BingLei`/`BingQi` **全 `style="Button"` 非开关**，StyleSet Button 默认 `image="btn.cfg"`） | P4（`text_rendered_from_original_font_not_selfbaked`）+ P2（蓝渐变 (33,130,203)） |
+| 音量滑轨 | **slider.cfg** = `datah_240`（`slider_shaft.png,16,0,32,48`）+ `datah_243`（`slider_thumb.png,0,0,48,48`）；纹理 **datah_241**(蓝胶囊)/**datah_242**(灰胶囊)/**datah_244**(白圆)（**S3**，2026-12-07 溯源接入） | **★ 2026-12-08 回退为真纹理渲染**：轨道 = `datah_241` 蓝胶囊（alpha 遮罩 36×16 横条，两端留 6px 圆头、中段横向 9patch 拉伸）+ 滑块 = `datah_244` 不透明白圆 (202,202,202)（`datah_243` `0,0,48,48` 不拉伸，中心 clamp 轨道内） |
 | 小按钮 sbtn | **sbtn.cfg** = `datah_228`（`sbtn.png,8,19,16,20`）+ `datah_229/233`（sbtn1/sbtn2） | P3 |
 | ☰ 菜单 8 图标 | 原版 `imen_icons_atlas.png`（datax 图标组，S3）；图标文字 = 原版图集行 13-20（S4） | P4（ingame_menu 几何自洽判据） |
 | 对局信息数值框 | Info TransTextBox（datah_050 rect 30,75,390,285）；**★ 2026-12-08 数值用原版字体 data_029 光栅化**（替代 7 段自绘，有原版出处）；3 按钮皮肤（datah_207）**保留** | P1（布局 rect）+ P4（`text_rendered_from_original_font_not_selfbaked` 禁自烘焙回流） |
@@ -56,9 +56,9 @@
 
 | 元素 | 此前（无出处/自绘） | 本轮溯源后（出处 + 证明） |
 |---|---|---|
-| 音量滑轨 | 自绘灰条 + 白方块（**无出处**，被用户指"自己画的"） | ★ 2026-12-08 sound.png 真原版实测：**平坦灰 (130,130,141) + 电平白字「低/中/高」@值位置**（无蓝填充/白圆）。旧用 datah_241/242/244 蓝胶囊+白圆——**与原版不符，已回退**（原版引擎按 slider.cfg 皮肤自绘，非位图）；判据 `slider_uses_token_colors` 改查平坦灰 + 电平白字（突变改回蓝胶囊/白圆→FAIL 实测） |
+| 音量滑轨 | 自绘灰条 + 白方块（**无出处**，被用户指"自己画的"） | ★ 2026-12-08 二次纠正：旧"平坦灰 + 电平字"唯一依据是已作废的自渲染 sound.png → **回退为原版真纹理**：轨道 `datah_241` 蓝胶囊 9patch 拉伸 + 滑块 `datah_244` 白圆（并加滑块 clamp 到轨道内，端点不溢出）；电平字无第一手出处已删。判据 `slider_uses_original_textures`（突变改回平坦灰/删白圆 → FAIL） |
 | 取消按钮 | 灰色 BtnGray（**与原版不符**） | **★ 2026-12-08 原版截图实测：取消=灰**（sound.png 真原版采样，取消按钮体灰渐变 ~(195,195,200)-(230,230,232)，BtnGray 皮肤）；此前"datah_012 双蓝实证"系**误判**（XML 不含颜色，颜色来自皮肤 btn.cfg）→ 取消统一 BtnGray（datah_209）；判据 `settings/gameset_cancel_is_gray_not_blue`（突变改蓝→FAIL） |
-| 开关按钮 | BtnColor2 绿块 + 恒"开"（**无出处+不反映状态**） | **★ 2026-12-08 sound.png 真原版实测：开/关=平坦灰 (130,130,141)**（垂直/水平剖面均匀，无渐变；仅状态字区分）+ **按 cfg 状态开/关**（状态字"开/关"）；判据 `gameset_toggle_reflects_cfg_state`（突变恒开→FAIL） |
+| 开关按钮 | BtnColor2 绿块 + 恒"开"（**无出处+不反映状态**） | **★ 2026-12-08 重新读 datah XML 纠正类型误判**：4 项 `Draw`/`Command`/`BingLei`/`BingQi` **全 `style="Button"`（非开关 Toggle）**，皮肤统一 = BtnNormal 蓝渐变（StyleSet Button 默认 `image="btn.cfg"`）；开/关仅状态字区分。旧"平坦灰 (130,130,141)"唯一依据是已作废的自渲染 sound.png。判据 `gameset_toggle_reflects_cfg_state`（突变改回灰方块/绿块 → FAIL） |
 | 按钮文字行号 | 各弹窗裸写 9/10/3/4/24…（**散落魔数**） | **dlg_rows 集中表**（ui/token.rs，行号=原版图集行）+ 判据 `dlg_rows_centralized_values`/`popups_no_literal_dlg_row`（突变改值→FAIL） |
 | ☰ 图标几何 | 函数内魔数 | **ingame_menu 集中表**（ui/token.rs）+ 判据 `ingame_menu_icon_geometry_self_consistent` |
 | **字体字形（全部 UI 文字）** | ~~自烘焙图集（字形无出处，2026-12-07 删除）~~ | **★ 2026-12-08 决定性溯源**：原版字体**一直在库**——`data_font_all.ttf`(1,578,092B) = SPAK 资源 **data_029**（TrueType 魔数 + manifest 登记），`data_font_mb.ttf`=`data_030`/`data_font_sb.ttf`=`data_031`，均**逐字节一致**（cmp 实锤）。**文字已恢复**：运行时 ab_glyph 从原版字体 data_029 光栅化（`asset::text`，替代自烘焙 PNG），字串 = 原版 datah XML `text=`。判据 `text_rendered_from_original_font_not_selfbaked`（禁自烘焙 PNG 回流 + 文字函数必须存在，突变→FAIL 实测） |
@@ -122,6 +122,16 @@
     → 原版实际渲染必为**深色面板 + 白字**（`dlg.cfg` 位图未实际生效），故 `PanelSkin::Dialog`
     仅作**规格证据保留**（`#[allow(dead_code)]`），待真原版声音设置截图（当前**无**）裁决后才启用。
 - **实现**：`popup_shell(..., skin: PanelSkin)` 二分支；`Dialog` 分支已写全（浅灰 (210,210,210) + 灰边 105 + 深色底边 10，`PANEL_DIALOG_*` 令牌）但当前不构造；`Dark` 画深炭灰 (23,22,27)@204（`PANEL_DARK_*` 令牌），**全部弹窗当前走 `Dark`**。
+- **★ 2026-12-08 续（同轮，追到底）：设置项也是 Button 不是开关 + 滑轨回到真纹理**：
+  重新逐字读 `datah_001`/`datah_012`，`Sound`/`BtnSound`/`Draw`/`Command`/`BingLei`/`BingQi`
+  **6 个控件全 `style="Button"`（无自定义 `image`）→ 全是蓝按钮**，此前"灰方块开关"的实现
+  （含 `TOGGLE_BODY (130,130,141)` 令牌、`is_switch_gray` 判据）唯一依据同样是已作废的
+  `sound.png`，已全部删除。音量滑轨同理回退为 `datah_241` 蓝胶囊轨道 + `datah_244` 白圆滑块
+  （`datah_243` 参数 `0,0,48,48` = 不拉伸），并补滑块中心 clamp 到轨道内（端点不溢出）。
+  「低/中/高」电平白字**无第一手资源出处**（唯一来源是作废截图）→ 已移除。
+  判据：`ui_color_check` 13 项（新增 设置项=蓝 ×2 / 滑轨蓝轨道 / 白圆滑块）、
+  单测 `slider_uses_original_textures`（替换 `slider_uses_token_colors`）。
+  **`sound.png` 的全部结论至此清零**（面板/取消/开关/滑轨/电平字 5 项全数回退）。
 - **★ 2026-12-08 用户"取消按钮是灰的 说明你不对"实锤（同一轮纠正）**：
   `datah_001`/`002`/`007`/`012` 的 Ok/Cancel/退出/继续按钮**全部 `style="Button"` 且无自定义 `image`**
   → StyleSet `Button` 默认 `image="btn.cfg"` **蓝色**，**确定/取消同为蓝渐变**（实测 (33,130,203)）。
@@ -138,9 +148,9 @@
 ### 4.7 保留清单（有原版出处，不许删）
 | 元素 | 出处 | 判据 |
 |---|---|---|
-| 按钮（蓝/灰/按下） | datah_207/209/208（S3） | `slider_uses_token_colors` / cancel 灰判据 |
-| 开关皮肤（开/关=灰） | btn.cfg datah_205（★ 2026-12-08 sound.png 真原版实测开/关=平坦灰 (130,130,141)） | `settings_toggle_skin_reflects_state` / `gameset_toggle_reflects_cfg_state` |
-| 音量滑轨（平坦灰+电平字） | sound.png 真原版实测 (130,130,141)；slider.cfg datah_240/243（cfg 仅 9patch 内边距，渲染=引擎自绘） | `slider_uses_token_colors` |
+| 按钮（确定/取消/设置项，全蓝） | btn.cfg→datah_207（S3）；StyleSet Button 默认 `image="btn.cfg"`，XML 未覆盖 | cancel=蓝判据（`ui_color_check` 10 项含取消=蓝） |
+| 设置项皮肤（datah_001/012 全 style=Button） | btn.cfg datah_207（★ 2026-12-08 重新读 datah XML：非开关 Toggle，蓝渐变） | `settings_toggle_skin_reflects_state` / `gameset_toggle_reflects_cfg_state` |
+| 音量滑轨（蓝胶囊轨道+白圆滑块） | datah_241（slider.cfg=datah_240）+ datah_244（slider_thumb.cfg=datah_243） | `slider_uses_original_textures` |
 | ☰ 8 图标 + ☰/↩ 图标 | imen_icons_atlas / imen_hamburger_atlas（S3） | `ingamemenu_keeps_original_icon_bitmaps` |
 | 主菜单（背景/按钮/房子） | datax_294 / menu_btn_big / menu_btn_small / icon_house（S3） | `menu_compose_tests` |
 
@@ -148,11 +158,11 @@
 
 | 判据（asset::tests） | 锁定内容 | 突变验证 |
 |---|---|---|
-| `slider_uses_token_colors` | 滑轨 = 原版平坦灰 (130,130,141) + 电平白字 @值位置 | 改回蓝胶囊/白圆→FAIL |
-| `gameset_toggle_reflects_cfg_state` | gameset 开关皮肤=原版平坦灰 (130,130,141)，状态字按 cfg 开/关 | 恒开/恒绿→FAIL（实测开关灰 (130,130,141)） |
-| `settings_toggle_skin_reflects_state` | settings 开关皮肤=原版平坦灰 (130,130,141) | 改恒绿/恒蓝→FAIL |
-| `settings_cancel_is_gray_not_blue` | settings 取消 = 灰（★ 2026-12-08 原版实测 (160,160,160)） | 改 BtnNormal→FAIL |
-| `gameset_cancel_is_gray_not_blue` | gameset 取消 = 灰（★ 2026-12-08 原版实测） | 改 BtnNormal→FAIL |
+| `slider_uses_original_textures` | 滑轨 = datah_241 蓝胶囊轨道 + datah_244 白圆滑块（clamp 轨道内） | 改回平坦灰填充/删白圆→FAIL |
+| `gameset_toggle_reflects_cfg_state` | 4 设置项皮肤=BtnNormal 蓝渐变（datah_012 全 style=Button） | 改回灰方块/绿块→FAIL（实测蓝 (33,130,203)） |
+| `settings_toggle_skin_reflects_state` | Sound 设置项=蓝按钮（datah_001 style=Button） | 改回灰方块/恒绿→FAIL |
+| `settings_cancel_is_gray_not_blue` | settings 取消 = **蓝渐变**（★ 2026-12-08 重新读 datah_001：Cancel `style="Button"` 无覆盖 image → btn.cfg 蓝；旧"灰"系已作废 sound.png 误判） | 改 BtnGray→FAIL |
+| `gameset_cancel_is_gray_not_blue` | gameset 取消 = **蓝渐变**（同上，datah_012） | 改 BtnGray→FAIL |
 | `dlg_rows_centralized_values` | 按钮文字行号集中表值（★ 文字已删，集中表仅留数据真值，防将来误改行号） | 改集中表值→FAIL |
 | `ingame_menu_icon_geometry_self_consistent` | ☰ 图标几何自洽（列/行/尺寸递增与面板覆盖） | 改列中心/尺寸→FAIL |
 | `ingamemenu_keeps_original_icon_bitmaps` | ★ 防**过度**删除：☰ 原版图标位图必须在 | 删图标位图→FAIL |
@@ -176,7 +186,7 @@
 - `cargo build --lib --target aarch64-linux-android --release` 0 错
 - `rebuild_rust_apk.sh` 装机（so 哈希对账 PASS 4e50913b）+ **设备视觉验证（10.0.182.152:5555 真机截图）**：
   - 弹窗触发用 `jq_hook_*` 文件钩子（`touch /data/local/tmp/jq_hook_settings` + `setprop jq.settings_res NONE`；★ 坑：`setprop jq.settings 1` 不触发，钩子读文件不读属性）
-  - 声音设置面板区像素机读：**米色三段命中 0**（面板渐变已删）/ 蓝按钮皮肤 7438 像素（保留）/ ★ 2026-12-08 晚实测改：滑轨=平坦灰 (130,130,141)，无蓝胶囊/白圆（原版按 slider.cfg 自绘，非位图）
+  - 声音设置面板区像素机读：**米色三段命中 0**（面板渐变已删）/ 蓝按钮皮肤命中（保留）/ ★ 2026-12-08 晚最终态：滑轨 = datah_241 蓝胶囊轨道 + datah_244 白圆滑块（旧"平坦灰+电平字"系已作废 sound.png 误判，已回退）
   - 近白像素仅 55 个、集中 y=850-872 共 23 行且单行 ≤14px（= 白圆滑块高光，**非文字行宽**）→ 文字已删净
   - 新局面板区：米色 0 / 蓝按钮 7627 / 近白 0 → 无面板无文字
   - pid 存活 + **0 Fatal signal**

@@ -21,30 +21,29 @@ use crate::render::coord::ViewTransform;
 use crate::ui::token::dlg_rows as DLG;
 use crate::ui::token::ingame_menu as INM;
 
-/// ★ UI_DESIGN_SDD §1.3 Toggle 组件原语（单一实现，P3 组件单一实现原则）。
-///   开/关 = **原版平坦灰 (130,130,141)**（★ 2026-12-08 sound.png 真原版设备截图实测，
-///   垂直/水平剖面均匀，无渐变；仅状态字'开/关'区分。旧"开=纯绿 (80,190,140)"系
-///   gameset_orig_vs_fw 左半——**自渲染冒充原版**——误判，已纠正）。
+/// ★ UI_DESIGN_SDD §1.3 设置项组件原语（单一实现，P3 组件单一实现原则）。
+///
+/// ★ 2026-12-08 用户"取消按钮是灰的 说明你不对"追查中**重新读 datah XML**，纠正类型误判：
+/// `datah_001`（声音设置）的 `Sound`/`BtnSound` 与 `datah_012`（游戏设置）的 `Draw`/`Command`/
+/// `BingLei`/`BingQi` **全部 `style="Button"`**（200×60 / 210×60），**不是开关（Toggle）**。
+/// 原版即蓝按钮（StyleSet `Button` 默认 `image="btn.cfg"` 蓝渐变），点击切换并动态显示
+/// 「开/关」状态字（StyleSet `Button` 默认 `color="white"`，引擎居中）。
+/// 旧实现画"平坦灰方块 + 状态字"（依据已作废的自渲染 `sound.png`），已纠正为蓝按钮。
 pub(crate) fn draw_toggle<T: DrawTarget>(t: &mut T, vt: &ViewTransform,
                                           x0: f32, y0: f32, x1: f32, y1: f32, on: bool) {
     let (a, b, cw, ch) = base_rect(vt, x0, y0, x1 - x0, y1 - y0);
-    // ★ 2026-12-08 sound.png 真原版实测：开关'开'/'关'均为平坦灰 (130,130,141)，无渐变。
-    //   旧"开=纯绿"系 gameset_orig_vs_fw 左半（自渲染冒充）误判；原版开关皮肤=灰，仅状态字区分。
-    use crate::ui::token::palette as P;
-    t.fill(a, b, cw, ch, [P::TOGGLE_BODY[0], P::TOGGLE_BODY[1], P::TOGGLE_BODY[2], 255]);
-    // ★ 2026-12-08 用户"我要的是原版出处"：状态字「开/关」恢复，用原版字体 data_029 光栅化
-    //   （替代 2026-12-07 删除的自烘焙字形）。字串 = 原版 datah_012 text=（开/关）。
-    //   ★ 2026-12-08 晚 sound.png 实测：状态字中心 x≈432@720，较开关中心(455) 左偏 23px（原版引擎
-    //   定位，非居中）；垂直居中。旧居中 → 右偏 23px，已按实测左移。
+    // 皮肤 = BtnNormal（btn.cfg 蓝渐变 96,179,241→10,85,164；@900 实测 (33,130,203)）
+    blit_9slice(t, Tex::BtnNormal, a, b, cw, ch, 8, 16, 8, 16, [255, 255, 255, 255]);
+    // 状态字「开/关」= 原版字体 data_029 光栅化 + 白色（StyleSet Button color="white"），**居中**。
+    //   ★ 旧实现按已作废 sound.png 实测"左偏 23px"——无第一手依据，回退为引擎默认居中。
     let label = if on { "开" } else { "关" };
     if let Some((buf, bw, bh)) = super::text::render_string(label, 22, [255, 255, 255, 255]) {
-        let cx = (x0 + x1) * 0.5 - 23.0;
+        let cx = (x0 + x1) * 0.5;
         let cy = (y0 + y1) * 0.5;
         let target_h = crate::ui::token::metrics::TOGGLE_TEXT_H;
         let scale = target_h / bh as f32;
         let dw = (bw as f32 * scale).max(1.0) as usize;
         let dh = target_h.max(1.0) as usize;
-        // 文字中心 = 控件中心（与 dlg_label 同语义）
         let (vx, vy) = vt.to_view(cx, cy);
         let dx = (vx - dw as f32 * 0.5).max(0.0) as usize;
         let dy = (vy - dh as f32 * 0.5).max(0.0) as usize;
@@ -53,34 +52,30 @@ pub(crate) fn draw_toggle<T: DrawTarget>(t: &mut T, vt: &ViewTransform,
 }
 
 /// ★ UI_DESIGN_SDD §1.3 Slider 组件原语（单一实现）。
-///   ★ 2026-12-08 sound.png 真原版设备截图实锤：音量滑轨 = **平坦灰 (130,130,141)**（与开关同色，
-///   垂直/水平剖面均匀，无胶囊/渐变），**无蓝填充、无白圆滑块**；当前音量以文字电平
-///   「低/中/高」白字显示在值位置（原版实测「中」白字 @42%）。唯一证据 = sound.png。
-///   （旧实现用 datah_241 蓝胶囊填充 + datah_244 白圆滑块——与原版不符，已回退。）
-///   注：datah_240 "slider_shaft.png,16,0,32,48" 是 9patch cfg，但原版渲染为平坦灰（非纹理），
-///   按原版实测色填充。
+///
+/// ★ 2026-12-08 按原版纹理重建（替代已作废的 `sound.png`"平坦灰轨道 + 低/中/高电平字"）：
+/// - **轨道** = `slider.cfg`（`datah_240` = `slider_shaft.png,16,0,32,48`）→ 纹理 `datah_241`
+///   **蓝横条**（alpha 遮罩：实心区 36×16 居中，四角透明）；9patch 两端各留 6px 圆头、
+///   中间 36px 横向拉伸成轨道长（纵向 16px 不缩放，与轨道高一致）。
+/// - **滑块** = `slider_thumb.png`（`datah_243` = `0,0,48,48` → 不拉伸）→ 纹理 `datah_244`
+///   **不透明白圆** (202,202,202)，48×48 原尺寸，中心 = 音量百分比位置。
+/// - 旧实现的「低/中/高」电平白字**唯一依据是已作废的 sound.png**，无第一手资源出处 → 已移除。
 pub(crate) fn draw_slider<T: DrawTarget>(t: &mut T, vt: &ViewTransform,
                                           x0: f32, y0: f32, x1: f32, y1: f32, vol_pct: u8) {
     let (a, b, cw, ch) = base_rect(vt, x0, y0, x1 - x0, y1 - y0);
-    // 轨道 = 平坦灰（原版实测 (130,130,141)）
-    use crate::ui::token::palette as P;
-    t.fill(a, b, cw, ch, [P::TOGGLE_BODY[0], P::TOGGLE_BODY[1], P::TOGGLE_BODY[2], 255]);
-    // 电平文字「低/中/高」白字，中心 = 值位置（vol_pct/100 沿轨道），原版字体 data_029。
+    // ① 轨道：蓝胶囊横条横向 9patch 拉伸（两端 6px 圆头固定，中段拉伸；纵向不缩放）
+    blit_9slice(t, Tex::SliderShaftBlue, a, b, cw, ch, 6, 16, 6, 16, [255, 255, 255, 255]);
+    // ② 滑块：白圆，边长 = 轨道高（与 datah_243 `0,0,48,48` 不拉伸语义一致），中心 @ vol% 位置
+    //   ★ 原版 Slider 语义：滑块中心约束在轨道内（vol=0 → 左缘内缩半径；vol=100 → 右缘内缩半径），
+    //   否则端点时白圆会溢出轨道。
     let vol = vol_pct.min(100);
-    let label = if vol < 34 { "低" } else if vol < 67 { "中" } else { "高" };
-    if let Some((buf, bw, bh)) = super::text::render_string(label, 22, [255, 255, 255, 255]) {
-        // 文字中心 = 值位置；target_h 对齐原版「中」字形高（sound.png 实测 14px@900 → ~11px@720）
-        let target_h = crate::ui::token::metrics::SLIDER_LEVEL_TEXT_H;
-        let scale = target_h / bh as f32;
-        let dw = (bw as f32 * scale).max(1.0) as usize;
-        let dh = target_h.max(1.0) as usize;
-        let cx = x0 + (x1 - x0) * (vol as f32 / 100.0);
-        let cy = (y0 + y1) * 0.5;
-        let (vx, vy) = vt.to_view(cx, cy);
-        let dx = (vx - dw as f32 * 0.5).max(0.0) as usize;
-        let dy = (vy - dh as f32 * 0.5).max(0.0) as usize;
-        t.blit_rgba(&buf, bw, bh, dx, dy, dw, dh);
-    }
+    let th = (ch as f32).min(48.0);
+    let half = th * 0.5;
+    let raw = x0 + (x1 - x0) * (vol as f32 / 100.0);
+    let cx = (x0 + half).max((x1 - half).min(raw));
+    let cy = (y0 + y1) * 0.5;
+    let (sx, sy, _, _) = base_rect(vt, cx - half, cy - half, th, th);
+    t.blit(Tex::SliderThumb, 0, 0, 48, 48, sx, sy, th as usize, th as usize, [255, 255, 255, 255]);
 }
 
 pub(crate) fn popup_gameset<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &ViewTransform,

@@ -27,9 +27,17 @@ def is_deep_charcoal(r, g, b):
     #   本判据对"木透过面板"色 (45,41,38) 判真。dlg.png 经 9patch 校验非面板。
     return abs(r - 45) <= 8 and abs(g - 41) <= 8 and abs(b - 38) <= 8
 
-def is_switch_gray(r, g, b):
-    # ★ 2026-12-08 sound.png 真原版实测：开关'开'/'关'均为平坦灰 (130,130,141)。
-    return abs(r - 130) <= 12 and abs(g - 130) <= 12 and abs(b - 141) <= 12
+def is_switch_blue(r, g, b):
+    # ★ 2026-12-08 用户"取消按钮是灰的 说明你不对"追查中重新读 datah XML，纠正**类型误判**：
+    #   datah_001 Sound/BtnSound、datah_012 Draw/Command/BingLei/BingQi **全部 style="Button"**
+    #   （非开关 Toggle），StyleSet Button 默认 image="btn.cfg" 蓝渐变。旧"平坦灰 (130,130,141)"
+    #   判据唯一依据是已作废的自渲染 sound.png，已纠正为蓝按钮。
+    return is_blue(r, g, b)
+
+def is_thumb_white(r, g, b):
+    # ★ slider_thumb.png（datah_244）= 不透明白圆 (202,202,202)：灰且亮
+    #   （排除面板深炭灰 / 按钮蓝 / 轨道蓝）
+    return abs(r - g) <= 8 and abs(g - b) <= 8 and 175 < r < 230
 
 def panel_wood_count(im, x0, y0, x1, y1):
     """面板区域内"木透过面板"=深炭灰 (45,41,38) 像素计数（半透明面板，板上木色透出）。
@@ -56,9 +64,14 @@ CHECKS = [
      "游戏设置面板=深炭灰半透明(白字多数决,见 UI_SOURCE_TRACE §4.5)"),
     ("settings",   (250, 700), lambda r, g, b: panel_wood_count(_IMG["settings"], 130, 440, 750, 1110) >= 3000,
      "声音设置面板=深炭灰半透明(白字多数决,见 UI_SOURCE_TRACE §4.5)"),
-    # ★ 2026-12-08 sound.png 真原版实测：开关'开'/'关'均为平坦灰 (130,130,141)，仅状态字区分。
-    #   旧"开=纯绿 (80,190,140)"系 gameset_orig_vs_fw 左半（自渲染冒充）误判，已纠正。
-    ("gameset",    (650, 620), is_switch_gray, "游戏设置开关=原版平坦灰(130,130,141)"),
+    # ★ 2026-12-08 重新读 datah XML 纠正**类型误判**：datah_001 Sound/BtnSound、datah_012
+    #   Draw/Command/BingLei/BingQi **全部 style="Button"**（非开关 Toggle），StyleSet Button
+    #   默认 image="btn.cfg" 蓝渐变。旧"平坦灰(130,130,141)"判据唯一依据是已作废的自渲染 sound.png。
+    ("gameset",    (450, 640),  is_switch_blue, "游戏设置开关=原版蓝按钮(datah_012 style=Button)"),
+    ("settings",   (500, 686),  is_switch_blue, "声音设置开关=原版蓝按钮(datah_001 style=Button)"),
+    # ★ 滑轨真纹理：datah_241 蓝胶囊轨道（slider.cfg=datah_240）+ datah_244 不透明白圆滑块（slider_thumb.cfg=datah_243）
+    ("settings",   (340, 875),  is_blue,        "音量滑轨=slider.cfg蓝胶囊(datah_241)"),
+    ("settings",   (660, 873),  is_thumb_white, "音量滑块=slider_thumb白圆(datah_244)"),
     ("gameset",    (255, 1028), is_blue, "游戏设置确定=原版蓝渐变皮肤(btn.cfg)"),
     # ★ 2026-12-08 用户"取消按钮是灰的 说明你不对"实锤：datah_012 Ok/Cancel 均 style="Button" 无自定义
     #   image → StyleSet Button 默认 image="btn.cfg" **蓝色**，确定/取消同为蓝渐变（旧 BtnGray 已纠正）。

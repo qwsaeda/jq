@@ -7,10 +7,6 @@
 
 // ---- 调色板（u8 三元组，RGBA 语义见各组件）----
 pub mod palette {
-    /// 开关主体（★ 2026-12-08 sound.png 真原版实测：开关'开'/'关'均为平坦灰 (130,130,141)，
-    ///   无渐变；垂直/水平剖面均匀。旧"开=纯绿 (80,190,140)"系 gameset_orig_vs_fw 左半
-    ///   （自渲染冒充）误判，已纠正——开关皮肤原版=灰，仅状态字'开/关'区分）
-    pub const TOGGLE_BODY: [u8; 3] = [130, 130, 141];
     /// 全屏模态遮罩压暗分母（dim(num,den) → RGB×num/den；65 = 压暗到 35%）
     pub const MODAL_DIM_DIV: u8 = 65;
 
@@ -81,8 +77,6 @@ pub mod metrics {
     /// 开关状态字高（★ 2026-12-08 sound.png 真原版实测：'开/关'字形 13px@900 → ~10.4px@720；
     ///   旧 22 偏大 1.54x，已按实测收缩）
     pub const TOGGLE_TEXT_H: f32 = 14.0;
-    /// 音量电平字「低/中/高」高（★ 2026-12-08 sound.png 真原版实测：'中'字形 14px@900 → ~11px@720）
-    pub const SLIDER_LEVEL_TEXT_H: f32 = 11.0;
     /// 弹窗面板边框宽（×vt.s）
     pub const PANEL_BORDER_W: f32 = 2.0;
     /// 弹窗按钮高（datah XML 60 真值）

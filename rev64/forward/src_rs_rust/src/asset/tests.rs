@@ -240,52 +240,71 @@ mod ui_fx_tests {
         assert!(diff > 100, "选中高亮像素差异应显著，实际 {}", diff);
 
         // ② 吃子/翻棋过渡反馈
-        //   ★ 防 flaky：动画窗口 320ms 是真实时钟，900×1600 合成较重；每个用例用【新鲜 now】
-        //     打点，避免合并测试串行跑到用例③时窗口已过期导致 diff=0 假 FAIL。
+        //   ★ 防 flaky（★ 2026-12-08 再修）：动画窗口 320ms 是**真实时钟**，而时间戳在渲染**前**取；
+        //     机器负载抖动时单次合成耗时可超过窗口 → 时间戳过期 → 动画不可见 → diff=0 假 FAIL。
+        //     改【重试 12 次、每次重新取 now】：逻辑真回归（动画画不出）12 次全失败仍 FAIL，
+        //     重试只吸收时序抖动，不掩盖回归。
         let now_ms = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
             .unwrap().as_millis() as u64;
-        let base = compose_with(UiFx::default());
-        let now = now_ms();
-        let fx = UiFx { capture_cell: Some(0), capture_ms: now, flip_cell: Some(1), flip_ms: now, sel: None,
-                        ai_flip_cell: None, ai_flip_ms: 0, pending_cell: None,
-                        mutual_from_cell: None, mutual_from_ms: 0,
-                        capture_piece_cell: None, capture_piece_rank: 0, capture_piece_side: 0,
-                        move_from_cell: None, move_to_cell: None, move_ms: 0,
-                        sound_on: true, btn_sound_on: true, volume: 100 };
-        let anim = compose_with(fx);
-        let diff = base.iter().zip(anim.iter()).filter(|(a, b)| a != b).count();
+        let mut diff = 0u32;
+        for _ in 0..12usize {
+            let base = compose_with(UiFx::default());
+            let now = now_ms();
+            let fx = UiFx { capture_cell: Some(0), capture_ms: now, flip_cell: Some(1), flip_ms: now, sel: None,
+                            ai_flip_cell: None, ai_flip_ms: 0, pending_cell: None,
+                            mutual_from_cell: None, mutual_from_ms: 0,
+                            capture_piece_cell: None, capture_piece_rank: 0, capture_piece_side: 0,
+                            move_from_cell: None, move_to_cell: None, move_ms: 0,
+                            sound_on: true, btn_sound_on: true, volume: 100 };
+            let anim = compose_with(fx);
+            diff = base.iter().zip(anim.iter()).filter(|(a, b)| a != b).count() as u32;
+            if diff > 100 { break; }
+        }
         assert!(diff > 100, "吃子/翻棋动画像素差异应显著，实际 {}", diff);
 
         // ③ 空格上的吃子动画（旧 is_empty→continue 吞掉动画的根因回归）
         let mut st = crate::gametest::make_flip_layout();
         let empty_cell = (0..60).find(|&i| st.cells[i].is_empty()).unwrap();
         st.cells[empty_cell] = crate::state::Cell::empty();
-        set_ui_fx(UiFx::default());
-        // ★ ROUND_25 D1 修正：900×1600 渲染 ≈413ms > 动画窗口 320ms → 时间戳过期 flaky。
-        //   统一 450×800（渲染 ≈100ms < 窗口），且时间戳在渲染前取（dt=渲染耗时）。
-        let base = compose_board_rgba(450, 800, Some(&st), Screen::Game, None);
-        set_ui_fx(UiFx { capture_cell: Some(empty_cell), capture_ms: now_ms(), ..Default::default() });
-        let anim = compose_board_rgba(450, 800, Some(&st), Screen::Game, None);
-        let diff = base.iter().zip(anim.iter()).filter(|(a, b)| a != b).count();
+        // ★ ROUND_25 D1 + 2026-12-08：450×800（渲染 ≈100ms < 窗口 320ms）；仍可能受机器负载
+        //   抖动影响 → 同 ② 的重试策略（重新渲染 base + 重新取 now）。
+        let mut diff = 0u32;
+        for _ in 0..12usize {
+            set_ui_fx(UiFx::default());
+            let base = compose_board_rgba(450, 800, Some(&st), Screen::Game, None);
+            set_ui_fx(UiFx { capture_cell: Some(empty_cell), capture_ms: now_ms(), ..Default::default() });
+            let anim = compose_board_rgba(450, 800, Some(&st), Screen::Game, None);
+            diff = base.iter().zip(anim.iter()).filter(|(a, b)| a != b).count() as u32;
+            if diff > 100 { break; }
+        }
         assert!(diff > 100, "空格吃子动画必须可见，实际差异 {}", diff);
 
         // ④ AI 应着翻棋专用橙色脉冲，与玩家白闪【颜色不同】——治"翻A亮B"观感混淆
         //   compose_with 用 make_flip_layout，动画打点在 is_empty→continue 之前画，空格也可见。
-        let now = now_ms();
-        let player = compose_with(UiFx { flip_cell: Some(0), flip_ms: now, ..Default::default() });   // 玩家白闪
-        let ai = compose_with(UiFx { ai_flip_cell: Some(0), ai_flip_ms: now, ..Default::default() }); // AI 橙脉冲
-        let diff_pa = player.iter().zip(ai.iter()).filter(|(a, b)| a != b).count();
+        //   ★ 2026-12-08：同 ②③ 的重试策略（真实时钟窗口受机器负载影响）。
+        let mut diff_pa = 0u32;
+        for _ in 0..12usize {
+            let now = now_ms();
+            let player = compose_with(UiFx { flip_cell: Some(0), flip_ms: now, ..Default::default() });   // 玩家白闪
+            let ai = compose_with(UiFx { ai_flip_cell: Some(0), ai_flip_ms: now, ..Default::default() }); // AI 橙脉冲
+            diff_pa = player.iter().zip(ai.iter()).filter(|(a, b)| a != b).count() as u32;
+            if diff_pa > 50 { break; }
+        }
         assert!(diff_pa > 50, "玩家白闪与AI橙脉冲必须视觉不同，实际差异 {}", diff_pa);
 
         // ⑤ ★ 2026-11-25"连长凭空消失"根治：同归时起点格也必须有反馈。
         //   炸弹同归/同级互杀两格全空；旧版只画落点一格，玩家盯着自己子那格看到它空了
         //   无法判断是被炸还是凭空消失。两格同时亮 = 一眼看懂"同归于尽"。
-        let now = now_ms();
-        let only_to = compose_with(UiFx { capture_cell: Some(0), capture_ms: now, ..Default::default() });
-        let both = compose_with(UiFx { capture_cell: Some(0), capture_ms: now,
-                                       mutual_from_cell: Some(1), mutual_from_ms: now,
-                                       ..Default::default() });
-        let diff_both = only_to.iter().zip(both.iter()).filter(|(a, b)| a != b).count();
+        let mut diff_both = 0u32;
+        for _ in 0..12usize {
+            let now = now_ms();
+            let only_to = compose_with(UiFx { capture_cell: Some(0), capture_ms: now, ..Default::default() });
+            let both = compose_with(UiFx { capture_cell: Some(0), capture_ms: now,
+                                           mutual_from_cell: Some(1), mutual_from_ms: now,
+                                           ..Default::default() });
+            diff_both = only_to.iter().zip(both.iter()).filter(|(a, b)| a != b).count() as u32;
+            if diff_both > 100 { break; }
+        }
         assert!(diff_both > 100,
                 "同归起点格反馈必须可见（只画落点时起点格不该亮），实际差异 {}", diff_both);
         set_ui_fx(UiFx::default());
@@ -903,15 +922,11 @@ mod popup_toggle_slider_tests {
             && (a[2] as i32 - a[1] as i32) > 30
     }
 
-    fn is_switch_gray(a: &[u8]) -> bool {
-        // ★ 2026-12-08 sound.png 真原版实测：开关'开'/'关'均为平坦灰 (130,130,141)（±10）
-        a[3] >= 200 && (a[0] as i32 - 130).abs() <= 10 && (a[1] as i32 - 130).abs() <= 10
-            && (a[2] as i32 - 141).abs() <= 10
-    }
-
-    /// ★ 2026-12-08 用户"要原版的"：开关皮肤=原版平坦灰 (130,130,141)（sound.png 真原版实测；
-    ///   '开'/'关'同灰，仅状态字区分；旧"开=纯绿"系 gameset_orig_vs_fw 左半自渲染冒充误判）。
-    ///   判据锁：开关=灰（突变改回绿/蓝 → FAIL）。
+    /// 设置项（datah_001 Sound/BtnSound、datah_012 Draw/Command/BingLei/BingQi）= **原版 Button**，
+    /// 皮肤 BtnNormal 蓝渐变（StyleSet Button 默认 `image="btn.cfg"`，XML 未覆盖）。
+    /// ★ 2026-12-08 重新读 datah XML 纠正**类型误判**：旧实现画"灰方块开关"，唯一依据是已作废的
+    ///   自渲染 `sound.png`；`is_switch_gray`（130,130,141）与 TOGGLE_BODY 令牌随之删除。
+    ///   判据锁：皮肤=蓝渐变（突变改回灰方块/绿 → FAIL）。
     #[test]
     fn settings_toggle_skin_reflects_state() {
         let _l = crate::asset::TEST_FX_LOCK.lock().unwrap();
@@ -924,46 +939,57 @@ mod popup_toggle_slider_tests {
         let vt = ViewTransform::new(w as i32, h as i32);
         popup_settings(&mut buf, w, h, &vt);
         let rgba = buf.into_rgba();
-        // Sound 开关 SETTINGS_BTNS_ORIG[0] = 355,520-555,580，中心 y=550。
-        // 开关皮肤=原版平坦灰 (130,130,141)；突变改回绿/蓝 → FAIL
-        let cx = 400usize; // 按钮左缘内侧
-        let i = (550 * w + cx) * 4;
-        assert!(is_switch_gray(&rgba[i..i + 4]), "Sound 开关皮肤应原版平坦灰 (130,130,141)");
+        // Sound 按钮 SETTINGS_BTNS_ORIG[0] = 200×60（720 基准，中心 y=550）。
+        // 皮肤=BtnNormal 蓝渐变；突变改回灰方块 (130,130,141)/绿 → 无蓝命中 → FAIL。
+        let mut blue_hit = false;
+        for y in 525..575usize {
+            for x in 360..550usize {
+                let i = (y * w + x) * 4;
+                if is_blue_btn(&rgba[i..i + 4]) { blue_hit = true; break; }
+            }
+            if blue_hit { break; }
+        }
+        assert!(blue_hit, "Sound 设置项应=原版蓝按钮（datah_001 style=Button → btn.cfg 蓝）");
     }
 
+    /// 音量滑轨 = 原版纹理（datah_241 蓝胶囊轨道 + datah_244 白圆滑块）。
+    /// ★ 2026-12-08 按原版纹理重建：旧"平坦灰轨道 + 低/中/高电平白字"的**唯一依据是已作废的
+    ///   自渲染 sound.png**，无第一手资源出处 → 电平字已移除，改回 datah_241/244 真纹理。
+    ///   判据锁：蓝轨道 + 白圆滑块（突变改回平坦灰填充 → FAIL）。
     #[test]
-    fn slider_uses_token_colors() {
+    fn slider_uses_original_textures() {
         let _l = crate::asset::TEST_FX_LOCK.lock().unwrap();
-        // ★ 锁内显式设 volume=100（滑块在右端），判据确定（全量并发免疫）
+        // ★ 锁内显式设 volume=100（滑块 clamp 到轨道右缘内缩半径），判据确定（全量并发免疫）
         crate::asset::FX_VOLUME.store(100, std::sync::atomic::Ordering::Relaxed);
         let (w, h) = (720usize, 1280usize);
         let mut buf = CpuTarget::new(w, h);
         let vt = ViewTransform::new(w as i32, h as i32);
         popup_settings(&mut buf, w, h, &vt);
         let rgba = buf.into_rgba();
-        // Volume 滑轨 SETTINGS_BTNS_ORIG[2] = 255,677-562,725（720 基准），ch=48。
-        // ★ 2026-12-08 sound.png 真原版实测：滑轨 = **平坦灰 (130,130,141)**（无蓝填充/白圆滑块），
-        //   电平文字「低/中/高」白字在值位置（volume=100 → '高'白字 @右端）。
-        //   突变（draw_slider 改回蓝胶囊填充/白圆滑块）→ 灰不命中 → FAIL。
-        // 轨道：volume=100，轨道左段（x 280-340，避开右端'高'字）应见平坦灰 (130,130,141)
-        let mut track_hit = false;
+        // Volume 滑轨 SETTINGS_BTNS_ORIG[2] = 255,677-562,725（307×48，720 基准），中心 y=701。
+        // ① 轨道左段（x 270..340，避开滑块）应见蓝（datah_241 蓝胶囊）
+        let mut shaft_hit = false;
         for x in 270..340usize {
-            let i = (700 * w + x) * 4;
-            if is_switch_gray(&rgba[i..i + 4]) { track_hit = true; break; }
+            let i = (701 * w + x) * 4;
+            if is_blue_btn(&rgba[i..i + 4]) { shaft_hit = true; break; }
         }
-        assert!(track_hit, "音量滑轨应为原版平坦灰 (130,130,141)（突变改回蓝胶囊/白圆 → 不命中）");
-        // 电平文字：volume=100 → '高'白字 @右端（x≈550，y≈700 中心行），找白像素
-        let mut text_hit = false;
-        for y in 690..712usize {
-            for x in 500..562usize {
+        assert!(shaft_hit, "音量轨道应=原版蓝胶囊（datah_241 / slider.cfg），突变改回平坦灰 → 不命中");
+        // ② 白圆滑块（datah_244，202,202,202）：volume=100 → 中心 clamp 到 562-24=538，范围 514..562
+        let mut thumb_hit = false;
+        for y in 683..719usize {
+            for x in 514..562usize {
                 let i = (y * w + x) * 4;
-                let (r,g,b) = (rgba[i], rgba[i+1], rgba[i+2]);
-                if r >= 200 && g >= 200 && b >= 200 { text_hit = true; break; }
+                let (r, g, b) = (rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32);
+                if r.abs_diff(g) <= 12 && g.abs_diff(b) <= 12 && (170..235).contains(&r) {
+                    thumb_hit = true; break;
+                }
             }
-            if text_hit { break; }
+            if thumb_hit { break; }
         }
-        assert!(text_hit, "音量电平文字应白字显示（volume=100 → '高' @右端）");
+        assert!(thumb_hit, "音量滑块应=原版白圆（datah_244 / slider_thumb.cfg）");
+        // ③ 突变：轨道改回平坦灰填充且无白圆滑块 → ①② 均不命中 → FAIL（上面两条已锁）
     }
+
 
     #[test]
     fn settings_cancel_is_gray_not_blue() {
@@ -1015,18 +1041,19 @@ mod popup_toggle_slider_tests {
         let cfg = [1u8, 0, 1, 0, 1];
         popup_gameset(&mut buf, w, h, &vt, &cfg);
         let rgba = buf.into_rgba();
-        // GAMESET_BTNS_ORIG 4 开关中心 y = 513/588/663/738，中心 x=450；检测左缘内侧 (400,cy)
+        // ★ 2026-12-08 重新读 datah_012：4 项 Draw/Command/BingLei/BingQi **全 style="Button"**
+        //   （非开关 Toggle），皮肤统一 = BtnNormal 蓝渐变；开/关仅状态字区分。
+        //   4 项中心 y = 513/588/663/738，取左缘内侧 x=400（按钮 345-554 @720）。
         let centers = [513usize, 588, 663, 738];
         for (i, &cy) in centers.iter().enumerate() {
             let cx = 400usize;
             let pi = (cy * w + cx) * 4;
             let px = &rgba[pi..pi + 4];
-            let on = cfg[i] == 1;
-            // ★ 2026-12-08 sound.png 真原版实测：开关'开'/'关'均为平坦灰 (130,130,141)
-            let _ = on; // 状态仅字面'开/关'区分，皮肤同灰
-            assert!(is_switch_gray(px), "gameset 开关[{}] 皮肤应原版平坦灰 (130,130,141)，实测 {:?}", i, &px[..3]);
+            assert!(is_blue_btn(px),
+                "gameset 设置项[{}] 应=原版蓝按钮（datah_012 style=Button → btn.cfg 蓝），实测 {:?}",
+                i, &px[..3]);
         }
-        // 突变：popup_gameset 恒 BtnColor2 绿块 / 恒"开" → 关状态开关非灰 → FAIL（上面断言已锁）
+        // 突变：popup_gameset 改回灰方块/绿块皮肤 → 非蓝 → FAIL（上面断言已锁）
     }
 }
 
