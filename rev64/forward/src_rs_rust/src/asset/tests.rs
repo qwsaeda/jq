@@ -893,24 +893,21 @@ mod popup_toggle_slider_tests {
     use crate::asset::*;
     use crate::render::coord::ViewTransform;
 
-    fn is_blue_btn(a: &[u8]) -> bool {
-        // BtnNormal 蓝渐变：b 明显 > r（蓝）；排除灰按钮（r≈g≈b）与面板米色（r>g>b）
-        a[3] >= 200 && a[2] as i32 - a[0] as i32 >= 25
-    }
-
     fn is_gray_btn(a: &[u8]) -> bool {
         // BtnGray 灰渐变：r≈g≈b（±12），排除蓝按钮
         a[3] >= 200 && (a[0] as i32 - a[2] as i32).abs() <= 12
             && (a[0] as i32 - a[1] as i32).abs() <= 12
     }
 
-    fn is_green_btn(a: &[u8]) -> bool {
-        // ★ 原版开关「开」= 纯绿 (80,190,140)：g 明显 > r 且 > b（排除蓝/灰）
-        a[3] >= 200 && a[1] as i32 - a[0] as i32 >= 40 && a[1] as i32 - a[2] as i32 >= 30
+    fn is_switch_gray(a: &[u8]) -> bool {
+        // ★ 2026-12-08 sound.png 真原版实测：开关'开'/'关'均为平坦灰 (130,130,141)（±10）
+        a[3] >= 200 && (a[0] as i32 - 130).abs() <= 10 && (a[1] as i32 - 130).abs() <= 10
+            && (a[2] as i32 - 141).abs() <= 10
     }
 
-    /// ★ 2026-12-08 用户"要原版的"：开关「开」= 原版纯绿 (80,190,140)（P2 实测），
-    ///   「关」= BtnGray 灰。判据锁：开=绿 / 关=灰（突变改回蓝/恒灰 → FAIL）。
+    /// ★ 2026-12-08 用户"要原版的"：开关皮肤=原版平坦灰 (130,130,141)（sound.png 真原版实测；
+    ///   '开'/'关'同灰，仅状态字区分；旧"开=纯绿"系 gameset_orig_vs_fw 左半自渲染冒充误判）。
+    ///   判据锁：开关=灰（突变改回绿/蓝 → FAIL）。
     #[test]
     fn settings_toggle_skin_reflects_state() {
         let _l = crate::asset::TEST_FX_LOCK.lock().unwrap();
@@ -924,10 +921,10 @@ mod popup_toggle_slider_tests {
         popup_settings(&mut buf, w, h, &vt);
         let rgba = buf.into_rgba();
         // Sound 开关 SETTINGS_BTNS_ORIG[0] = 355,520-555,580，中心 y=550。
-        // 开关按钮皮肤按状态：当前 sound_on（默认开）→ 原版纯绿 (80,190,140)；突变恒蓝/灰 → FAIL
+        // 开关皮肤=原版平坦灰 (130,130,141)；突变改回绿/蓝 → FAIL
         let cx = 400usize; // 按钮左缘内侧
         let i = (550 * w + cx) * 4;
-        assert!(is_green_btn(&rgba[i..i + 4]), "Sound 开关（默认开）皮肤应原版纯绿 (80,190,140)");
+        assert!(is_switch_gray(&rgba[i..i + 4]), "Sound 开关皮肤应原版平坦灰 (130,130,141)");
     }
 
     #[test]
@@ -941,33 +938,27 @@ mod popup_toggle_slider_tests {
         popup_settings(&mut buf, w, h, &vt);
         let rgba = buf.into_rgba();
         // Volume 滑轨 SETTINGS_BTNS_ORIG[2] = 255,677-562,725（720 基准），ch=48。
-        // ★ 2026-12-07 UI 出处溯源：滑轨已用原版真纹理（slider.cfg datah_240/243），
-        //   判据改查**原版纹理像素**。volume=100 → 轨道全蓝填充（slider_shaft_blue
-        //   中心 (91,196,244)）+ 滑块白圆（slider_thumb 中心 (205,205,205)）。
-        //   突变（draw_slider 改回自绘灰条）→ 纹理色不命中 → FAIL。
-        let k = (91u8, 196u8, 244u8);   // slider_shaft_blue 中心
-        let th = (205u8, 205u8, 205u8); // slider_thumb 中心
-        // 轨道：volume=100 → 左段应见蓝胶囊（y=700 轨道中心行，x 280-480 全蓝填充）
+        // ★ 2026-12-08 sound.png 真原版实测：滑轨 = **平坦灰 (130,130,141)**（无蓝填充/白圆滑块），
+        //   电平文字「低/中/高」白字在值位置（volume=100 → '高'白字 @右端）。
+        //   突变（draw_slider 改回蓝胶囊填充/白圆滑块）→ 灰不命中 → FAIL。
+        // 轨道：volume=100，轨道左段（x 280-340，避开右端'高'字）应见平坦灰 (130,130,141)
         let mut track_hit = false;
-        for x in 280..480usize {
+        for x in 270..340usize {
             let i = (700 * w + x) * 4;
-            if rgba[i] == k.0 && rgba[i + 1] == k.1 && rgba[i + 2] == k.2 { track_hit = true; break; }
+            if is_switch_gray(&rgba[i..i + 4]) { track_hit = true; break; }
         }
-        assert!(track_hit, "音量滑轨已填充段应为原版蓝胶囊 ({:?})（突变改回自绘 → 不命中）", k);
-        // 滑块：右端（volume=100 → 白圆在 514-562 区域，找浅灰白像素（白圆中心 205 系））
-        let mut knob_hit = false;
-        for y in 692..712usize {
-            for x in 515..560usize {
+        assert!(track_hit, "音量滑轨应为原版平坦灰 (130,130,141)（突变改回蓝胶囊/白圆 → 不命中）");
+        // 电平文字：volume=100 → '高'白字 @右端（x≈550，y≈700 中心行），找白像素
+        let mut text_hit = false;
+        for y in 690..712usize {
+            for x in 500..562usize {
                 let i = (y * w + x) * 4;
                 let (r,g,b) = (rgba[i], rgba[i+1], rgba[i+2]);
-                if r >= 195 && g >= 195 && b >= 195
-                    && (r as i32 - b as i32).abs() <= 12 && (r as i32 - g as i32).abs() <= 12 {
-                    knob_hit = true; break;
-                }
+                if r >= 200 && g >= 200 && b >= 200 { text_hit = true; break; }
             }
-            if knob_hit { break; }
+            if text_hit { break; }
         }
-        assert!(knob_hit, "音量滑块应为原版白圆 (slider_thumb 中心 {:?}，实测浅灰白像素)（突变改回自绘 → 不命中）", th);
+        assert!(text_hit, "音量电平文字应白字显示（volume=100 → '高' @右端）");
     }
 
     #[test]
@@ -1025,11 +1016,9 @@ mod popup_toggle_slider_tests {
             let pi = (cy * w + cx) * 4;
             let px = &rgba[pi..pi + 4];
             let on = cfg[i] == 1;
-            if on {
-                assert!(is_green_btn(px), "gameset 开关[{}] cfg=1（开）应原版纯绿 (80,190,140)，实测 {:?}", i, &px[..3]);
-            } else {
-                assert!(is_gray_btn(px), "gameset 开关[{}] cfg=0（关）应灰渐变，实测 {:?}", i, &px[..3]);
-            }
+            // ★ 2026-12-08 sound.png 真原版实测：开关'开'/'关'均为平坦灰 (130,130,141)
+            let _ = on; // 状态仅字面'开/关'区分，皮肤同灰
+            assert!(is_switch_gray(px), "gameset 开关[{}] 皮肤应原版平坦灰 (130,130,141)，实测 {:?}", i, &px[..3]);
         }
         // 突变：popup_gameset 恒 BtnColor2 绿块 / 恒"开" → 关状态开关非灰 → FAIL（上面断言已锁）
     }
@@ -1091,20 +1080,22 @@ mod self_drawn_ui_removed_tests {
     use crate::asset::*;
     use crate::render::coord::ViewTransform;
 
-    /// ① 弹窗面板 = 深炭灰平坦填充（★ 2026-12-08 sound.png 真原版设备截图四边扫描实锤：
-    ///   面板体多点 (45,41,38)~(45,42,40)，板→面板四边直接过渡，无边框/高光/渐变。
-    ///   dlg.png(datah_216,24×67) 经 9patch 校验非面板，popup.png 实为彩色按钮——均不用。
+    /// ① 弹窗面板 = 深炭灰半透明填充（★ 2026-12-08 sound.png 真原版设备截图四边扫描实锤：
+    ///   面板半透明（板透出），基色 (23,22,27) @ alpha 204；over 木 (133,115,82)→(45,41,38)。
+    ///   无边框/高光/渐变。dlg.png(datah_216) 经 9patch 校验非面板，popup.png 实为彩色按钮——均不用。
     ///   突变删填充 → FAIL）。
     #[test]
     fn popup_shell_draws_dark_panel() {
         let _l = crate::asset::TEST_FX_LOCK.lock().unwrap();
         let (w, h) = (720usize, 1280usize);
         let mut buf = CpuTarget::new(w, h);
+        // 预填木色（模拟原版板后木，dim×0.647 → (133,115,82)；面板 over → (45,41,38)）
+        buf.fill(0, 0, w, h, [206, 178, 126, 255]);
         let vt = ViewTransform::new(w as i32, h as i32);
         // 面板 rect 取 NewGame 原值（135,482,450,315）
         popup_shell(&mut buf, w, h, 135.0, 482.0, 450.0, 315.0, &vt);
         let rgba = buf.into_rgba();
-        // 面板体 = 深炭灰 (45,41,38)，采样面板中部
+        // 面板体 over 木 = 深炭灰 (45,41,38)，采样面板中部
         let mut hit = false;
         for y in (520..780usize).step_by(2) {
             for x in (160..560usize).step_by(2) {
@@ -1117,7 +1108,7 @@ mod self_drawn_ui_removed_tests {
             }
             if hit { break; }
         }
-        assert!(hit, "弹窗面板必须渲染深炭灰 (45,41,38)；突变删填充 → FAIL");
+        assert!(hit, "弹窗面板 over 木必须渲染深炭灰 (45,41,38)；突变删填充 → FAIL");
     }
 
     /// ② 复盘回放控制条（无对应 datah XML，纯自绘）已移除——popup_replay 不得写任何像素。

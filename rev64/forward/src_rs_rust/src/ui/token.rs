@@ -7,16 +7,21 @@
 
 // ---- 调色板（u8 三元组，RGBA 语义见各组件）----
 pub mod palette {
-    /// 开关「开」= 纯绿（★ 2026-12-08 原版 gameset 弹窗 P2 实测 (80,190,140)，无渐变；
-    ///   原版开关皮肤 = btn.cfg 渲染，无独立绿色 PNG → 用原版采样色填充）
-    pub const TOGGLE_ON_GREEN: [u8; 3] = [80, 190, 140];
+    /// 开关主体（★ 2026-12-08 sound.png 真原版实测：开关'开'/'关'均为平坦灰 (130,130,141)，
+    ///   无渐变；垂直/水平剖面均匀。旧"开=纯绿 (80,190,140)"系 gameset_orig_vs_fw 左半
+    ///   （自渲染冒充）误判，已纠正——开关皮肤原版=灰，仅状态字'开/关'区分）
+    pub const TOGGLE_BODY: [u8; 3] = [130, 130, 141];
     /// 全屏模态遮罩压暗分母（dim(num,den) → RGB×num/den；65 = 压暗到 35%）
     pub const MODAL_DIM_DIV: u8 = 65;
 
-    /// 弹窗面板主体（★ 2026-12-08 sound.png 真原版设备截图 P2 实测：面板体多点 (45,41,38)~(45,42,40)，
-    ///   四边扫描板→面板直接过渡，无边框/高光/渐变 → 平坦深炭灰。唯一证据 = sound.png；
-    ///   dlg.png(datah_216) 经 9patch 校验非面板，popup.png 实为彩色按钮——均不用。）
-    pub const PANEL_DARK_BODY: [u8; 3] = [45, 41, 38];
+    /// 弹窗面板主体（★ 2026-12-08 sound.png 真原版设备截图实测：面板**半透明**——板透出，
+    ///   面板体随底变化：板后木 (133,115,82)→(45,41,38)、绿 (73,101,0)→(37,44,20)、暗轨 (18,24,0)→(22,22,22)。
+    ///   解出基色 (23,22,27) @ alpha 204(0.80)。四边扫描板→面板直接过渡，无边框/高光/渐变。
+    ///   唯一证据 = sound.png；dlg.png(datah_216) 经 9patch 校验非面板，popup.png 实为彩色按钮——均不用。）
+    ///   注：渲染值 over 木 = (45,41,38)，ui_color_check/判据断言此值。
+    pub const PANEL_DARK_BODY: [u8; 3] = [23, 22, 27];
+    /// 弹窗面板 alpha（半透明，原版板透出）
+    pub const PANEL_DARK_ALPHA: u8 = 204;
 
     /// 音量滑轨轨道（凹槽内壁深，beveled groove；原版 slider.cfg 不可得 → 正向自绘，UI_DESIGN_SDD §4）
     pub const TRACK_GRAY: [u8; 3] = [90, 90, 90];
@@ -54,10 +59,14 @@ pub mod metrics {
     pub const BTN_9PATCH: (usize, usize, usize, usize) = (8, 16, 8, 16);
     /// 弹窗标题字高（dlg_label target_h）
     pub const DLG_TITLE_H: f32 = 30.0;
-    /// 弹窗按钮文字字高
-    pub const DLG_BTN_TEXT_H: f32 = 30.0;
-    /// 开关状态字高（约按钮 1/3，datah_012 实证）
-    pub const TOGGLE_TEXT_H: f32 = 22.0;
+    /// 弹窗按钮文字字高（★ 2026-12-08 sound.png 真原版实测：'确定/取消'字形 26px@900 → ~20.8px@720；
+    ///   旧 30 偏大 1.27x，已按实测收缩。dlg_label 调用显式传 target_h，本常量作为唯一真值参考）
+    pub const DLG_BTN_TEXT_H: f32 = 24.0;
+    /// 开关状态字高（★ 2026-12-08 sound.png 真原版实测：'开/关'字形 13px@900 → ~10.4px@720；
+    ///   旧 22 偏大 1.54x，已按实测收缩）
+    pub const TOGGLE_TEXT_H: f32 = 14.0;
+    /// 音量电平字「低/中/高」高（★ 2026-12-08 sound.png 真原版实测：'中'字形 14px@900 → ~11px@720）
+    pub const SLIDER_LEVEL_TEXT_H: f32 = 11.0;
     /// 弹窗面板边框宽（×vt.s）
     pub const PANEL_BORDER_W: f32 = 2.0;
     /// 弹窗按钮高（datah XML 60 真值）

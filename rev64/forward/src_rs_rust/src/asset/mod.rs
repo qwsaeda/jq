@@ -253,11 +253,13 @@ mod imp {
         // ① 全屏模态遮罩（黑 alpha 0.35）——★ UI_DESIGN_SDD §1.2 令牌（Palette::MODAL_DIM_DIV）
         //   （原版 modal=true 全屏遮罩，保留）
         t.dim(0, 0, w, h, 255 * crate::ui::token::palette::MODAL_DIM_DIV as u32 / 100, 255);
-        // ② 弹窗面板 = 深炭灰平坦填充（★ sound.png 真原版截图四边扫描：面板体 (45,41,38)~(45,42,40)，
-        //   板→面板直接过渡无边框/渐变；dlg.png datah_216 经 9patch 校验非面板，popup.png 实为彩色按钮）
+        // ② 弹窗面板 = 深炭灰半透明填充（★ sound.png 真原版截图实测：板透出——面板体随底变化，
+        //   基色 (23,22,27) @ alpha 204；over 木渲染 (45,41,38)。四边扫描板→面板直接过渡无边框/渐变；
+        //   dlg.png datah_216 经 9patch 校验非面板，popup.png 实为彩色按钮）
         let (x0, y0, pw2, ph2) = base_rect(vt, px, py, pw, ph);
         use crate::ui::token::palette as P;
-        t.fill(x0, y0, pw2, ph2, [P::PANEL_DARK_BODY[0], P::PANEL_DARK_BODY[1], P::PANEL_DARK_BODY[2], 255]);
+        t.fill(x0, y0, pw2, ph2,
+               [P::PANEL_DARK_BODY[0], P::PANEL_DARK_BODY[1], P::PANEL_DARK_BODY[2], P::PANEL_DARK_ALPHA]);
     }
 
 

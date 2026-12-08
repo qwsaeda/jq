@@ -22,24 +22,23 @@ use crate::ui::token::dlg_rows as DLG;
 use crate::ui::token::ingame_menu as INM;
 
 /// ★ UI_DESIGN_SDD §1.3 Toggle 组件原语（单一实现，P3 组件单一实现原则）。
-///   开 = **原版纯绿 (80,190,140)**（★ 2026-12-08 原版 gameset 弹窗 P2 实测，无渐变；
-///   原版开关皮肤 = btn.cfg 渲染，无独立绿色 PNG）/ 关 = BtnGray 灰（datah_209）。
-///   ★ 2026-12-08 用户"要原版的"：原版 gameset 开关是绿色（此前误用 BtnNormal 蓝），已改绿。
+///   开/关 = **原版平坦灰 (130,130,141)**（★ 2026-12-08 sound.png 真原版设备截图实测，
+///   垂直/水平剖面均匀，无渐变；仅状态字'开/关'区分。旧"开=纯绿 (80,190,140)"系
+///   gameset_orig_vs_fw 左半——**自渲染冒充原版**——误判，已纠正）。
 pub(crate) fn draw_toggle<T: DrawTarget>(t: &mut T, vt: &ViewTransform,
                                           x0: f32, y0: f32, x1: f32, y1: f32, on: bool) {
     let (a, b, cw, ch) = base_rect(vt, x0, y0, x1 - x0, y1 - y0);
-    if on {
-        // ★ 原版开关「开」= 纯绿（P2 实测 (80,190,140)），用原版采样色填充（非 BtnNormal 蓝）
-        use crate::ui::token::palette as P;
-        t.fill(a, b, cw, ch, [P::TOGGLE_ON_GREEN[0], P::TOGGLE_ON_GREEN[1], P::TOGGLE_ON_GREEN[2], 255]);
-    } else {
-        blit_9slice(t, Tex::BtnGray, a, b, cw, ch, 8, 16, 8, 16, [255, 255, 255, 255]);
-    }
+    // ★ 2026-12-08 sound.png 真原版实测：开关'开'/'关'均为平坦灰 (130,130,141)，无渐变。
+    //   旧"开=纯绿"系 gameset_orig_vs_fw 左半（自渲染冒充）误判；原版开关皮肤=灰，仅状态字区分。
+    use crate::ui::token::palette as P;
+    t.fill(a, b, cw, ch, [P::TOGGLE_BODY[0], P::TOGGLE_BODY[1], P::TOGGLE_BODY[2], 255]);
     // ★ 2026-12-08 用户"我要的是原版出处"：状态字「开/关」恢复，用原版字体 data_029 光栅化
     //   （替代 2026-12-07 删除的自烘焙字形）。字串 = 原版 datah_012 text=（开/关）。
+    //   ★ 2026-12-08 晚 sound.png 实测：状态字中心 x≈432@720，较开关中心(455) 左偏 23px（原版引擎
+    //   定位，非居中）；垂直居中。旧居中 → 右偏 23px，已按实测左移。
     let label = if on { "开" } else { "关" };
     if let Some((buf, bw, bh)) = super::text::render_string(label, 22, [255, 255, 255, 255]) {
-        let cx = (x0 + x1) * 0.5;
+        let cx = (x0 + x1) * 0.5 - 23.0;
         let cy = (y0 + y1) * 0.5;
         let target_h = crate::ui::token::metrics::TOGGLE_TEXT_H;
         let scale = target_h / bh as f32;
@@ -53,27 +52,35 @@ pub(crate) fn draw_toggle<T: DrawTarget>(t: &mut T, vt: &ViewTransform,
     }
 }
 
-/// ★ UI_DESIGN_SDD §1.3 Slider 组件原语（单一实现）。音量滑轨 = **原版真纹理**：
-///   轨道 = datah_242 灰胶囊（slider_shaft.png 未填充）/ 已填充 = datah_241 蓝胶囊 /
-///   滑块 = datah_244 白圆（slider_thumb.png）。出处 = slider.cfg（datah_240/243 9patch 内边距）。
-///   9patch 水平 (16,0,32,0)（顶/底 0 = 垂直不切，保留胶囊全高）；滑块固定 ch×ch 不拉伸。
-///   滑块 x 按 vol_pct(0..100) 定位；无文字（原版 Slider 无 text）。
-///   ★ 2026-12-07 UI 出处溯源：从"自绘灰条+白方块"改为原版真纹理（此前 slider.cfg 未解包，本轮定位 datah_240/243）。
+/// ★ UI_DESIGN_SDD §1.3 Slider 组件原语（单一实现）。
+///   ★ 2026-12-08 sound.png 真原版设备截图实锤：音量滑轨 = **平坦灰 (130,130,141)**（与开关同色，
+///   垂直/水平剖面均匀，无胶囊/渐变），**无蓝填充、无白圆滑块**；当前音量以文字电平
+///   「低/中/高」白字显示在值位置（原版实测「中」白字 @42%）。唯一证据 = sound.png。
+///   （旧实现用 datah_241 蓝胶囊填充 + datah_244 白圆滑块——与原版不符，已回退。）
+///   注：datah_240 "slider_shaft.png,16,0,32,48" 是 9patch cfg，但原版渲染为平坦灰（非纹理），
+///   按原版实测色填充。
 pub(crate) fn draw_slider<T: DrawTarget>(t: &mut T, vt: &ViewTransform,
                                           x0: f32, y0: f32, x1: f32, y1: f32, vol_pct: u8) {
     let (a, b, cw, ch) = base_rect(vt, x0, y0, x1 - x0, y1 - y0);
-    // 轨道：全宽灰胶囊（未填充）
-    blit_9slice(t, Tex::SliderShaftGray, a, b, cw, ch, 16, 0, 32, 0, [255, 255, 255, 255]);
-    let vol = (vol_pct.min(100)) as f32 / 100.0;
-    let thumb_w = ch; // 白圆固定 ch×ch（纹理 48×48）
-    let thumb_cx = a + ((cw.saturating_sub(thumb_w)) as f32 * vol) as usize;
-    // 已填充段：从 a 到滑块中心，蓝胶囊
-    let fill_end = thumb_cx + thumb_w / 2;
-    if fill_end > a + 24 {
-        blit_9slice(t, Tex::SliderShaftBlue, a, b, fill_end - a, ch, 16, 0, 32, 0, [255, 255, 255, 255]);
+    // 轨道 = 平坦灰（原版实测 (130,130,141)）
+    use crate::ui::token::palette as P;
+    t.fill(a, b, cw, ch, [P::TOGGLE_BODY[0], P::TOGGLE_BODY[1], P::TOGGLE_BODY[2], 255]);
+    // 电平文字「低/中/高」白字，中心 = 值位置（vol_pct/100 沿轨道），原版字体 data_029。
+    let vol = vol_pct.min(100);
+    let label = if vol < 34 { "低" } else if vol < 67 { "中" } else { "高" };
+    if let Some((buf, bw, bh)) = super::text::render_string(label, 22, [255, 255, 255, 255]) {
+        // 文字中心 = 值位置；target_h 对齐原版「中」字形高（sound.png 实测 14px@900 → ~11px@720）
+        let target_h = crate::ui::token::metrics::SLIDER_LEVEL_TEXT_H;
+        let scale = target_h / bh as f32;
+        let dw = (bw as f32 * scale).max(1.0) as usize;
+        let dh = target_h.max(1.0) as usize;
+        let cx = x0 + (x1 - x0) * (vol as f32 / 100.0);
+        let cy = (y0 + y1) * 0.5;
+        let (vx, vy) = vt.to_view(cx, cy);
+        let dx = (vx - dw as f32 * 0.5).max(0.0) as usize;
+        let dy = (vy - dh as f32 * 0.5).max(0.0) as usize;
+        t.blit_rgba(&buf, bw, bh, dx, dy, dw, dh);
     }
-    // 滑块：白圆固定 48×48（不拉伸）
-    t.blit(Tex::SliderThumb, 0, 0, 48, 48, thumb_cx, b, thumb_w, ch, [255, 255, 255, 255]);
 }
 
 pub(crate) fn popup_gameset<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &ViewTransform,
@@ -104,8 +111,8 @@ pub(crate) fn popup_gameset<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &V
             }
             text_rows(t, Tex::GameSetText, &rows, vt, None);
             // 确定/取消按钮文字（原版共用图集行 9=确定 / 10=取消）
-            dlg_label(t, DLG::OK_012.0, DLG::OK_012.1, DLG::OK_012.2, 255.0, 816.0, 30.0, vt);
-            dlg_label(t, DLG::CANCEL_012.0, DLG::CANCEL_012.1, DLG::CANCEL_012.2, 465.0, 816.0, 30.0, vt);
+            dlg_label(t, DLG::OK_012.0, DLG::OK_012.1, DLG::OK_012.2, 255.0, 816.0, 24.0, vt);
+            dlg_label(t, DLG::CANCEL_012.0, DLG::CANCEL_012.1, DLG::CANCEL_012.2, 465.0, 816.0, 24.0, vt);
     }
 
     /// [Settings] 弹窗覆盖层（从 build_scene 提函数，保绘制顺序，ROUND_重构）。
@@ -132,13 +139,13 @@ pub(crate) fn popup_settings<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &
             }
             // 标签在左、控件在右（标签右缘 315 < 控件左缘 355），不重叠。
             text_rows(t, Tex::SoundText, &[
-                (0usize, 382.0f32, 475.0f32, 220.0f32, 40.0f32), // 标题
-                (1, 245.0, 550.0, 150.0, 40.0), // 静音模式:
-                (2, 245.0, 625.0, 150.0, 40.0), // 按键声音:
-                (3, 212.0, 700.0, 140.0, 40.0),  // 音量:
+                (0usize, 382.0f32, 475.0f32, 152.0f32, 29.0f32), // 标题（★ 2026-12-08 sound.png 实测 102x26@900 → ~82x21@720）
+                (1, 237.0, 550.0, 119.0, 22.0), // 静音模式:（左对齐 x≈178@720，实测 84x20@900 → 67x16@720）
+                (2, 237.0, 625.0, 119.0, 22.0), // 按键声音:
+                (3, 233.0, 700.0, 110.0, 22.0),  // 音量:
             ], vt, Some(40)); // 行距 40（sound 图集 4 行）
-            dlg_label(t, DLG::OK_001.0, DLG::OK_001.1, DLG::OK_001.2, 255.0, 780.0, 30.0, vt); // Ok 中心 (255,780)
-            dlg_label(t, DLG::CANCEL_001.0, DLG::CANCEL_001.1, DLG::CANCEL_001.2, 465.0, 780.0, 30.0, vt); // Cancel 中心 (465,780)
+            dlg_label(t, DLG::OK_001.0, DLG::OK_001.1, DLG::OK_001.2, 220.0, 780.0, 24.0, vt); // Ok 中心（★ sound.png 实测文字中心 (220,779)，原版引擎左偏按钮中心 35px，非居中）
+            dlg_label(t, DLG::CANCEL_001.0, DLG::CANCEL_001.1, DLG::CANCEL_001.2, 430.0, 780.0, 24.0, vt); // Cancel 中心（实测 (430,779)）
     }
 
     /// [IngameMenu] 弹窗覆盖层（从 build_scene 提函数，保绘制顺序，ROUND_重构）。
@@ -189,8 +196,8 @@ pub(crate) fn popup_newgame<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &V
                         (6, -9999.0, -9999.0, 1.0, 1.0)]; // 哑行（行距已不依赖它，保留兼容）
             text_rows(t, Tex::NewGameText, &rows, vt, None);
             // 确定/取消按钮文字（原版共用图集行 9=确定 / 10=取消）
-            dlg_label(t, DLG::OK_012.0, DLG::OK_012.1, DLG::OK_012.2, 255.0, 741.0, 30.0, vt);
-            dlg_label(t, DLG::CANCEL_012.0, DLG::CANCEL_012.1, DLG::CANCEL_012.2, 465.0, 741.0, 30.0, vt);
+            dlg_label(t, DLG::OK_012.0, DLG::OK_012.1, DLG::OK_012.2, 255.0, 741.0, 24.0, vt);
+            dlg_label(t, DLG::CANCEL_012.0, DLG::CANCEL_012.1, DLG::CANCEL_012.2, 465.0, 741.0, 24.0, vt);
     }
 
     /// [Difficulty] 弹窗覆盖层（从 build_scene 提函数，保绘制顺序，ROUND_重构）。
@@ -210,8 +217,8 @@ pub(crate) fn popup_difficulty<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt:
             for r in 0..4usize {
                 let cy = 527.0 + r as f32 * 75.0;
                 // 正向文字图集行 12=布局(原版282) / 11=翻棋(原版118)，字形宽高原版实测
-                dlg_label(t, DLG::LAYOUT.0, DLG::LAYOUT.1, DLG::LAYOUT.2, 350.0, cy, 30.0, vt); // 布局
-                dlg_label(t, DLG::FLIP.0, DLG::FLIP.1, DLG::FLIP.2, 495.0, cy, 30.0, vt); // 翻棋
+                dlg_label(t, DLG::LAYOUT.0, DLG::LAYOUT.1, DLG::LAYOUT.2, 350.0, cy, 24.0, vt); // 布局
+                dlg_label(t, DLG::FLIP.0, DLG::FLIP.1, DLG::FLIP.2, 495.0, cy, 24.0, vt); // 翻棋
             }
     }
 
@@ -230,8 +237,8 @@ pub(crate) fn popup_exitconfirm<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt
             let rows = [(0usize, 360.0f32, 593.0f32, 320.0f32, 46.0f32),
                         (4, -9999.0, -9999.0, 1.0, 1.0)];
             text_rows(t, Tex::ExitText, &rows, vt, None);
-            dlg_label(t, DLG::OK_001.0, DLG::OK_001.1, DLG::OK_001.2, 255.0, 688.0, 30.0, vt); // 确定（原版）
-            dlg_label(t, DLG::CANCEL_001.0, DLG::CANCEL_001.1, DLG::CANCEL_001.2, 465.0, 688.0, 30.0, vt); // 取消（原版）
+            dlg_label(t, DLG::OK_001.0, DLG::OK_001.1, DLG::OK_001.2, 255.0, 688.0, 24.0, vt); // 确定（原版）
+            dlg_label(t, DLG::CANCEL_001.0, DLG::CANCEL_001.1, DLG::CANCEL_001.2, 465.0, 688.0, 24.0, vt); // 取消（原版）
     }
 
     /// [Game] 对局 UI（☰/↩ 图标 + stats 角标，从 build_scene 提函数，保序）。
@@ -305,8 +312,8 @@ pub(crate) fn popup_stats<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &Vie
             ];
             text_rows(t, Tex::GameInfoText, &rows, vt, None);
             // 原版字：标题'对局信息'(新行24) + 3按钮 复盘(25)/删除(26)/返回(27)
-            dlg_label(t, DLG::STATS_TITLE.0, DLG::STATS_TITLE.1, DLG::STATS_TITLE.2, 360.0, 473.0, 30.0, vt);
-            dlg_label(t, DLG::REPLAY.0, DLG::REPLAY.1, DLG::REPLAY.2, 230.0, 775.0, 30.0, vt);
-            dlg_label(t, DLG::DELETE.0, DLG::DELETE.1, DLG::DELETE.2, 360.0, 775.0, 30.0, vt);
-            dlg_label(t, DLG::BACK.0, DLG::BACK.1, DLG::BACK.2, 490.0, 775.0, 30.0, vt);
+            dlg_label(t, DLG::STATS_TITLE.0, DLG::STATS_TITLE.1, DLG::STATS_TITLE.2, 360.0, 473.0, 24.0, vt);
+            dlg_label(t, DLG::REPLAY.0, DLG::REPLAY.1, DLG::REPLAY.2, 230.0, 775.0, 24.0, vt);
+            dlg_label(t, DLG::DELETE.0, DLG::DELETE.1, DLG::DELETE.2, 360.0, 775.0, 24.0, vt);
+            dlg_label(t, DLG::BACK.0, DLG::BACK.1, DLG::BACK.2, 490.0, 775.0, 24.0, vt);
     }

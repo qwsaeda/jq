@@ -706,6 +706,7 @@ jq.setentry/OnEvent soundset 触发），渲染精确但非 ☰ 常规可达，�
   datah_003/001 无法经触摸到达。datah_001 的"开/关"判定**依据 datah_012 同型开关按钮的实证截图**。
 - 音量滑轨原版样式（datah_001 image="slider.cfg"）**资源未解包**（spak_res 无 slider.cfg/png）→
   滑轨用正向自绘（灰轨+白滑块），为诚实边界，待 slider 资源补齐或原版真机截图再核对。
+  ★ 2026-12-08 晚实锤：sound.png 真原版截图取得 → 滑轨=**平坦灰 (130,130,141) + 电平白字「低/中/高」@值位置**（无蓝填充/白圆，原版按 slider.cfg 皮肤自绘非位图），已回退蓝胶囊/白圆实现。
 - 左标签"静音模式:/按键声音:/音量:"有原版第一手依据：`sound_text_atlas.png`（220×160，三行中文）。
 
 ---
@@ -759,21 +760,27 @@ jq.setentry/OnEvent soundset 触发），渲染精确但非 ☰ 常规可达，�
 
 ---
 
-## 38. ★ 2026-12-08 用户"要原版的"→ 更正 §37 误判：弹窗面板深灰 + 开关绿 + 取消灰
+## 38. ★ 2026-12-08 用户"要原版的"→ 更正 §37 误判：弹窗面板深炭灰半透明 + 开关灰 + 取消灰
 
 **用户指正**："傻逼UI图设计，要原版的"——§37 的"取消=蓝（datah_012 双蓝实证）"是**误判**（XML 不含颜色，颜色来自皮肤 btn.cfg），且面板米色渐变、开关蓝渐变均与原版不符。本轮按**原版截图实测**全部改正：
 
 | 元素 | §37 判断（误） | ★ 2026-12-08 原版实测（正） |
 |---|---|---|
-| 弹窗面板 | 米色渐变（PANEL_BEIGE 历史值） | **均匀深灰 (45,45,45) + 深棕边框 (77,67,49) + 内高光 (120,120,120)**——gameset_orig_vs_fw/difficulty_orig_vs_fw 左半 P2 实测，无渐变 |
-| 开关「开」 | 蓝渐变（BtnNormal） | **纯绿 (80,190,140)**——原版 gameset 弹窗 P2 实测 |
-| 取消按钮 | 蓝渐变（BtnNormal，"双蓝实证"） | **灰 (160,160,160)**——原版 gameset 弹窗 P2 实测（BtnGray） |
-| 确定按钮 | 蓝渐变 | 蓝渐变（BtnNormal，原版实测 (58,103,189)）✓ 未错 |
+| 弹窗面板 | 米色渐变（PANEL_BEIGE 历史值） | **深炭灰半透明**（基色 (23,22,27)@alpha204，木透 (45,41,38)）——sound.png 真原版 P2 实测，无边框/高光/渐变；gameset_orig_vs_fw 左半（(45,45,45)+边框）系自渲染冒充，已淘汰 |
+| 开关「开/关」 | 蓝渐变（BtnNormal）→纯绿（二次误判） | **平坦灰 (130,130,141)**——sound.png 真原版 P2 实测，仅状态字区分；"开=绿"系自渲染冒充误判 |
+| 取消按钮 | 蓝渐变（BtnNormal，"双蓝实证"） | **灰（BtnGray）**——sound.png 真原版 P2 实测（灰渐变 ~(195,195,200)-(230,230,232)） |
+| 确定按钮 | 蓝渐变 | 蓝渐变（BtnNormal，原版实测）✓ 未错 |
 
-- **判据反转**：`settings/gameset_cancel_is_blue_not_gray` → `settings/gameset_cancel_is_gray_not_blue`（突变改蓝→FAIL）；`settings_toggle_skin_reflects_state`/`gameset_toggle_reflects_cfg_state` 开态断言蓝→**绿**。
-- **视觉**：`ui_preview/gameset.png`/`settings.png`（深灰面板+绿开关+蓝确定+灰取消）对齐原版 gameset_orig_vs_fw 左半。
-- **门禁**：`ui_color_check.py` CHECKS 更新（面板深灰/开关绿/取消灰）+ `ui_source_check.py` Check F/G（PANEL_DARK_BODY）；236 测试全绿 + clippy 0 警 + android 0 错 + ui_color_check 7/7 PASS。
-- **诚实边界**：原版开关绿无独立 PNG（btn.cfg 皮肤渲染）→ 用原版 P2 采样色 (80,190,140) 填充（有出处）；settings 无独立原版截图，取消/开关按同 Dialog 皮肤（gameset 实测外推）。
+- **判据反转**：`settings/gameset_cancel_is_blue_not_gray` → `settings/gameset_cancel_is_gray_not_blue`（突变改蓝→FAIL）；`settings_toggle_skin_reflects_state`/`gameset_toggle_reflects_cfg_state` 开态断言蓝→绿→**灰 (130,130,141)**。
+- **视觉**：`ui_preview/gameset.png`/`settings.png`（半透明深灰面板+灰开关+蓝确定+灰取消）对齐原版 sound.png。
+- **门禁**：`ui_color_check.py` CHECKS 更新（面板 is_deep_charcoal 区域扫描木透计数/开关 is_switch_gray/取消 is_gray）+ `ui_source_check.py` Check F/G（PANEL_DARK_BODY）；236 测试全绿 + clippy 0 警 + android 0 错 + ui_color_check 7/7 PASS。
+- **诚实边界**：原版开关无独立 PNG（btn.cfg 皮肤渲染）→ 用原版 P2 采样色 (130,130,141) 填充（有出处）；settings 无独立原版截图，取消/开关按同 Dialog 皮肤（sound.png 实测外推）。
+
+### 38.1 ★ 2026-12-08 晚 2（用户"ui没有和原版对齐"）→ 滑轨 + 全部文字按 sound.png 实测对齐
+- **滑轨**：旧蓝胶囊填充+白圆滑块（datah_241/244）与原版不符 → 回退为**平坦灰 (130,130,141) + 电平白字「低/中/高」@值位置**（原版按 slider.cfg 皮肤自绘非位图）。
+- **文字尺寸**：按钮 30→24（原版 26px@900）、开关状态字 22→14（原版 13px@900）、sound 标题/标签 dh 40→29/22 + dw 收缩（原版「声音设置」102x26、「静音模式:」84x20 @900）。
+- **文字位置**：开关状态字左偏开关中心 23px、按钮文字左偏按钮中心 35px、sound 标签改左对齐（原版左缘 178@720，旧右对齐右偏 67px）。
+- **实测**：标题/标签/按钮/开关文字位置+尺寸 Δ≤2px vs sound.png；`ui_color_check` 7/7 + 四门禁 PASS。
 
 ---
 

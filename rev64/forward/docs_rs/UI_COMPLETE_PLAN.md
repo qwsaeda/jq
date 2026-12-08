@@ -44,10 +44,10 @@
 | 按钮（蓝渐变） | `blit_9slice(Tex::BtnNormal)` | btn.cfg `datah_205` + 纹理 `datah_207`（24×64，蓝 (69,161,230)） | 9patch (8,16,8,16) |
 | 按钮按下态 | `blit_9slice(Tex::BtnPressed)` | btn1.cfg `datah_206` + `datah_208` | 同上 |
 | 灰按钮 | `blit_9slice(Tex::BtnGray)` | 纹理 `datah_209`（24×64 灰） | 同上 |
-| 开关（开/关） | `draw_toggle` | 皮肤 btn.cfg `datah_205`（★ 2026-12-08 原版 P2 实测开=纯绿 (80,190,140)）/`datah_209`(关)；状态字=原版字体 | 开=原版纯绿 + "开"；关=灰 + "关"（状态字 `TOGGLE_TEXT_H=22` 原版字体） |
-| 滑轨（音量） | `draw_slider` | slider.cfg `datah_240/243` + 纹理 `datah_241`(蓝胶囊)/`datah_242`(灰)/`datah_244`(白圆) | 轨道全宽灰 + 填充蓝（至滑块）+ 白圆滑块（48×48 不拉伸），滑块 x=vol% |
+| 开关（开/关） | `draw_toggle` | 皮肤 btn.cfg `datah_205`（★ 2026-12-08 sound.png 真原版实测开/关=平坦灰 (130,130,141)，仅状态字区分）；状态字=原版字体 | 开/关=原版平坦灰 + "开"/"关"（状态字 `TOGGLE_TEXT_H=22` 原版字体） |
+| 滑轨（音量） | `draw_slider` | slider.cfg `datah_240/243`；★ 2026-12-08 sound.png 真原版实测渲染=**平坦灰 (130,130,141) + 电平白字「低/中/高」@值位置**（无蓝填充/白圆；datah_241/242/244 纹理未用，引擎按皮肤自绘） | 轨道平坦灰 + 电平白字中心=值位置（vol%） |
 | 弹窗遮罩 | `popup_shell` → `t.dim` | 模态交互遮罩（黑 alpha 0.35，`MODAL_DIM_DIV=65`） | 全屏 dim |
-| 弹窗面板 | **深炭灰主体平坦填充**（★ 2026-12-08 sound.png 真原版设备截图实测：面板体多点 (45,41,38)~(45,42,40)，四边扫描板→面板直接过渡，**无边框/高光/渐变**；原版 Dialog 皮肤 dlg.cfg；dlg.png datah_216 经 9patch 校验非面板） | sound.png P2 采样 (45,41,38) | `popup_shell` 深炭灰填充（PANEL_DARK_BODY，无边框） |
+| 弹窗面板 | **深炭灰半透明主体**（★ 2026-12-08 sound.png 真原版设备截图实测：面板**板透出**——木透 (45,41,38)/绿透 (37,44,20)/暗轨 (23,22,22) 随底变化 → 解出基色 (23,22,27)@alpha204；四边扫描板→面板直接过渡，**无边框/高光/渐变**；原版 Dialog 皮肤 dlg.cfg；dlg.png datah_216 经 9patch 校验非面板） | sound.png P2 采样（木透 (45,41,38)） | `popup_shell` 深炭灰半透明填充（PANEL_DARK_BODY@PANEL_DARK_ALPHA，无边框） |
 | 文字（标题/标签/按钮） | `text_rows`/`dlg_label` | 字形=原版字体 `data_029`（运行时光栅化）；字串=原版 datah XML `text=` | `dlg_label`：按该行字形真实像素宽等比缩放至 `target_h`（`DLG_BTN_TEXT_H=30`）；`text_rows`：竖排行距 `ATLAS_ROW_STRIDE=46`（sound 40） |
 
 ---
@@ -164,7 +164,7 @@
 | 音量: | 行3，cx=212，y=700 | S4 | `text_rows` |
 | 静音开关 | `SETTINGS_BTNS_ORIG[0]` (355,520,555,580) | btn.cfg | `draw_toggle(sound_on)` |
 | 按键声音开关 | `[1]` (355,595,555,655) | btn.cfg | `draw_toggle(btn_sound_on)` |
-| 音量滑轨 | `[2]` (255,677,562,725) | slider.cfg+datah_241/242/244 | `draw_slider(volume)` |
+| 音量滑轨 | `[2]` (255,677,562,725) | slider.cfg（渲染=平坦灰 (130,130,141)+电平字，★ 2026-12-08 sound.png 实测） | `draw_slider(volume)` |
 | 确定 | `DLG::OK_001` 行3，cx=255，y=780 | S4 | `dlg_label` |
 | 取消 | `DLG::CANCEL_001` 行4，cx=465，y=780 | S4 | `dlg_label` |
 | 确定/取消皮肤 | `[3]` (165,750,345,810)/`[4]` (375,750,555,810) | datah_207(确定蓝)/datah_209(取消灰，★ 原版实测) | `blit_9slice(确定=BtnNormal/取消=BtnGray)` |
@@ -269,14 +269,14 @@
 |---|---|---|
 | `text_rendered_from_original_font_not_selfbaked` | 文字必须存在 + 禁自烘焙 PNG 回流 + draw_number/自绘令牌仍禁 | 删文字调用/引用 PNG→FAIL |
 | `text_rasterizer_tests`（5 条） | 原版字体尺寸/中文光栅化/图集行布局/7 图集有像素/行号契约 | 改字号/行号→FAIL |
-| `popup_shell_draws_dark_panel` | 弹窗面板深炭灰主体已恢复（sound.png 真原版实测 (45,41,38)） | 删深炭灰填充→FAIL |
+| `popup_shell_draws_dark_panel` | 弹窗面板深炭灰半透明主体已恢复（sound.png 真原版实测，木透 (45,41,38)） | 删深炭灰填充/改不透明→FAIL |
 | `popup_replay_draws_nothing` | 复盘控制条已删（无原版出处） | 加回控制条→FAIL |
 | `replay_screen_suppresses_anim_feedback` | Replay 屏抑制当前局动画 | 删抑制→FAIL |
 | `ingamemenu_keeps_original_icon_bitmaps` | ☰ 图标位图必须保留（防过度删除） | 删图标→FAIL |
 | `ingamemenu_has_original_panel_background` | ☰ 深色面板底已恢复（orig_ingame_menu 实锤） | 删 t.dim→FAIL |
 | `settings_cancel_is_gray_not_blue` / `gameset_cancel_is_gray_not_blue` | 取消=灰（原版实测 (160,160,160)） | 改蓝→FAIL |
 | `gameset_toggle_reflects_cfg_state` / `settings_toggle_skin_reflects_state` | 开关反映 cfg 状态 | 恒开→FAIL |
-| `slider_uses_token_colors` | 滑轨用原版纹理像素 | 改自绘→FAIL |
+| `slider_uses_token_colors` | 滑轨 = 原版平坦灰 (130,130,141) + 电平白字 | 改蓝胶囊/白圆→FAIL |
 | `ingame_menu_icon_geometry_self_consistent` | 图标几何集中表（无裸魔数） | 改魔数→FAIL |
 | `menu_compose_tests` | 主菜单元素（背景/2 大/3 小/房子） | 删元素→FAIL |
 
@@ -288,7 +288,7 @@
 
 | 元素 | 状态 | 依据 |
 |---|---|---|
-| 弹窗面板深炭灰主体 | **已恢复**（sound.png 真原版实测 (45,41,38) 平坦，2026-12-08） | UI_SOURCE_TRACE §4.5 |
+| 弹窗面板深炭灰半透明主体 | **已恢复**（sound.png 真原版实测（23,22,27)@alpha204，2026-12-08） | UI_SOURCE_TRACE §4.5 |
 | Info 数值框背景（INFO_BOX_BG） | **已删**（自绘半透明深色） | §4.3 |
 | 复盘回放控制条 | **已删**（无独立 datah XML） | §4.4 |
 | ☰ 菜单深色面板底 | **已恢复**（orig_ingame_menu 截图实锤 + P2 采样，2026-12-08） | §4.6 |

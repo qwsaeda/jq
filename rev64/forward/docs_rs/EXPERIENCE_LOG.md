@@ -39,7 +39,7 @@ cargo test 236 全绿（含 5 新文字判据）/ clippy -D warnings 0 警 / and
 - Info 数值框背景（INFO_BOX_BG 自绘）/ 弹窗面板 / 复盘控制条 / ☰ 面板底 仍删除（无原版出处，2026-12-08 后弹窗面板/☰ 底已按实测恢复，见 ROUND_60）。
 - `imen_text_atlas.png`（ImenText，未渲染使用）仍为自烘焙但仅 ALL_TEX 预热，不参与任何屏态渲染。
 
-## ★ ROUND_60（2026-12-08，用户"要原版的"：弹窗面板深灰 + 开关绿 + 取消灰 + ☰ 面板底）
+## ★ ROUND_60（2026-12-08，用户"要原版的"：弹窗面板深炭灰半透明 + 开关灰 + 取消灰 + ☰ 面板底）
 
 ### 缺口（用户"菜单相关的背景都没有了？"→"傻逼UI图设计，要原版的"）
 2026-12-07 曾把 5 类"无出处自绘"全删；2026-12-08 上午误恢复为米色渐变（PANEL_BEIGE 历史值，源采样错误）。
@@ -48,39 +48,50 @@ cargo test 236 全绿（含 5 新文字判据）/ clippy -D warnings 0 警 / and
 ### 决定性发现（实锤，P2 像素采样原版截图）
 | 元素 | 误判（已推翻） | ★ 原版实测（正确） | 出处 |
 |---|---|---|---|
-| 弹窗面板 | 米色渐变（PANEL_BEIGE 历史值） | **深炭灰 (45,41,38) 平坦无边框** | ★ 2026-12-08 晚 sound.png 真原版截图（P2）+ datam_088 StyleSet Dialog→dlg.cfg；★ 中午误用 (45,45,45)+边框系 gameset_orig_vs_fw 左半（**实为自渲染冒充，非原版**），已纠正 |
-| 开关「开」 | 蓝渐变（BtnNormal） | **纯绿 (80,190,140)** | 原版 gameset 弹窗（P2），btn.cfg 皮肤渲染 |
+| 弹窗面板 | 米色渐变（PANEL_BEIGE 历史值） | **深炭灰半透明**（基色 (23,22,27) @ alpha 204；木透 (45,41,38)） | ★ 2026-12-08 晚 sound.png 真原版截图（P2）+ datam_088 StyleSet Dialog→dlg.cfg；★ 中午误用 (45,45,45)+边框系 gameset_orig_vs_fw 左半（**实为自渲染冒充，非原版**），已纠正 |
+| 开关「开/关」 | 蓝渐变（BtnNormal）→纯绿（二次误判） | **平坦灰 (130,130,141)**（垂直/水平剖面均匀；仅状态字区分） | sound.png 真原版（P2）；★ "开=绿"系 gameset_orig_vs_fw 左半自渲染冒充误判，已纠正 |
 | 取消按钮 | 蓝渐变（"datah_012 双蓝实证"） | **灰（BtnGray）**（确定仍蓝） | sound.png 真原版（P2，取消体灰渐变 ~(195,195,200)-(230,230,232)）；gameset_orig_vs_fw 左半系自渲染冒充 |
 | ☰ 面板底 | 已删（无出处） | **深色半透明**（t.dim 55/255≈0.78 压暗） | orig_ingame_menu.png 截图（P5）+ 采样内 (22,31,0)/边 (105,105,105) |
 
 **"datah_012 双蓝实证"系误判**：datah_012 是 XML，只含 text/rect，**不含颜色**——颜色来自皮肤 btn.cfg；原版截图实测取消=灰。
+**"开=纯绿"系误判**：原版开关"开/关"**同为平坦灰**（仅状态字区分）；绿系 gameset_orig_vs_fw 左半自渲染冒充。
 
 ### 修复
-- `token.rs`：PANEL_BEIGE_* → `PANEL_DARK_BODY(45,41,38)`（★ 2026-12-08 晚 sound.png 实测；中午 (45,45,45)+边框已纠正）+ `TOGGLE_ON_GREEN(80,190,140)`。
-- `popup_shell`：米色三段渐变 → 深炭灰主体**平坦填充**（★ 晚改：无边框/高光/渐变，sound.png 四边扫描实锤）。
+- `token.rs`：PANEL_BEIGE_* → `PANEL_DARK_BODY(23,22,27)` + `PANEL_DARK_ALPHA=204`（★ 晚 2 实证：面板半透明板透出；中午 (45,45,45)+边框、晚 1 (45,41,38) 不透明均已纠正）+ `TOGGLE_BODY(130,130,141)`（替代 TOGGLE_ON_GREEN）。
+- `popup_shell`：米色三段渐变 → 深炭灰**半透明填充**（基色 (23,22,27)@alpha204；★ 晚 2 改：无边框/高光/渐变，板透出 sound.png 实锤）。
 - `popup_ingamemenu`：☰ 深色半透明面板底（t.dim(PANEL_RECT_720,55,255)）恢复。
-- `draw_toggle`：开=原版纯绿填充（btn.cfg 皮肤渲染无独立 PNG → 用原版 P2 采样色）；关=BtnGray。
+- `draw_toggle`：开/关=原版平坦灰 (130,130,141) 填充（★ 晚 2 改：原版"开"非绿，仅状态字区分）。
 - gameset/settings 取消：BtnNormal(蓝) → BtnGray(灰)。
 - ★ 2026-12-08 晚：声音设置标题'声音设置' 黑→浅灰 (227,226,226)（sound.png 实测；黑在深炭灰面板上不可见）。
 
 ### 判据（突变可杀伤，反转）
-- `popup_shell_draws_beige_panel` → **`popup_shell_draws_dark_panel`**（必须深灰主体，删填充→FAIL）。
+- `popup_shell_draws_beige_panel` → **`popup_shell_draws_dark_panel`**（必须深灰半透明主体，删填充/改不透明→FAIL）。
 - `ingamemenu_has_no_self_drawn_overlay` → **`ingamemenu_has_original_panel_background`**（必须有半透明面板，删 t.dim→FAIL）。
 - `settings/gameset_cancel_is_blue_not_gray` → **`settings/gameset_cancel_is_gray_not_blue`**（必须灰，改蓝→FAIL）。
-- `settings_toggle_skin_reflects_state`/`gameset_toggle_reflects_cfg_state`：开态断言蓝→**绿**。
-- `ui_color_check.py` CHECKS：面板 is_dark_panel / 开关 is_green / 取消 is_gray（7/7 PASS）。
-- `ui_source_check.py` Check F/G：PANEL_BEIGE → PANEL_DARK_BODY；矩阵登记深灰恢复。
+- `settings_toggle_skin_reflects_state`/`gameset_toggle_reflects_cfg_state`：开态断言蓝→绿→**灰 (130,130,141)**。
+- `ui_color_check.py` CHECKS：面板 is_deep_charcoal（区域扫描木透计数）/ 开关 is_switch_gray / 取消 is_gray（7/7 PASS）。
+- `ui_source_check.py` Check F/G：PANEL_BEIGE → PANEL_DARK_BODY；矩阵登记深灰半透明恢复。
 
 ### 验证链（全 PASS）
 cargo test 236 全绿 / clippy 0 警 / android release 0 错 / 14 JNI 符号 / `ui_color_check` 7/7 PASS /
-`ui_source_check` + `forward_purity` + `reverse_purity` 三门禁 PASS / 渲染实测：gameset 深灰命中 21940(步3)、
-开关纯绿 8610、米色残留 0；☰ 深色面板采样一致。
+`ui_source_check` + `forward_purity` + `reverse_purity` 三门禁 PASS / 渲染实测：面板半透明（木透 (45,41,38)/绿透 (37,44,20)/暗轨 (23,22,22) 随底变化）、
+开关灰 (130,130,141)、米色残留 0；☰ 深色面板采样一致。
 
 ### 诚实边界
-- 原版开关绿无独立 PNG（btn.cfg 皮肤渲染）→ 用原版 P2 采样色 (80,190,140) 填充（有出处）。
+- 原版开关无独立 PNG（btn.cfg 皮肤渲染）→ 用原版 P2 采样色 (130,130,141) 填充（有出处）；"开/关"同灰仅状态字区分。
 - settings 无独立原版截图 → 取消/开关按同 Dialog 皮肤（sound.png 实测外推）。
 - `dlg.png`（SPAK datah_216, 24×67）经 dlg.cfg 9patch 校验（8,55,16,59 需 ≥24×114）**不满足** → 非面板皮肤（实为滑块/滚动条轨道）；`popup.png`（320×80）实为彩色按钮——均不用，面板按引擎自绘 + sound.png P2 实测色。
 - ★ 2026-12-08 晚用户指正：`gameset_orig_vs_fw.png`/`difficulty_orig_vs_fw.png` 左半**实为正向自渲染冒充原版**（"原版根本没有"）→ 已淘汰作证据，唯一弹窗面板证据 = `sound.png`（与 orig_game_real/orig_ingame_menu 同渲染，已确认真原版）。
+
+### ★ ROUND_60 续（2026-12-08 晚 2，用户"ui没有和原版对齐"→ 滑轨 + 全部文字按 sound.png 实测对齐）
+- **音量滑轨回退**：旧 draw_slider 用 datah_241 蓝胶囊填充 + datah_244 白圆滑块——与原版不符。sound.png 实测滑轨=**平坦灰 (130,130,141)**（垂直/水平剖面均匀）+ **电平白字「低/中/高」@值位置**（实测「中」白字 @42%，原版引擎按 slider.cfg 皮肤自绘，非位图）。datah_241/242/244 纹理不再用于渲染。
+- **按钮文字尺寸**：dlg_label target_h 30→24（原版「确定/取消」字形 26px@900 → ~20.8px@720，旧偏大 1.27x）。DLG_BTN_TEXT_H 常量同步 30→24。
+- **开关状态字尺寸/位置**：TOGGLE_TEXT_H 22→14（原版「开/关」13px@900 → ~10.4px@720，旧偏大 1.54x）；状态字中心较开关中心**左偏 23px**（原版引擎定位，非居中；旧居中右偏 23px）。
+- **标题/标签（text_rows）**：sound 行 dh 40→29(标题)/22(标签)、dw 220→152(标题)/119(标签)——原版「声音设置」102x26、「静音模式:」84x20 @900；标签改**左对齐**（原版标签左缘 178@720，旧右对齐中心 245 右偏 67px）。位置+尺寸逐项实测 Δ≤2px。
+- **按钮文字位置**：sound Ok/Cancel cx 255/465→220/430（原版引擎按钮文字左偏中心 35px，非居中）。
+- **判据更新**：`slider_uses_token_colors` 改查平坦灰 (130,130,141) + 电平白字（突变改回蓝胶囊/白圆→FAIL）；`settings_toggle_skin_reflects_state`/`gameset_toggle_reflects_cfg_state` 断言改灰 (130,130,141)。
+- **验证链**：236 全绿 + clippy 0 警 + android 0 错 + 14 JNI + 四门禁 PASS + 渲染实测（标题/标签/按钮/开关文字位置+尺寸 Δ≤2px vs sound.png；面板/开关/滑轨配色全对）。
+- **诚实边界**：标题/标签/按钮/开关尺寸位置**仅 sound 弹窗实证**（唯一真原版截图）；gameset/difficulty/新局等弹窗按钮文字已随共享组件同步尺寸（24/14），但**位置/标签对齐未实证**（无原版截图），保守未动；音量电平「低/高」映射为设计推断（原版截图仅「中」态），非机械对拍。
 
 ## ROUND_53（2026-12-04，AI 挖雷驱动修复：暗棋"从不挖雷"根因）
 
