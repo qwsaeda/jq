@@ -47,7 +47,7 @@
 | 开关（开/关） | `draw_toggle` | 皮肤 btn.cfg `datah_205`+`datah_207`(开)/`datah_209`(关)；状态字=原版字体 | 开=蓝渐变 + "开"；关=灰 + "关"（状态字 `TOGGLE_TEXT_H=22` 原版字体） |
 | 滑轨（音量） | `draw_slider` | slider.cfg `datah_240/243` + 纹理 `datah_241`(蓝胶囊)/`datah_242`(灰)/`datah_244`(白圆) | 轨道全宽灰 + 填充蓝（至滑块）+ 白圆滑块（48×48 不拉伸），滑块 x=vol% |
 | 弹窗遮罩 | `popup_shell` → `t.dim` | 模态交互遮罩（黑 alpha 0.35，`MODAL_DIM_DIV=65`） | 全屏 dim |
-| 弹窗面板 | ~~米色渐变~~ **已删** | 无原版出处（引擎自绘，dlg.png 未解出） | 不画面板背景（直接叠棋盘） |
+| 弹窗面板 | **米色渐变 + 深色边框**（★ 2026-12-08 恢复：原版引擎用 dlg.cfg/popup.cfg 自绘渐变，P2 采样色值 token.rs 固化） | 原版引擎自绘渐变 + P2 采样 (228,212,183)/(207,180,132)/(176,151,113) + 边框 (89,71,46) | `popup_shell` 三段渐变（0-15%/15-85%/85-100%）+ 2px 边框 |
 | 文字（标题/标签/按钮） | `text_rows`/`dlg_label` | 字形=原版字体 `data_029`（运行时光栅化）；字串=原版 datah XML `text=` | `dlg_label`：按该行字形真实像素宽等比缩放至 `target_h`（`DLG_BTN_TEXT_H=30`）；`text_rows`：竖排行距 `ATLAS_ROW_STRIDE=46`（sound 40） |
 
 ---
@@ -104,7 +104,7 @@
 
 | 元素 | 几何 | 出处 | 渲染 | 交互 |
 |---|---|---|---|---|
-| 深色面板底 | ~~`t.dim`~~ **已删** | 无原版出处（自绘） | 不画 | — |
+| 深色面板底 | `PANEL_RECT_720` (24,424,672,424)，`t.dim(panel,55,255)`（≈0.78 压暗=深色半透明，透出棋盘微光） | **★ 2026-12-08 恢复**：orig_ingame_menu.png 截图实锤（P5）+ P2 采样内 (22,31,0)/边 (105,105,105)；datah_006 `image="popup.cfg" modal` | `t.dim` 深色半透明 | 命中区 `INGAME_BTNS`（±更大，有意） |
 | 8 图标（4 列×2 行） | `ingame_menu::ICON_COLS_720` [124.8,288.8,447.2,606.4] × `ICON_ROWS_720` [464,640]，绘制 88×80 | `imen_icons_atlas`（datax 图标组，S3） | `blit(ImenIcons)` 切片 | 命中区 `INGAME_BTNS`（±更大，有意） |
 | 8 文字 | `TEXT_ROWS_720` [576,752]，`DLG::INGAME_MENU_8` 行号 | 原版图集行 13-20（S4 原版字体） | `dlg_label`（每项字形宽高实测：重新开始151/悔棋75/电脑变着148/游戏规则150/功能设置152/战况统计150/软件信息150/退出程序151，target_h 30.4） | — |
 
@@ -269,11 +269,11 @@
 |---|---|---|
 | `text_rendered_from_original_font_not_selfbaked` | 文字必须存在 + 禁自烘焙 PNG 回流 + draw_number/自绘令牌仍禁 | 删文字调用/引用 PNG→FAIL |
 | `text_rasterizer_tests`（5 条） | 原版字体尺寸/中文光栅化/图集行布局/7 图集有像素/行号契约 | 改字号/行号→FAIL |
-| `popup_shell_draws_no_beige_panel` | 面板米色渐变已删 | 加回渐变→FAIL |
-| `popup_replay_draws_nothing` | 复盘控制条已删 | 加回控制条→FAIL |
+| `popup_shell_draws_beige_panel` | 弹窗面板米色渐变已恢复（原版引擎自绘 + P2 采样） | 删渐变→FAIL |
+| `popup_replay_draws_nothing` | 复盘控制条已删（无原版出处） | 加回控制条→FAIL |
 | `replay_screen_suppresses_anim_feedback` | Replay 屏抑制当前局动画 | 删抑制→FAIL |
 | `ingamemenu_keeps_original_icon_bitmaps` | ☰ 图标位图必须保留（防过度删除） | 删图标→FAIL |
-| `ingamemenu_has_no_self_drawn_overlay` | ☰ 自绘面板底已删（GPU 路径） | 加回 t.dim→FAIL |
+| `ingamemenu_has_original_panel_background` | ☰ 深色面板底已恢复（orig_ingame_menu 实锤） | 删 t.dim→FAIL |
 | `settings_cancel_is_blue_not_gray` / `gameset_cancel_is_blue_not_gray` | 取消=蓝（原版实证） | 改灰→FAIL |
 | `gameset_toggle_reflects_cfg_state` / `settings_toggle_skin_reflects_state` | 开关反映 cfg 状态 | 恒开→FAIL |
 | `slider_uses_token_colors` | 滑轨用原版纹理像素 | 改自绘→FAIL |
@@ -288,10 +288,10 @@
 
 | 元素 | 状态 | 依据 |
 |---|---|---|
-| 弹窗面板米色渐变 + 深色边框 | **已删**（引擎自绘，dlg.png 未解出） | UI_SOURCE_TRACE §4.5 |
+| 弹窗面板米色渐变 + 深色边框 | **已恢复**（原版引擎自绘渐变 + P2 采样，2026-12-08 实锤） | UI_SOURCE_TRACE §4.5 |
 | Info 数值框背景（INFO_BOX_BG） | **已删**（自绘半透明深色） | §4.3 |
 | 复盘回放控制条 | **已删**（无独立 datah XML） | §4.4 |
-| ☰ 菜单深色面板底 | **已删**（自绘 t.dim） | §4.6 |
+| ☰ 菜单深色面板底 | **已恢复**（orig_ingame_menu 截图实锤 + P2 采样，2026-12-08） | §4.6 |
 | draw_number（7 段数字） | **已删**（无原版出处；数值改用原版字体） | §4.3 |
 | icon_config.png 弹窗图标 | 不画（原版 0×0 控件不渲染，44 处全 0×0 实锤） | §4.1 |
 | 联网/联机/四国 | 主菜单小按钮 → 诚实边界对话框（不实现对局） | 用户口径 |

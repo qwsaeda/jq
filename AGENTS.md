@@ -226,7 +226,7 @@ java -cp /tmp/opencode/apksigner/apksig.jar:/tmp/opencode/apksigner SignV2 \
 ### UI 自主设计基准（2026-11-23 用户定案）
 - `rev64/forward/docs_rs/UI_AUTONOMOUS_DESIGN.md` — **完全正向开发、自主设计**（不追来源存疑的 orig_*.png）：验证过的原版资源 + 业务文档 + 单一几何真值源（720基准+ViewTransform）+ 自洽判据。图标/棋子不再按存疑截图调色。
 - `rev64/forward/docs_rs/UI_COMPLETE_PLAN.md` — **UI 完整方案**（2026-12-08 用户"UI出完整方案"）：全部 11 屏态 × 全部元素 ×（几何 720基准 + 出处 S1-S5 + 渲染 + 交互）逐项；共享组件（按钮 9patch/开关/滑轨/遮罩/文字）；文字渲染=原版字体 data_029 运行时光栅化（替代自烘焙）；交互契约（jni touch 按 Screen 分发）；验证判据（突变可杀伤）+ 诚实边界。配套出处矩阵 UI_SOURCE_TRACE.md。
-- `rev64/forward/docs_rs/UI_SOURCE_TRACE.md` — **UI 出处溯源矩阵**（2026-12-07 用户"所有UI都要有出处和证明"）：每屏每组件 → 出处（S1 原版 XML datah_XXX / S2 皮肤 cfg / S3 原版位图 / S4 原版字体+datah 文字 / S5 正向自绘）+ 证明（P1 XML 解码 / P2 像素采样 / P3 9patch / P4 突变判据 / P5 设备截图）；皮肤 cfg 全表（datah_205/206/215/228/240/243 + StyleSet datam_088）；★ 用户"你自己画的UI全删除"→ §4 原 4 类自绘元素（弹窗面板渐变 / Info 7 段数字 / 复盘控制条）**已删除**（字体字形已按 ROUND_59 恢复=原版字体 data_029 实锤），仅保留有原版出处的位图皮肤；`icon_config.png` 仍不可得（无元素可删）。
+- `rev64/forward/docs_rs/UI_SOURCE_TRACE.md` — **UI 出处溯源矩阵**（2026-12-07 用户"所有UI都要有出处和证明"）：每屏每组件 → 出处（S1 原版 XML datah_XXX / S2 皮肤 cfg / S3 原版位图 / S4 原版字体+datah 文字 / S5 正向自绘）+ 证明（P1 XML 解码 / P2 像素采样 / P3 9patch / P4 突变判据 / P5 设备截图）；皮肤 cfg 全表（datah_205/206/215/228/240/243 + StyleSet datam_088）；★ 用户"你自己画的UI全删除"→ §4 已按 2026-12-08 实锤恢复 3 类（字体字形=原版字体 data_029 / 弹窗面板渐变=引擎自绘+P2 采样 / ☰ 面板底=orig_ingame_menu 截图实锤），仍删除=7 段数字（数值改原版字体）/复盘回放控制条；`icon_config.png` 仍不可得（无元素可删）。
 
 ### 资料归整索引（2026-11-23 新增，正向/逆向事实源单一入口）
 - `rev64/forward/docs_rs/INDEX_FORWARD.md` — **正向资料归整**（Rust src_rs_rust 8092 行、C src_rs 57615 行参考、docs_rs 23 文档、audit 40 台账、正向工具约60、dist 交付物）。

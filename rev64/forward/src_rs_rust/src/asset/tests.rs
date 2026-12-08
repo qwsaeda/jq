@@ -1087,35 +1087,33 @@ mod self_drawn_ui_removed_tests {
     use crate::asset::*;
     use crate::render::coord::ViewTransform;
 
-    /// ① 弹窗面板米色渐变（引擎自绘，dlg.png 纹理未解出）已移除。
-    ///   突变：popup_shell 加回 PANEL_BEIGE 三段渐变 → 面板区出现米色像素 → FAIL。
+    /// ① 弹窗面板米色渐变（★ 2026-12-08 实锤原版出处：引擎用 dlg.cfg/popup.cfg 自绘渐变 +
+    ///   P2 采样色值 token.rs 固化）已【恢复】。突变：删渐变 → 面板区无米色像素 → FAIL。
     #[test]
-    fn popup_shell_draws_no_beige_panel() {
+    fn popup_shell_draws_beige_panel() {
         let _l = crate::asset::TEST_FX_LOCK.lock().unwrap();
         let (w, h) = (720usize, 1280usize);
         let mut buf = CpuTarget::new(w, h);
         let vt = ViewTransform::new(w as i32, h as i32);
-        // 面板 rect 取 NewGame 原值（135,482,450,315），覆盖全画布区域
+        // 面板 rect 取 NewGame 原值（135,482,450,315）
         popup_shell(&mut buf, w, h, 135.0, 482.0, 450.0, 315.0, &vt);
         let rgba = buf.into_rgba();
         use crate::ui::token::palette as P;
         let beige = [P::PANEL_BEIGE_TOP, P::PANEL_BEIGE_MID, P::PANEL_BEIGE_BOT];
-        let mut hit = None;
+        let mut hit = false;
         for y in 482..797usize {
             for x in 135..585usize {
                 let i = (y * w + x) * 4;
                 for &c in &beige {
                     if rgba[i] == c[0] && rgba[i + 1] == c[1] && rgba[i + 2] == c[2] {
-                        hit = Some((x, y, c)); break;
+                        hit = true; break;
                     }
                 }
-                if hit.is_some() { break; }
+                if hit { break; }
             }
-            if hit.is_some() { break; }
+            if hit { break; }
         }
-        if let Some((x, y, c)) = hit {
-            panic!("弹窗面板米色渐变应已删除（突变加回 → 命中米色 {:?} 于 ({},{})）", c, x, y);
-        }
+        assert!(hit, "弹窗面板米色渐变必须渲染（原版出处实锤；突变删渐变 → FAIL）");
     }
 
     /// ② 复盘回放控制条（无对应 datah XML，纯自绘）已移除——popup_replay 不得写任何像素。

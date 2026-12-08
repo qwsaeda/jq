@@ -63,13 +63,14 @@
 | ☰ 图标几何 | 函数内魔数 | **ingame_menu 集中表**（ui/token.rs）+ 判据 `ingame_menu_icon_geometry_self_consistent` |
 | **字体字形（全部 UI 文字）** | ~~自烘焙图集（字形无出处，2026-12-07 删除）~~ | **★ 2026-12-08 决定性溯源**：原版字体**一直在库**——`data_font_all.ttf`(1,578,092B) = SPAK 资源 **data_029**（TrueType 魔数 + manifest 登记），`data_font_mb.ttf`=`data_030`/`data_font_sb.ttf`=`data_031`，均**逐字节一致**（cmp 实锤）。**文字已恢复**：运行时 ab_glyph 从原版字体 data_029 光栅化（`asset::text`，替代自烘焙 PNG），字串 = 原版 datah XML `text=`。判据 `text_rendered_from_original_font_not_selfbaked`（禁自烘焙 PNG 回流 + 文字函数必须存在，突变→FAIL 实测） |
 
-## 4. 诚实边界（无出处自绘元素）—— ★ 2026-12-07 用户"你自己画的UI全删除"已全部移除
+## 4. 诚实边界（无出处自绘元素）—— ★ 2026-12-07 用户"你自己画的UI全删除" / 2026-12-08 部分恢复
 
 > 用户指令原文：**"你自己画的UI全删除"**（2026-12-07）+ **"我要的是原版出处"**（2026-12-08）。
-> 2026-12-07 曾把 5 类无出处自绘（S5）全部删除；**2026-12-08 实锤原版字体 data_029 在库**（字节级一致），
-> **字体字形/开关状态字已恢复**（数据源=原版字体，见 §4.2/§2），其余无出处自绘（7 段数字/复盘条/
-> 面板渐变/☰ 面板底）**仍删除**。防回流由 `asset::tests`（`text_rendered_from_original_font_not_selfbaked` 等）
-> + 编译期强制（draw_number 函数本体已删）承担。
+> 2026-12-07 曾把 5 类无出处自绘（S5）全部删除；**2026-12-08 实锤原版出处**→ 已恢复 3 类：
+> **字体字形/开关状态字**（原版字体 data_029，见 §4.2/§2）、**弹窗面板米色渐变**（引擎自绘渐变 + P2 采样，§4.5）、
+> **☰ 菜单深色面板底**（orig_ingame_menu 截图实锤，§4.6）。**仍删除**（无原版出处）：7 段数字（数值改用原版字体）、
+> 复盘回放控制条。防回流由 `asset::tests`（`text_rendered_from_original_font_not_selfbaked` /
+> `popup_shell_draws_beige_panel` / `ingamemenu_has_original_panel_background` 等）+ 编译期强制（draw_number 已删）承担。
 
 ### 4.1 `icon_config.png`（弹窗左上角小图标）—— ★ 已溯源：原版控件 0×0 不渲染
 - 出处：datah_001/012/038/062/050 等 XML 均 `image="icon_config.png"`（S1 引用存在）。
@@ -103,17 +104,17 @@
 - 防回流判据：`popup_replay_draws_nothing`（渲染后 buf 全 0）+ 静态令牌检查。
 - 突变验证：加回控制条 fill → **FAIL**（实测）。
 
-### 4.5 弹窗面板米色渐变 + 深色边框 —— ★ 已删除
-- 原出处状态：dlg.cfg（datah_215 9patch 内边距）存在，但 dlg.png **纹理未解出为独立 PNG**，面板米色渐变由引擎自绘（色值采样原版 (207,180,133)）。
-- **删除内容**：`popup_shell` 的面板渐变三段 + 深色细边框（draw_glow_border）**移除**；**保留**①全屏模态遮罩（黑 alpha 0.35）。
-- **影响**：弹窗无背景，直接叠在棋盘上（遮罩仍在）。
-- 防回流判据：`popup_shell_draws_no_beige_panel`（面板区无米色三段像素）。
-- 突变验证：加回米色渐变 → **FAIL**（实测命中 (207,180,132) 于 (135,482)）。
+### 4.5 弹窗面板米色渐变 + 深色边框 —— ★ 2026-12-08 已恢复（原版出处实锤）
+- **★ 2026-12-08 决定性溯源**：原版 Dialog 皮肤 = `datam_088` StyleSet `Dialog→dlg.cfg` + datah_006 等 `image="popup.cfg"`；dlg.png/popup.png **位图未解出**（只有 9patch cfg datah_215 + 文本引用表 datax_215="dlg.png,"），但原版引擎**用该皮肤自绘渐变**——P2 色值采样已固化 `token.rs palette::PANEL_BEIGE_TOP/MID/BOT` (228,212,183)/(207,180,132)/(176,151,113) + `PANEL_BORDER` (89,71,46)。
+- **恢复内容**：`popup_shell` 三段米色渐变（0-15%/15-85%/85-100%）+ 深色细边框（PANEL_BORDER_W=2px）——**有原版出处**（引擎自绘渐变 + P2 采样），非"无出处自绘"。
+- 2026-12-07 曾误删（当时未见位图 + 未按"引擎自绘 + P2 采样"判出处），2026-12-08 按"我要的是原版出处"恢复。
+- 防回流判据：`popup_shell_draws_beige_panel`（**必须**画米色渐变；突变删渐变 → FAIL）。
 
-### 4.6 ☰ 菜单深色面板底 —— ★ 已删除
-- 原出处状态：`t.dim` 半透明黑面板底（自绘，无原版位图出处）。
-- **删除内容**：`popup_ingamemenu` 的 `t.dim` 移除；**保留**8 个 ☰ 图标位图（imen_icons_atlas 原版）。
-- 防回流判据：`ingamemenu_has_no_self_drawn_overlay`（GPU 路径无半透明黑 quad）+ `ingamemenu_keeps_original_icon_bitmaps`（防过度删除，图标位图必须在）。
+### 4.6 ☰ 菜单深色面板底 —— ★ 2026-12-08 已恢复（原版出处实锤）
+- **★ 2026-12-08 决定性溯源**：`orig_ingame_menu.png` 原版截图实锤——☰ 菜单有**深色半透明面板底**（datah_006 `<Window style="Dialog" rect="0,0,450,285" image="popup.cfg" modal="true">`）；P2 采样：面板内 (22,31,0)/边框 (105,105,105)（棋盘透出微光=半透明）。
+- **恢复内容**：`popup_ingamemenu` 的 `t.dim(PANEL_RECT_720, 55, 255)`（≈0.78 压暗=深色半透明）——**有原版出处**（P5 截图 + P2 采样），非"无出处自绘"。
+- 2026-12-07 曾误删，2026-12-08 按"我要的是原版出处"恢复。8 个 ☰ 图标位图（imen_icons_atlas 原版）始终保留。
+- 防回流判据：`ingamemenu_has_original_panel_background`（**必须**有半透明黑面板 quad；突变删 t.dim → FAIL）。
 
 ### 4.7 保留清单（有原版出处，不许删）
 | 元素 | 出处 | 判据 |

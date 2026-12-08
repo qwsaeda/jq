@@ -146,9 +146,11 @@ if os.path.exists(ASSET_MOD):
     if "fn draw_number" in ms:
         fail("F: mod.rs 出现 fn draw_number（7 段自绘无原版出处，不得回流）")
     if "PANEL_BEIGE_MID" in ms and "popup_shell" in ms:
+        # ★ 2026-12-08 实锤原版出处（引擎自绘渐变 + P2 采样色值 token.rs 固化）→ 已恢复，
+        #   popup_shell 必须画米色渐变（突变删渐变 → FAIL）
         shell = ms.split("pub(crate) fn popup_shell")[1][:800] if "pub(crate) fn popup_shell" in ms else ""
-        if "PANEL_BEIGE" in shell:
-            fail("F: popup_shell 内出现 PANEL_BEIGE（弹窗面板米色渐变已删，不得回流）")
+        if "PANEL_BEIGE" not in shell:
+            fail("F: popup_shell 内缺 PANEL_BEIGE（弹窗面板米色渐变已按原版出处恢复，不得再删）")
 if os.path.exists(ATLAS_RS):
     asrc = open(ATLAS_RS, encoding="utf-8").read()
     # 文字变体必须走运行时原版字体光栅化（TextAtlasKind），禁止自烘焙 PNG include_bytes!
@@ -162,15 +164,17 @@ if os.path.exists(ATLAS_RS):
             fail(f"F: atlas.rs 引用自烘焙文字 PNG `{png}`——数据源必须是原版字体，禁止回流")
 
 # ── G. 矩阵 §4 必须登记已删除的自绘元素（防"删了元素又删掉登记"）────
-# 字体字形已恢复为 S4（原版字体 data_029，见矩阵 §3 文字溯源）→ 不再属于"已删除"类；
-# 其余 3 类（7 段数字/复盘条/面板渐变）仍删除，必须登记。
-for key, name in (("7 段数字", "Info 7 段数字"),
-                  ("复盘回放控制条", "复盘控制条"), ("面板米色渐变", "弹窗面板渐变")):
+# 字体字形/弹窗面板渐变/☰ 面板底已按原版出处恢复（2026-12-08）→ 不再属"已删除"类；
+# 其余（7 段数字/复盘条）仍删除，必须登记。
+for key, name in (("7 段数字", "Info 7 段数字"), ("复盘回放控制条", "复盘控制条")):
     if key not in mx:
         fail(f"G: 矩阵 §4 未登记已删除的自绘元素「{name}」（{key} 未出现，登记不得静默删）")
 # ★ 2026-12-08：字体字形已恢复为原版出处（data_029），矩阵必须登记该 S4 溯源
 if "data_029" not in mx:
     fail("G: 矩阵未登记原版字体 data_029（字体字形恢复的出处链，缺失=出处断链）")
+# ★ 2026-12-08：弹窗面板渐变/☰ 面板底已恢复（原版出处实锤），矩阵须登记恢复状态
+if "PANEL_BEIGE" not in mx and "面板米色渐变" not in mx:
+    fail("G: 矩阵未登记弹窗面板米色渐变恢复（原版引擎自绘渐变 + P2 采样，已恢复）")
 
 # ── H. icon_config 弹窗图标：原版控件 rect 宽高全 0（引擎不渲染）─────────
 # ★ 2026-12-07 决定性溯源：datah/datax/datam 全部 44 处 <Window name="Icon"

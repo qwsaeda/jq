@@ -133,9 +133,13 @@ pub(crate) fn popup_settings<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &
 
     /// [IngameMenu] 弹窗覆盖层（从 build_scene 提函数，保绘制顺序，ROUND_重构）。
 pub(crate) fn popup_ingamemenu<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &ViewTransform) {
-            // ★ 2026-12-07 用户"你自己画的UI全删除"：深色面板底（t.dim 自绘）已移除。
-            // ★ 2026-12-08 文字恢复（运行时原版字体光栅化）：☰ 菜单 8 项文字。
-            let _ = (w, h); // 面板底已删 → w/h 仅保留签名兼容（build_scene 调用不变）
+            let _ = (w, h); // 签名兼容（面板底/图标/文字走 720 基准 PANEL_RECT_720，不用画布 w/h）
+            // ★ 2026-12-08 用户"菜单相关的背景都没有了？"实锤：原版 ☰ 菜单深色面板底
+            //   = orig_ingame_menu.png 截图（P5）+ 采样（面板内 (22,31,0)/边框 (105,105,105)，
+            //   P2）→ **有原版出处，已恢复**。旧实现 t.dim(panel,55,255)（≈0.78 压暗=深色半透明，
+            //   透出棋盘微光，与原版截图一致）。2026-12-07 曾误删，2026-12-08 按"我要的是原版出处"恢复。
+            let (dx0, dy0, dw0, dh0) = base_rect(vt, INM::PANEL_RECT_720.0, INM::PANEL_RECT_720.1, INM::PANEL_RECT_720.2, INM::PANEL_RECT_720.3);
+            t.dim(dx0, dy0, dw0, dh0, 55, 255);
             //   保留：8 个 ☰ 图标位图（imen_icons_atlas 原版）。
             if let Some(&(_, iw, ih)) = super::atlas::texture_rgba(Tex::ImenIcons) {
                 let cw = iw / 4; let ch = ih / 2;

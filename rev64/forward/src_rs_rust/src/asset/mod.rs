@@ -239,17 +239,32 @@ mod imp {
         }
     }
 
-    /// ★ 弹窗外壳。原版面板米色渐变 + 深色边框（②③）已按用户 2026-12-07 指令删除：
-    ///   "你自己画的UI全删除"——面板渐变是**引擎自绘**（dlg.png 纹理未解出为独立 PNG，
-    ///   UI_SOURCE_TRACE §4.5 诚实边界），按指令移除。仅保留①全屏模态遮罩（黑 alpha 0.35），
-    ///   弹窗现在无面板背景（透明，直接叠在棋盘上）。
+    /// 弹窗外壳。2026-12-08 用户"菜单相关的背景都没有了？"实锤：原版面板渐变
+    /// = 引擎用 dlg.cfg/popup.cfg 皮肤自绘（dlg.png/popup.png 位图未解出，但 datam_088
+    /// StyleSet Dialog→dlg.cfg + datah_006 image=popup.cfg 实锤），P2 色值采样已固化
+    /// token.rs palette::PANEL_BEIGE_TOP/MID/BOT (228,212,183)/(207,180,132)/(176,151,113)
+    /// + PANEL_BORDER (89,71,46) → **有原版出处，已恢复**（非"无出处自绘"）。
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn popup_shell<T: DrawTarget>(t: &mut T, w: usize, h: usize,
                                   px: f32, py: f32, pw: f32, ph: f32, vt: &ViewTransform) {
         // ① 全屏模态遮罩（黑 alpha 0.35）——★ UI_DESIGN_SDD §1.2 令牌（Palette::MODAL_DIM_DIV）
-        //   （保留：模态交互遮罩，非"画的面板皮肤"；②面板渐变+③边框已删）
+        //   （原版 modal=true 全屏遮罩，保留）
         t.dim(0, 0, w, h, 255 * crate::ui::token::palette::MODAL_DIM_DIV as u32 / 100, 255);
-        let _ = (px, py, pw, ph, vt); // 面板几何参数保留（弹窗定位仍由调用方语义决定）
+        // ② 米色渐变面板三段（0-15% 顶 / 15-85% 中 / 85-100% 底）— 原版引擎自绘渐变，P2 采样色值
+        //   ★ UI_DESIGN_SDD §1.2 令牌（Palette::PANEL_BEIGE_TOP/MID/BOT），不写裸色魔数
+        let (x0, y0, pw2, ph2) = base_rect(vt, px, py, pw, ph);
+        use crate::ui::token::palette as P;
+        let bands: [(f32, f32, [u8;3]); 3] = [
+            (0.0, 0.15, P::PANEL_BEIGE_TOP), (0.15, 0.85, P::PANEL_BEIGE_MID), (0.85, 1.0, P::PANEL_BEIGE_BOT),
+        ];
+        for &(f0, f1, c) in &bands {
+            let by0 = y0 + (ph2 as f32 * f0) as usize;
+            let by1 = y0 + (ph2 as f32 * f1) as usize;
+            t.fill(x0, by0, pw2, by1 - by0, [c[0], c[1], c[2], 255]);
+        }
+        // ③ 深色细边框（2px，原版面板轮廓）——★ 重构消重复：4 边矩形提取 draw_glow_border
+        let bd = (crate::ui::token::metrics::PANEL_BORDER_W * vt.s).max(1.0) as usize;
+        super::draw_glow_border(t, x0, y0, pw2, ph2, bd, [P::PANEL_BORDER[0], P::PANEL_BORDER[1], P::PANEL_BORDER[2], 255]);
     }
 
 
