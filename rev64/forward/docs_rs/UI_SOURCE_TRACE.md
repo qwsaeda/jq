@@ -57,7 +57,7 @@
 | 元素 | 此前（无出处/自绘） | 本轮溯源后（出处 + 证明） |
 |---|---|---|
 | 音量滑轨 | 自绘灰条 + 白方块（**无出处**，被用户指"自己画的"） | ★ 2026-12-08 二次纠正：旧"平坦灰 + 电平字"唯一依据是已作废的自渲染 sound.png → **回退为原版真纹理**：轨道 `datah_241` 蓝胶囊 9patch 拉伸 + 滑块 `datah_244` 白圆（并加滑块 clamp 到轨道内，端点不溢出）；电平字无第一手出处已删。判据 `slider_uses_original_textures`（突变改回平坦灰/删白圆 → FAIL） |
-| 取消按钮 | 灰色 BtnGray（**与原版不符**） | **★ 2026-12-08 原版截图实测：取消=灰**（sound.png 真原版采样，取消按钮体灰渐变 ~(195,195,200)-(230,230,232)，BtnGray 皮肤）；此前"datah_012 双蓝实证"系**误判**（XML 不含颜色，颜色来自皮肤 btn.cfg）→ 取消统一 BtnGray（datah_209）；判据 `settings/gameset_cancel_is_gray_not_blue`（突变改蓝→FAIL） |
+| 取消按钮 | 灰色 BtnGray（**与原版不符**） | **★ 2026-12-08 终审：取消=蓝**（datah_001/012 Ok/Cancel 均 `style="Button"` 无覆盖 image → StyleSet Button 默认 `image="btn.cfg"` **蓝渐变**；旧"取消=灰（BtnGray）"系已作废 sound.png 误判，已改回 BtnNormal）；判据 `settings/gameset_cancel_is_gray_not_blue` 改断言蓝（突变改 BtnGray→FAIL） |
 | 开关按钮 | BtnColor2 绿块 + 恒"开"（**无出处+不反映状态**） | **★ 2026-12-08 重新读 datah XML 纠正类型误判**：4 项 `Draw`/`Command`/`BingLei`/`BingQi` **全 `style="Button"`（非开关 Toggle）**，皮肤统一 = BtnNormal 蓝渐变（StyleSet Button 默认 `image="btn.cfg"`）；开/关仅状态字区分。旧"平坦灰 (130,130,141)"唯一依据是已作废的自渲染 sound.png。判据 `gameset_toggle_reflects_cfg_state`（突变改回灰方块/绿块 → FAIL） |
 | 按钮文字行号 | 各弹窗裸写 9/10/3/4/24…（**散落魔数**） | **dlg_rows 集中表**（ui/token.rs，行号=原版图集行）+ 判据 `dlg_rows_centralized_values`/`popups_no_literal_dlg_row`（突变改值→FAIL） |
 | ☰ 图标几何 | 函数内魔数 | **ingame_menu 集中表**（ui/token.rs）+ 判据 `ingame_menu_icon_geometry_self_consistent` |
@@ -67,7 +67,7 @@
 
 > 用户指令原文：**"你自己画的UI全删除"**（2026-12-07）+ **"我要的是原版出处"**（2026-12-08）。
 > 2026-12-07 曾把 5 类无出处自绘（S5）全部删除；**2026-12-08 实锤原版出处**→ 已恢复 3 类：
-> **字体字形/开关状态字**（原版字体 data_029，见 §4.2/§2）、**弹窗面板深炭灰半透明主体**（sound.png 真原版实测，§4.5）、
+> **字体字形/开关状态字**（原版字体 data_029，见 §4.2/§2）、**弹窗面板深炭灰半透明主体**（popup.cfg data_114 + orig_ingame_menu 颜色代数 α0.786，§4.5）、
 > **☰ 菜单深色面板底**（orig_ingame_menu 截图实锤，§4.6）。**仍删除**（无原版出处）：7 段数字（数值改用原版字体）、
 > 复盘回放控制条。防回流由 `asset::tests`（`text_rendered_from_original_font_not_selfbaked` /
 > `popup_shell_draws_dark_panel` / `ingamemenu_has_original_panel_background` 等）+ 编译期强制（draw_number 已删）承担。
@@ -166,7 +166,7 @@
 | `dlg_rows_centralized_values` | 按钮文字行号集中表值（★ 文字已删，集中表仅留数据真值，防将来误改行号） | 改集中表值→FAIL |
 | `ingame_menu_icon_geometry_self_consistent` | ☰ 图标几何自洽（列/行/尺寸递增与面板覆盖） | 改列中心/尺寸→FAIL |
 | `ingamemenu_keeps_original_icon_bitmaps` | ★ 防**过度**删除：☰ 原版图标位图必须在 | 删图标位图→FAIL |
-| `popup_shell_draws_dark_panel` | ★ 弹窗面板深炭灰主体已恢复（sound.png 真原版实测 (45,41,38)） | 删深炭灰填充→FAIL |
+| `popup_shell_draws_dark_panel` | ★ 弹窗面板深炭灰主体已恢复（popup.cfg data_114 + orig_ingame_menu α0.786；旧 sound.png 依据已作废） | 删深炭灰填充→FAIL |
 | `popup_replay_draws_nothing` | ★ 防回流：复盘控制条已删（渲染零像素） | 加回控制条→FAIL（实测） |
 | `text_rendered_from_original_font_not_selfbaked` | ★ 防回流：文字已恢复但数据源必须=原版字体 data_029（禁自烘焙 PNG 回流）；draw_number（7 段）/自绘令牌仍禁 | 删文字调用/引用自烘焙 PNG→FAIL（实测） |
 | `ingamemenu_has_original_panel_background` | ★ ☰ 深色面板底已恢复（orig_ingame_menu 实锤） | 删 t.dim→FAIL |

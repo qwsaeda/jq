@@ -308,7 +308,7 @@ row_h/7 + Title 中心 382.5,512.5 + 标签 tx0=290-tw + 行号整体 +1（确�
 | 标签左缘（新手区:） | 206 | 208 | (+2) |
 
 **判定：✅ 人机难度弹窗已对齐**（8 按钮中心 Δ≤2px、尺寸 Δ≤3px、标签左缘 Δ=2px；中级翻棋黄色=选中态非几何差异）。
-★ 2026-12-08 用户指正：`difficulty_orig_vs_fw.png` 左半**实为正向自渲染冒充原版，非军棋.apk 证据**（"原版根本没有"）——几何对齐以 datah_041 XML（S1）为唯一基准，面板/配色以 sound.png 真原版实测为准；该对比图仅存史，不作证据。
+★ 2026-12-08 用户指正：`difficulty_orig_vs_fw.png` 左半**实为正向自渲染冒充原版，非军棋.apk 证据**（"原版根本没有"）——几何对齐以 datah_041 XML（S1）为唯一基准，面板/配色以 popup.cfg（data_114）+ 真原版 orig_ingame_menu 实测为准；该对比图仅存史，不作证据。
 
 ### 游戏设置弹窗（datah_012，450×465 居中，等比 1.25 @169,510）
 
@@ -325,7 +325,7 @@ row_h/7 + Title 中心 382.5,512.5 + 标签 tx0=290-tw + 行号整体 +1（确�
 | 标题'游戏设置' | (478.5,547) | (478,546) | (0.5,1) |
 
 **判定：✅ 游戏设置弹窗已对齐**（4 开关 + 确定/取消 + 标题 全部 Δ≤1px）。
-★ 2026-12-08 用户指正：`gameset_orig_vs_fw.png` 左半**实为正向自渲染冒充原版，非军棋.apk 证据**（"原版根本没有"）——几何对齐以 datah_012 XML（S1）为唯一基准，面板/开关/按钮配色以 sound.png 真原版实测为准；该对比图仅存史，不作证据。
+★ 2026-12-08 用户指正：`gameset_orig_vs_fw.png` 左半**实为正向自渲染冒充原版，非军棋.apk 证据**（"原版根本没有"）——几何对齐以 datah_012 XML（S1）为唯一基准，面板/设置项/按钮配色以 StyleSet（datah_117）+ btn.cfg/dlg.cfg 资源为准；该对比图仅存史，不作证据。
 
 ### ★ 2026-11-11 追加：主界面左下角房子图标（独立 UI 元素）差异
 
@@ -374,7 +374,7 @@ row_h/7 + Title 中心 382.5,512.5 + 标签 tx0=290-tw + 行号整体 +1（确�
 
 **原版参照**：`datah_001`（450×390 居中，偏移 +135,+445）——Title'声音设置' + 静音模式:/按键声音:/音量: 3 标签 + 3 开关 + 确定/取消。
 
-**设备截图**：`uicmp/sound.png`（900×1600，jq.setentry→设置入口弹窗→声音 触发 UI_SETTINGS）。
+**设备截图（★ 已作废）**：`uicmp/sound.png` 系**正向自渲染冒充原版**（棋子=小绿块+圆环，与真原版 orig_game_real 大绿块+橙条不符），**不作为原版证据**；声音设置界面真原版截图**仍无**，几何以 datah_001 XML、皮肤以 StyleSet/btn.cfg/dlg.cfg 为准。
 
 **几何 Δ 表**（720 基准，2026-11-11 像素实测）：
 
@@ -391,7 +391,7 @@ row_h/7 + Title 中心 382.5,512.5 + 标签 tx0=290-tw + 行号整体 +1（确�
 ★ **诚实边界**：声音设置**真实导航不可达**（☰ 功能设置→游戏设置弹窗 datah_012，声音设置仅测试钩子
 jq.setentry/OnEvent soundset 触发），渲染精确但非 ☰ 常规可达，不包装。
 
-![声音设置弹窗](uicmp/sound.png)
+![声音设置弹窗（★ 已作废，自渲染冒充原版，不作证据）](uicmp/sound.png)
 
 ---
 
@@ -403,14 +403,14 @@ jq.setentry/OnEvent soundset 触发），渲染精确但非 ☰ 常规可达，�
 | 2 | 对局棋盘 | orig_human.png | ✅ 对齐 | 12×5 棋盘 60 格一致 |
 | 3 | ☰ 游戏内菜单 | orig_ingame_menu + datah_006 | ✅ 对齐 | 8 项列心 Δ≤5px |
 | 4 | 两人新局弹窗 | datah_062 | ✅ 精确对齐 | 4 控件 Δ≤0.5px；★ 本轮补 Title'新局'+标签右对齐 |
-| 5 | 游戏设置弹窗 | datah_012 | ✅ 精确对齐 | 6 控件 Δ≤0.5px；★ 本轮补标题中心 382.5+标签右对齐 290；★ 2026-12-08 用户指正 gameset_orig_vs_fw 左半系自渲染冒充（非原版）→ 几何以 datah_012 XML 为唯一基准，面板/开关/按钮配色以 sound.png 真原版实测为准 |
+| 5 | 游戏设置弹窗 | datah_012 | ✅ 精确对齐 | 6 控件 Δ≤0.5px；★ 本轮补标题中心 382.5+标签右对齐 290；★ 2026-12-08 用户指正 gameset_orig_vs_fw 左半系自渲染冒充（非原版）→ 几何以 datah_012 XML 为唯一基准，面板/设置项/按钮配色以 StyleSet+btn.cfg/dlg.cfg 资源为准 |
 | 6 | 软件信息弹窗 | datah_000 | ✅ 精确对齐 | 2 按钮 Δ=0px；Title+Version+官网 文字对齐 |
 | 7 | 退出确认弹窗 | datah_025 | ✅ 精确对齐 + 行为对齐 | 本轮修复 ↩+BACK |
 | 8 | 游戏规则弹窗 | datah_037 | ✅ 精确对齐 | 本轮修复按钮文字 |
 | 9 | 对局信息/战况统计 | datah_050 | ✅ 精确对齐 | 本轮修复标题 |
 | 10 | 联网方式弹窗 | datah_072 | ✅ 对齐 | 4 按钮 Δ≤1px |
-| 11 | 人机难度弹窗 | datah_041 | ✅ 精确对齐 | 8 按钮 Δ≤0.5px + 区域标签；★ 2026-12-08 用户指正 difficulty_orig_vs_fw 左半系自渲染冒充（非原版）→ 几何以 datah_041 XML 为唯一基准，面板配色以 sound.png 真原版实测为准 |
-| 12 | 声音设置弹窗 | datah_001 | ✅ 精确对齐 | ★ 本轮补 Title'声音设置'+标签左缘 175（UI_SETTINGS ☰ 声音设置 与 UI_D001 双路）；★ 2026-11-11 实测 Title Δ=(0,1)px、3 标签左缘 Δ=3px（uicmp/sound.png 证据图）；★ 诚实边界：声音设置**真实导航不可达**（☰ 功能设置→游戏设置弹窗，声音设置仅测试钩子 jq.setentry/OnEvent soundset 触发），不包装成"☰ 常规可达" |
+| 11 | 人机难度弹窗 | datah_041 | ✅ 精确对齐 | 8 按钮 Δ≤0.5px + 区域标签；★ 2026-12-08 用户指正 difficulty_orig_vs_fw 左半系自渲染冒充（非原版）→ 几何以 datah_041 XML 为唯一基准，面板配色以 popup.cfg（data_114）为准 |
+| 12 | 声音设置弹窗 | datah_001 | ✅ 精确对齐 | ★ 本轮补 Title'声音设置'+标签左缘 175（UI_SETTINGS ☰ 声音设置 与 UI_D001 双路）；★ 2026-11-11 实测 Title Δ=(0,1)px、3 标签左缘 Δ=3px（证据图 uicmp/sound.png——**★ 2026-12-08 已作废**，系自渲染冒充，此实测作废，几何以 datah_001 XML 为准）；★ 诚实边界：声音设置**真实导航不可达**（☰ 功能设置→游戏设置弹窗，声音设置仅测试钩子 jq.setentry/OnEvent soundset 触发），不包装成"☰ 常规可达" |
 
 > 剩余待比对项（原版数据齐全，后续轮次补齐）：图像设置（datah_002/007）、
 > 登录（datah_038）、四国（datah_089）、联机☰（datah_067）、聊天/房间/加入/创建（datah_063/060/065/069）、
@@ -706,7 +706,7 @@ jq.setentry/OnEvent soundset 触发），渲染精确但非 ☰ 常规可达，�
   datah_003/001 无法经触摸到达。datah_001 的"开/关"判定**依据 datah_012 同型开关按钮的实证截图**。
 - 音量滑轨原版样式（datah_001 image="slider.cfg"）**资源未解包**（spak_res 无 slider.cfg/png）→
   滑轨用正向自绘（灰轨+白滑块），为诚实边界，待 slider 资源补齐或原版真机截图再核对。
-  ★ 2026-12-08 晚实锤：sound.png 真原版截图取得 → 滑轨=**平坦灰 (130,130,141) + 电平白字「低/中/高」@值位置**（无蓝填充/白圆，原版按 slider.cfg 皮肤自绘非位图），已回退蓝胶囊/白圆实现。
+  ★ 2026-12-08 晚实锤（**★ 终审已作废**）：sound.png 系自渲染冒充 → 滑轨回退为**原版真纹理** datah_241 蓝胶囊轨道 + datah_244 白圆滑块（slider.cfg datah_240 / slider_thumb.cfg datah_243），电平字无出处已删。
 - 左标签"静音模式:/按键声音:/音量:"有原版第一手依据：`sound_text_atlas.png`（220×160，三行中文）。
 
 ---
@@ -764,23 +764,22 @@ jq.setentry/OnEvent soundset 触发），渲染精确但非 ☰ 常规可达，�
 
 **用户指正**："傻逼UI图设计，要原版的"——§37 的"取消=蓝（datah_012 双蓝实证）"是**误判**（XML 不含颜色，颜色来自皮肤 btn.cfg），且面板米色渐变、开关蓝渐变均与原版不符。本轮按**原版截图实测**全部改正：
 
-| 元素 | §37 判断（误） | ★ 2026-12-08 原版实测（正） |
-|---|---|---|
-| 弹窗面板 | 米色渐变（PANEL_BEIGE 历史值） | **深炭灰半透明**（基色 (23,22,27)@alpha204，木透 (45,41,38)）——sound.png 真原版 P2 实测，无边框/高光/渐变；gameset_orig_vs_fw 左半（(45,45,45)+边框）系自渲染冒充，已淘汰 |
-| 开关「开/关」 | 蓝渐变（BtnNormal）→纯绿（二次误判） | **平坦灰 (130,130,141)**——sound.png 真原版 P2 实测，仅状态字区分；"开=绿"系自渲染冒充误判 |
-| 取消按钮 | 蓝渐变（BtnNormal，"双蓝实证"） | **灰（BtnGray）**——sound.png 真原版 P2 实测（灰渐变 ~(195,195,200)-(230,230,232)） |
-| 确定按钮 | 蓝渐变 | 蓝渐变（BtnNormal，原版实测）✓ 未错 |
+| 元素 | §37 判断（误） | ★ 2026-12-08 晚 sound.png 实测（**同样误，已作废**） | ★ 2026-12-08 最终态（军棋.apk 资源 + 真原版截图） |
+|---|---|---|---|
+| 弹窗面板 | 米色渐变（PANEL_BEIGE） | 深炭灰半透明（sound.png P2）——sound.png 系**正向自渲染冒充原版**，已作废 | **深炭灰半透明**（`popup.cfg`=data_114，真原版 `orig_ingame_menu` 颜色代数 α0.786；`dlg.cfg` 浅色位图未生效 → 白字多数决回退深色） |
+| 设置项「开/关」 | 蓝渐变→纯绿（二次误判） | 平坦灰 (130,130,141)（sound.png）——已作废 | **蓝按钮**（datah_001/012 六个控件**全 style="Button"**，StyleSet Button 默认 btn.cfg 蓝渐变；非开关 Toggle） |
+| 取消按钮 | 蓝渐变（"双蓝实证"） | 灰（BtnGray）（sound.png）——已作废 | **蓝**（datah XML Cancel `style="Button"` 无覆盖 `image` → btn.cfg 蓝） |
+| 确定按钮 | 蓝渐变 | 蓝渐变 ✓ | 蓝渐变 ✓ |
+| 音量滑轨 | 蓝胶囊+白圆（原版纹理） | 平坦灰+电平字（sound.png）——已作废 | **蓝胶囊轨道**（datah_241，slider.cfg datah_240）+ **白圆滑块**（datah_244，slider_thumb.cfg datah_243），中心 clamp 轨道内 |
 
-- **判据反转**：`settings/gameset_cancel_is_blue_not_gray` → `settings/gameset_cancel_is_gray_not_blue`（突变改蓝→FAIL）；`settings_toggle_skin_reflects_state`/`gameset_toggle_reflects_cfg_state` 开态断言蓝→绿→**灰 (130,130,141)**。
-- **视觉**：`ui_preview/gameset.png`/`settings.png`（半透明深灰面板+灰开关+蓝确定+灰取消）对齐原版 sound.png。
-- **门禁**：`ui_color_check.py` CHECKS 更新（面板 is_deep_charcoal 区域扫描木透计数/开关 is_switch_gray/取消 is_gray）+ `ui_source_check.py` Check F/G（PANEL_DARK_BODY）；236 测试全绿 + clippy 0 警 + android 0 错 + ui_color_check 7/7 PASS。
-- **诚实边界**：原版开关无独立 PNG（btn.cfg 皮肤渲染）→ 用原版 P2 采样色 (130,130,141) 填充（有出处）；settings 无独立原版截图，取消/开关按同 Dialog 皮肤（sound.png 实测外推）。
+- **判据链**：`settings/gameset_cancel_is_gray_not_blue` → 改回断言**蓝**（`is_blue_btn`，突变改 BtnGray→FAIL）；`settings_toggle_skin_reflects_state`/`gameset_toggle_reflects_cfg_state` 改断言**蓝渐变**；`slider_uses_token_colors` → `slider_uses_original_textures`（蓝轨道+白圆，突变改平坦灰→FAIL）。
+- **视觉**：`ui_preview/gameset.png`/`settings.png`（深炭灰面板 + 蓝设置项 + 蓝确定/取消 + 蓝滑轨/白圆滑块），对齐军棋.apk 资源。
+- **门禁**：`ui_color_check.py` 13 项（面板深炭灰/设置项蓝×2/蓝轨道/白圆滑块/确定取消蓝）+ `ui_source_check.py`；236 测试全绿 + clippy 0 警 + android 0 错 + 四门禁 PASS。
+- **诚实边界**：Title `color="black"` 与深色面板矛盾（原版资源自身冲突，疑 dlg.cfg 位图未生效）；「低/中/高」电平字无第一手出处已移除；真原版声音设置截图**仍无**。
 
-### 38.1 ★ 2026-12-08 晚 2（用户"ui没有和原版对齐"）→ 滑轨 + 全部文字按 sound.png 实测对齐
-- **滑轨**：旧蓝胶囊填充+白圆滑块（datah_241/244）与原版不符 → 回退为**平坦灰 (130,130,141) + 电平白字「低/中/高」@值位置**（原版按 slider.cfg 皮肤自绘非位图）。
-- **文字尺寸**：按钮 30→24（原版 26px@900）、开关状态字 22→14（原版 13px@900）、sound 标题/标签 dh 40→29/22 + dw 收缩（原版「声音设置」102x26、「静音模式:」84x20 @900）。
-- **文字位置**：开关状态字左偏开关中心 23px、按钮文字左偏按钮中心 35px、sound 标签改左对齐（原版左缘 178@720，旧右对齐右偏 67px）。
-- **实测**：标题/标签/按钮/开关文字位置+尺寸 Δ≤2px vs sound.png；`ui_color_check` 7/7 + 四门禁 PASS。
+### 38.1 ★ 2026-12-08 晚 2（用户"ui没有和原版对齐"）→ 滑轨 + 全部文字按 sound.png 实测对齐 —— **★ 2026-12-08 终审：整段作废**
+- 该段全部结论（滑轨平坦灰 / 文字尺寸 30→24 / 状态字左偏 23px / 按钮字左偏 35px / 标签左对齐）**唯一依据是已作废的自渲染 sound.png**，无第一手资源出处 → **全部撤销**，回退为：滑轨真纹理（datah_241/244）、状态字/按钮字**居中**（StyleSet Button 默认居中式，旧"左偏"系误判）。
+- **实测**：`ui_color_check` 13/13 + 四门禁 PASS（替换原"7/7 + sound.png 实测"）。
 
 ---
 

@@ -93,6 +93,13 @@ cargo test 236 全绿 / clippy 0 警 / android release 0 错 / 14 JNI 符号 / `
 - **验证链**：236 全绿 + clippy 0 警 + android 0 错 + 14 JNI + 四门禁 PASS + 渲染实测（标题/标签/按钮/开关文字位置+尺寸 Δ≤2px vs sound.png；面板/开关/滑轨配色全对）。
 - **诚实边界**：标题/标签/按钮/开关尺寸位置**仅 sound 弹窗实证**（唯一真原版截图）；gameset/difficulty/新局等弹窗按钮文字已随共享组件同步尺寸（24/14），但**位置/标签对齐未实证**（无原版截图），保守未动；音量电平「低/高」映射为设计推断（原版截图仅「中」态），非机械对拍。
 
+- **★ 终审（2026-12-08 深夜，ROUND_61）—— sound.png 全部结论作废**：`sound.png` 经复查系**正向自渲染冒充原版**（棋子=小绿块+圆环，与真原版 `orig_game_real.png` 大绿块+橙条不符），本节全部"实测"依据（滑轨平坦灰/按钮字 24/状态字左偏 23px/标签左对齐/电平字）**撤销**。逐字重读 datah XML 纠正三处误判：
+  1. **设置项不是开关**：datah_001 `Sound`/`BtnSound`、datah_012 `Draw`/`Command`/`BingLei`/`BingQi` **全部 `style="Button"`**（无自定义 image）→ 蓝按钮（StyleSet Button 默认 `image="btn.cfg"`），非"灰方块开关"。
+  2. **取消=蓝**：datah_001/002/007/012 的 Ok/Cancel 全 `style="Button"` 无覆盖 image → 同为蓝渐变；旧"取消=灰（BtnGray）"系作废 sound.png 误判。
+  3. **滑轨=真纹理**：datah_241 蓝胶囊轨道 + datah_244 白圆滑块（slider.cfg datah_240 / slider_thumb.cfg datah_243），非"平坦灰+电平字"。并补滑块中心 clamp 到轨道内（端点不溢出）。
+- **坑固化（本轮 3 误判的根因）**：**拿一张"看起来像"的截图当原版真值，会传染到所有下游结论**。sound.png 系正向渲染产物（非军棋.apk 解包），被当"真原版截图"后，面板/取消/开关/滑轨/电平字 5 项结论全部被污染。判别准则：**UI 真值必须来自 spak_res 解包资源（datah XML / cfg / 纹理）或确认真原版的设备截图（棋子=大绿块+橙条等可鉴别特征）**；正向自渲染产物（`*_vs_fw.png`、`sound.png`、任何项目自己生成的 `ui_preview/*`）**不得作原版证据**。
+- **验证链（终审）**：236 全绿（连续 3 轮）+ clippy 0 警 + android 0 错 + 14 JNI + ui_color_check 13/13 + 四门禁 PASS。诚实边界：Title `color="black"` 与深色面板矛盾（原版资源自身冲突，疑 dlg.cfg 位图未生效）；真原版声音设置截图仍无。
+
 ## ROUND_53（2026-12-04，AI 挖雷驱动修复：暗棋"从不挖雷"根因）
 
 **闭环事实**：AI 强度样本 30 局 **胜2 负0 和28**（0 送死/炸弹纪律完美但 93% 和棋）→ 诊断
