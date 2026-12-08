@@ -13,7 +13,7 @@
 >
 > 证明类别：
 > - **P1 XML 解码**：datah_XXX.bin GBK 解码全文可读，控件 rect 逐条核对。
-> - **P2 像素采样**：原版实证截图（datah_012 `orig_settings_zoom.png`）采样色值（如按钮蓝 (69,161,230) 双蓝）。
+> - **P2 像素采样**：原版实证截图采样色值（如按钮蓝 (69,161,230) / 面板深灰 (45,45,45) / 开关绿 (80,190,140)）。
 > - **P3 9patch 内边距**：切片定义 `image,l,t,r,b` 与纹理尺寸匹配（拉伸区 ≥0）。
 > - **P4 突变判据**：`asset::tests` 挂组件/颜色/行号，突变删改→FAIL（判据非空转）。
 > - **P5 设备视觉验证**：装机后 `screencap` 截图人工/像素核对，pid 存活 + 0 Fatal。
@@ -29,7 +29,7 @@
 | ☰ 菜单 IngameMenu | **datah_006** XML（450×285，8 IconBtn：重新开始/悔棋/电脑变着/游戏规则/功能设置/战况统计/软件信息/退出程序，icon=new/regret/change/rule/config/stat/about/exit.png）（S1） | P1 解码全文 + P5 截图 |
 | 新局 NewGame | **datah_062** XML（450×315，icon_file.png+Title"新局"+玩法:/明暗棋:+Lay/Show+Ok/Cancel）（S1） | P1 + P5 截图（`dev_ng_final_c.png` 各行独立） |
 | 难度 Difficulty | **datah_041** XML（450×335 popup.cfg，新手/中级/高级/好友 4 区 × 布局/翻棋 8 按钮）（S1） | P1 + P5 |
-| 游戏设置 GameSet | **datah_012** XML（450×465，icon_config.png+Title"游戏设置"+和棋:/大本营:/吃地雷:/吃军旗:+Draw/Command/BingLei/BingQi+Ok/Cancel）（S1） | P1 + P2（orig_settings_zoom 双蓝） + P5 |
+| 游戏设置 GameSet | **datah_012** XML（450×465，icon_config.png+Title"游戏设置"+和棋:/大本营:/吃地雷:/吃军旗:+Draw/Command/BingLei/BingQi+Ok/Cancel）（S1） | P1 + P2（gameset_orig_vs_fw 左半：面板深灰/开关绿/确定蓝/取消灰） + P5 |
 | 声音设置 Settings | **datah_001** XML（450×390，icon_config.png+Title"声音设置"+静音模式:/按键声音:/音量:+Sound/BtnSound/Volume(Slider)+Ok/Cancel）（S1） | P1 + P5 |
 | 退出确认 ExitConfirm | **datah_025** XML（450×220，Msg+Ok/Confirm/Cancel，visible 切换）（S1） | P1 |
 | 对局信息 Stats | **datah_050** XML（420×380，icon_info.png+Title"对局信息"+Info TransTextBox+复盘/删除/返回）（S1） | P1 |
@@ -40,7 +40,7 @@
 
 | 组件 | 出处（皮肤配置 + 纹理） | 证明 |
 |---|---|---|
-| 弹窗面板（米色） | **dlg.cfg** = `datah_215`（`dlg.png,8,55,16,59` 9patch 内边距）；StyleSet datam_088 `Dialog→dlg.cfg`；面板米色渐变（引擎绘制，色值采样原版 (207,180,133)） | P2 采样 (187,167,131)/(207,180,133) + P3 |
+| 弹窗面板（深灰） | **dlg.cfg** = `datah_215`（`dlg.png,8,55,16,59` 9patch 内边距）；StyleSet datam_088 `Dialog→dlg.cfg`；面板深灰主体（引擎绘制，★ 2026-12-08 原版截图实测 (45,45,45) 无渐变） | P2 采样 (45,45,45) 深灰 + P3 |
 | 按钮（蓝渐变） | **btn.cfg** = `datah_205`（`btn.png,8,29,16,30`）；纹理 **datah_207**（24×64 蓝渐变圆角 9patch）；StyleSet `Button→btn.cfg` | P3（24×64 ≥ 29+30）+ P2（蓝 (69,161,230)） |
 | 按钮按下态 | **btn1.cfg** = `datah_206`（`btn1.png,8,31,16,32`）；纹理 **datah_208**（24×64） | P3 |
 | 灰按钮 | 纹理 **datah_209**（24×64 灰） | P3 + P2 |
@@ -57,8 +57,8 @@
 | 元素 | 此前（无出处/自绘） | 本轮溯源后（出处 + 证明） |
 |---|---|---|
 | 音量滑轨 | 自绘灰条 + 白方块（**无出处**，被用户指"自己画的"） | **原版真纹理**：slider.cfg `datah_240/243` 9patch 内边距 + 纹理 `datah_241/242/244`（蓝/灰胶囊+白圆）。draw_slider 改 blit_9slice 原版纹理；判据 `slider_uses_token_colors` 改查原版纹理像素（突变改回自绘→FAIL 实测） |
-| 取消按钮 | 灰色 BtnGray（**与原版不符**） | **原版实证双蓝**：datah_012 截图采样 确定+取消 = (69,161,230) 蓝；gameset/settings 取消统一 BtnNormal（datah_207）；判据 `settings/gameset_cancel_is_blue_not_gray`（突变→FAIL） |
-| 开关按钮 | BtnColor2 绿块 + 恒"开"（**无出处+不反映状态**） | **btn.cfg(datah_205)+纹理(datah_207) 蓝渐变 + 按 cfg 状态开/关**；判据 `gameset_toggle_reflects_cfg_state`（突变恒开→FAIL） |
+| 取消按钮 | 灰色 BtnGray（**与原版不符**） | **★ 2026-12-08 原版截图实测：取消=灰**（gameset_orig_vs_fw 左半 P2 采样 (160,160,160)）；此前"datah_012 双蓝实证"系**误判**（XML 不含颜色，颜色来自皮肤 btn.cfg）→ 取消统一 BtnGray（datah_209）；判据 `settings/gameset_cancel_is_gray_not_blue`（突变改蓝→FAIL） |
+| 开关按钮 | BtnColor2 绿块 + 恒"开"（**无出处+不反映状态**） | **★ 2026-12-08 原版 gameset 弹窗 P2 实测：开=纯绿 (80,190,140)**（btn.cfg 皮肤渲染，无独立绿色 PNG）+ **按 cfg 状态开/关**（关=BtnGray 灰）；判据 `gameset_toggle_reflects_cfg_state`（突变恒开→FAIL） |
 | 按钮文字行号 | 各弹窗裸写 9/10/3/4/24…（**散落魔数**） | **dlg_rows 集中表**（ui/token.rs，行号=原版图集行）+ 判据 `dlg_rows_centralized_values`/`popups_no_literal_dlg_row`（突变改值→FAIL） |
 | ☰ 图标几何 | 函数内魔数 | **ingame_menu 集中表**（ui/token.rs）+ 判据 `ingame_menu_icon_geometry_self_consistent` |
 | **字体字形（全部 UI 文字）** | ~~自烘焙图集（字形无出处，2026-12-07 删除）~~ | **★ 2026-12-08 决定性溯源**：原版字体**一直在库**——`data_font_all.ttf`(1,578,092B) = SPAK 资源 **data_029**（TrueType 魔数 + manifest 登记），`data_font_mb.ttf`=`data_030`/`data_font_sb.ttf`=`data_031`，均**逐字节一致**（cmp 实锤）。**文字已恢复**：运行时 ab_glyph 从原版字体 data_029 光栅化（`asset::text`，替代自烘焙 PNG），字串 = 原版 datah XML `text=`。判据 `text_rendered_from_original_font_not_selfbaked`（禁自烘焙 PNG 回流 + 文字函数必须存在，突变→FAIL 实测） |
@@ -67,10 +67,10 @@
 
 > 用户指令原文：**"你自己画的UI全删除"**（2026-12-07）+ **"我要的是原版出处"**（2026-12-08）。
 > 2026-12-07 曾把 5 类无出处自绘（S5）全部删除；**2026-12-08 实锤原版出处**→ 已恢复 3 类：
-> **字体字形/开关状态字**（原版字体 data_029，见 §4.2/§2）、**弹窗面板米色渐变**（引擎自绘渐变 + P2 采样，§4.5）、
+> **字体字形/开关状态字**（原版字体 data_029，见 §4.2/§2）、**弹窗面板深灰主体**（原版截图实测 (45,45,45) + dlg.cfg，§4.5）、
 > **☰ 菜单深色面板底**（orig_ingame_menu 截图实锤，§4.6）。**仍删除**（无原版出处）：7 段数字（数值改用原版字体）、
 > 复盘回放控制条。防回流由 `asset::tests`（`text_rendered_from_original_font_not_selfbaked` /
-> `popup_shell_draws_beige_panel` / `ingamemenu_has_original_panel_background` 等）+ 编译期强制（draw_number 已删）承担。
+> `popup_shell_draws_dark_panel` / `ingamemenu_has_original_panel_background` 等）+ 编译期强制（draw_number 已删）承担。
 
 ### 4.1 `icon_config.png`（弹窗左上角小图标）—— ★ 已溯源：原版控件 0×0 不渲染
 - 出处：datah_001/012/038/062/050 等 XML 均 `image="icon_config.png"`（S1 引用存在）。
@@ -104,11 +104,12 @@
 - 防回流判据：`popup_replay_draws_nothing`（渲染后 buf 全 0）+ 静态令牌检查。
 - 突变验证：加回控制条 fill → **FAIL**（实测）。
 
-### 4.5 弹窗面板米色渐变 + 深色边框 —— ★ 2026-12-08 已恢复（原版出处实锤）
-- **★ 2026-12-08 决定性溯源**：原版 Dialog 皮肤 = `datam_088` StyleSet `Dialog→dlg.cfg` + datah_006 等 `image="popup.cfg"`；dlg.png/popup.png **位图未解出**（只有 9patch cfg datah_215 + 文本引用表 datax_215="dlg.png,"），但原版引擎**用该皮肤自绘渐变**——P2 色值采样已固化 `token.rs palette::PANEL_BEIGE_TOP/MID/BOT` (228,212,183)/(207,180,132)/(176,151,113) + `PANEL_BORDER` (89,71,46)。
-- **恢复内容**：`popup_shell` 三段米色渐变（0-15%/15-85%/85-100%）+ 深色细边框（PANEL_BORDER_W=2px）——**有原版出处**（引擎自绘渐变 + P2 采样），非"无出处自绘"。
-- 2026-12-07 曾误删（当时未见位图 + 未按"引擎自绘 + P2 采样"判出处），2026-12-08 按"我要的是原版出处"恢复。
-- 防回流判据：`popup_shell_draws_beige_panel`（**必须**画米色渐变；突变删渐变 → FAIL）。
+### 4.5 弹窗面板深灰主体 + 深棕边框 —— ★ 2026-12-08 已恢复（原版截图实测）
+- **★ 2026-12-08 决定性溯源**：原版 Dialog 皮肤 = `datam_088` StyleSet `Dialog→dlg.cfg`（dlg.png/popup.png **位图未解出**，只有 9patch cfg datah_215 + 文本引用表 datax_215="dlg.png,"），原版引擎**用该皮肤自绘**。P2 采样（`gameset_orig_vs_fw.png` 左半 + `difficulty_orig_vs_fw.png` 左半）：面板主体**均匀深灰 (45,45,45) 无渐变** + 深棕细边框 (77,67,49) + 内侧灰高光 (120,120,120)。
+- **恢复内容**：`popup_shell` 深灰主体填充 + 深棕边框（PANEL_BORDER_W=2px）+ 内灰高光边——**有原版出处**（原版截图实测），非"无出处自绘"。
+- **★ 2026-12-08 上午误恢复米色渐变已改正**：初恢复按 token.rs 历史 PANEL_BEIGE (207,180,132)（源采样错误），下午用户"要原版的" → 原版截图实测确认是**深灰**，已改为 PANEL_DARK_BODY (45,45,45)。
+- 2026-12-07 曾误删（当时未见位图 + 未按"引擎自绘"判出处），2026-12-08 按"我要的是原版的"恢复。
+- 防回流判据：`popup_shell_draws_dark_panel`（**必须**画深灰主体；突变删填充 → FAIL）。
 
 ### 4.6 ☰ 菜单深色面板底 —— ★ 2026-12-08 已恢复（原版出处实锤）
 - **★ 2026-12-08 决定性溯源**：`orig_ingame_menu.png` 原版截图实锤——☰ 菜单有**深色半透明面板底**（datah_006 `<Window style="Dialog" rect="0,0,450,285" image="popup.cfg" modal="true">`）；P2 采样：面板内 (22,31,0)/边框 (105,105,105)（棋盘透出微光=半透明）。
@@ -119,8 +120,8 @@
 ### 4.7 保留清单（有原版出处，不许删）
 | 元素 | 出处 | 判据 |
 |---|---|---|
-| 按钮（蓝/灰/按下） | datah_207/209/208（S3） | `slider_uses_token_colors` / cancel 双蓝判据 |
-| 开关皮肤（开=蓝/关=灰） | btn.cfg datah_205 + datah_207/209 | `settings_toggle_skin_reflects_state` / `gameset_toggle_reflects_cfg_state` |
+| 按钮（蓝/灰/按下） | datah_207/209/208（S3） | `slider_uses_token_colors` / cancel 灰判据 |
+| 开关皮肤（开=纯绿/关=灰） | btn.cfg datah_205（★ 2026-12-08 原版 P2 实测开=绿 (80,190,140)） | `settings_toggle_skin_reflects_state` / `gameset_toggle_reflects_cfg_state` |
 | 音量滑轨（蓝/灰胶囊+白圆） | datah_241/242/244 + slider.cfg datah_240/243 | `slider_uses_token_colors` |
 | ☰ 8 图标 + ☰/↩ 图标 | imen_icons_atlas / imen_hamburger_atlas（S3） | `ingamemenu_keeps_original_icon_bitmaps` |
 | 主菜单（背景/按钮/房子） | datax_294 / menu_btn_big / menu_btn_small / icon_house（S3） | `menu_compose_tests` |
@@ -130,17 +131,17 @@
 | 判据（asset::tests） | 锁定内容 | 突变验证 |
 |---|---|---|
 | `slider_uses_token_colors` | 滑轨 = 原版蓝胶囊/白圆纹理 | 改自绘灰条→FAIL（实测 [90,90,90] 命中失败） |
-| `gameset_toggle_reflects_cfg_state` | gameset 开关按 cfg 开/关（皮肤） | 恒开→FAIL（实测 [33,130,202] 蓝 vs 灰断言） |
-| `settings_toggle_skin_reflects_state` | settings 开关皮肤按状态蓝渐变（★ 2026-12-07 由"中文状态字"判据改写，状态字已删） | 改恒灰→FAIL |
-| `settings_cancel_is_blue_not_gray` | settings 取消 = 蓝渐变 | 改 BtnGray→FAIL（实测 [170,170,170]） |
-| `gameset_cancel_is_blue_not_gray` | gameset 取消 = 蓝渐变 | 改 BtnGray→FAIL |
+| `gameset_toggle_reflects_cfg_state` | gameset 开关按 cfg 开/关（开=原版纯绿 (80,190,140)/关=灰） | 恒开→FAIL（实测 [33,130,202] 蓝 vs 绿断言） |
+| `settings_toggle_skin_reflects_state` | settings 开关皮肤按状态（开=原版纯绿） | 改恒灰/恒蓝→FAIL |
+| `settings_cancel_is_gray_not_blue` | settings 取消 = 灰（★ 2026-12-08 原版实测 (160,160,160)） | 改 BtnNormal→FAIL |
+| `gameset_cancel_is_gray_not_blue` | gameset 取消 = 灰（★ 2026-12-08 原版实测） | 改 BtnNormal→FAIL |
 | `dlg_rows_centralized_values` | 按钮文字行号集中表值（★ 文字已删，集中表仅留数据真值，防将来误改行号） | 改集中表值→FAIL |
 | `ingame_menu_icon_geometry_self_consistent` | ☰ 图标几何自洽（列/行/尺寸递增与面板覆盖） | 改列中心/尺寸→FAIL |
 | `ingamemenu_keeps_original_icon_bitmaps` | ★ 防**过度**删除：☰ 原版图标位图必须在 | 删图标位图→FAIL |
-| `popup_shell_draws_no_beige_panel` | ★ 防回流：弹窗面板米色渐变已删 | 加回渐变→FAIL（实测命中 (207,180,132)） |
+| `popup_shell_draws_dark_panel` | ★ 弹窗面板深灰主体已恢复（原版截图实测 (45,45,45)） | 删深灰填充→FAIL |
 | `popup_replay_draws_nothing` | ★ 防回流：复盘控制条已删（渲染零像素） | 加回控制条→FAIL（实测） |
 | `text_rendered_from_original_font_not_selfbaked` | ★ 防回流：文字已恢复但数据源必须=原版字体 data_029（禁自烘焙 PNG 回流）；draw_number（7 段）/自绘令牌仍禁 | 删文字调用/引用自烘焙 PNG→FAIL（实测） |
-| `ingamemenu_has_no_self_drawn_overlay` | ★ 防回流：☰ 自绘半透明黑面板底已删（GPU 路径） | 加回 t.dim→FAIL |
+| `ingamemenu_has_original_panel_background` | ★ ☰ 深色面板底已恢复（orig_ingame_menu 实锤） | 删 t.dim→FAIL |
 
 **★ 2026-12-07 因元素删除而移除的判据**（判据不空转，元素没了判据即删）：
 `popup_newgame_row_tests::newgame_text_rows_have_distinct_and_owned_glyphs`（测文字行字形轮廓）、

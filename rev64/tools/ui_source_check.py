@@ -145,12 +145,13 @@ if os.path.exists(ASSET_MOD):
     # 7 段自绘数字不得回流
     if "fn draw_number" in ms:
         fail("F: mod.rs 出现 fn draw_number（7 段自绘无原版出处，不得回流）")
-    if "PANEL_BEIGE_MID" in ms and "popup_shell" in ms:
-        # ★ 2026-12-08 实锤原版出处（引擎自绘渐变 + P2 采样色值 token.rs 固化）→ 已恢复，
-        #   popup_shell 必须画米色渐变（突变删渐变 → FAIL）
+    if "PANEL_DARK_BODY" in ms and "popup_shell" in ms:
+        # ★ 2026-12-08 下午按原版截图实测（gameset_orig_vs_fw/difficulty_orig_vs_fw 左半 P2 采样
+        #   (45,45,45) 深灰，无渐变；原版 Dialog 皮肤 dlg.cfg）→ 深灰面板已恢复，
+        #   popup_shell 必须画深灰主体（突变删填充 → FAIL）。上午误恢复米色渐变已改正。
         shell = ms.split("pub(crate) fn popup_shell")[1][:800] if "pub(crate) fn popup_shell" in ms else ""
-        if "PANEL_BEIGE" not in shell:
-            fail("F: popup_shell 内缺 PANEL_BEIGE（弹窗面板米色渐变已按原版出处恢复，不得再删）")
+        if "PANEL_DARK_BODY" not in shell:
+            fail("F: popup_shell 内缺 PANEL_DARK_BODY（弹窗面板深灰主体已按原版实测恢复，不得再删）")
 if os.path.exists(ATLAS_RS):
     asrc = open(ATLAS_RS, encoding="utf-8").read()
     # 文字变体必须走运行时原版字体光栅化（TextAtlasKind），禁止自烘焙 PNG include_bytes!
@@ -172,9 +173,9 @@ for key, name in (("7 段数字", "Info 7 段数字"), ("复盘回放控制条",
 # ★ 2026-12-08：字体字形已恢复为原版出处（data_029），矩阵必须登记该 S4 溯源
 if "data_029" not in mx:
     fail("G: 矩阵未登记原版字体 data_029（字体字形恢复的出处链，缺失=出处断链）")
-# ★ 2026-12-08：弹窗面板渐变/☰ 面板底已恢复（原版出处实锤），矩阵须登记恢复状态
-if "PANEL_BEIGE" not in mx and "面板米色渐变" not in mx:
-    fail("G: 矩阵未登记弹窗面板米色渐变恢复（原版引擎自绘渐变 + P2 采样，已恢复）")
+# ★ 2026-12-08：弹窗面板深灰/☰ 面板底已恢复（原版截图实测），矩阵须登记恢复状态
+if "PANEL_DARK_BODY" not in mx and "深灰面板" not in mx:
+    fail("G: 矩阵未登记弹窗面板深灰主体恢复（原版截图实测 (45,45,45) + dlg.cfg，已恢复）")
 
 # ── H. icon_config 弹窗图标：原版控件 rect 宽高全 0（引擎不渲染）─────────
 # ★ 2026-12-07 决定性溯源：datah/datax/datam 全部 44 处 <Window name="Icon"

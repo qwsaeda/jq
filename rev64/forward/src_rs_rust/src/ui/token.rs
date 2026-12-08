@@ -7,14 +7,17 @@
 
 // ---- 调色板（u8 三元组，RGBA 语义见各组件）----
 pub mod palette {
-    /// 弹窗面板顶段（0-15%）：米色亮
-    pub const PANEL_BEIGE_TOP: [u8; 3] = [228, 212, 183];
-    /// 弹窗面板中段（15-85%）：米色中
-    pub const PANEL_BEIGE_MID: [u8; 3] = [207, 180, 132];
-    /// 弹窗面板底段（85-100%）：米色暗（渐变收尾）
-    pub const PANEL_BEIGE_BOT: [u8; 3] = [176, 151, 113];
-    /// 弹窗面板深色细边框（原版面板轮廓）
-    pub const PANEL_BORDER: [u8; 3] = [89, 71, 46];
+    /// 弹窗面板主体：均匀深灰（★ 2026-12-08 原版实测 gameset/difficulty 弹窗 =
+    ///   gameset_orig_vs_fw.png 左半 + difficulty_orig_vs_fw.png 左半，P2 采样 (45,45,45)，
+    ///   无渐变）。原版 Dialog 皮肤 = dlg.cfg（datam_088 StyleSet），不透明深灰面板。
+    pub const PANEL_DARK_BODY: [u8; 3] = [45, 45, 45];
+    /// 弹窗面板深棕/金细边框（原版实测 (77,67,49)）
+    pub const PANEL_DARK_BORDER: [u8; 3] = [77, 67, 49];
+    /// 面板内侧灰高光边（原版实测 (120,120,120)，内嵌 1px）
+    pub const PANEL_DARK_EDGE: [u8; 3] = [120, 120, 120];
+    /// 开关「开」= 纯绿（★ 2026-12-08 原版 gameset 弹窗 P2 实测 (80,190,140)，无渐变；
+    ///   原版开关皮肤 = btn.cfg 渲染，无独立绿色 PNG → 用原版采样色填充）
+    pub const TOGGLE_ON_GREEN: [u8; 3] = [80, 190, 140];
     /// 全屏模态遮罩压暗分母（dim(num,den) → RGB×num/den；65 = 压暗到 35%）
     pub const MODAL_DIM_DIV: u8 = 65;
 

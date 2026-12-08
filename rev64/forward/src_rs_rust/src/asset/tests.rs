@@ -904,10 +904,13 @@ mod popup_toggle_slider_tests {
             && (a[0] as i32 - a[1] as i32).abs() <= 12
     }
 
-    /// ★ 2026-12-07 用户"你自己画的UI全删除"：开关状态字「开/关」（自烘焙字形）已移除。
-    ///   原判据 settings_toggle_shows_zh_state_not_english（测状态字字形）失去测对象。
-    ///   保留皮肤判据：开关按状态选原版 btn.cfg 皮肤（开=BtnNormal 蓝 / 关=BtnGray 灰），
-    ///   突变改回恒灰/恒蓝/自绘绿块 → FAIL。
+    fn is_green_btn(a: &[u8]) -> bool {
+        // ★ 原版开关「开」= 纯绿 (80,190,140)：g 明显 > r 且 > b（排除蓝/灰）
+        a[3] >= 200 && a[1] as i32 - a[0] as i32 >= 40 && a[1] as i32 - a[2] as i32 >= 30
+    }
+
+    /// ★ 2026-12-08 用户"要原版的"：开关「开」= 原版纯绿 (80,190,140)（P2 实测），
+    ///   「关」= BtnGray 灰。判据锁：开=绿 / 关=灰（突变改回蓝/恒灰 → FAIL）。
     #[test]
     fn settings_toggle_skin_reflects_state() {
         let _l = crate::asset::TEST_FX_LOCK.lock().unwrap();
@@ -921,10 +924,10 @@ mod popup_toggle_slider_tests {
         popup_settings(&mut buf, w, h, &vt);
         let rgba = buf.into_rgba();
         // Sound 开关 SETTINGS_BTNS_ORIG[0] = 355,520-555,580，中心 y=550。
-        // 开关按钮皮肤按状态：当前 sound_on（默认开）→ 蓝渐变（b>r）；突变恒灰/绿块 → FAIL
+        // 开关按钮皮肤按状态：当前 sound_on（默认开）→ 原版纯绿 (80,190,140)；突变恒蓝/灰 → FAIL
         let cx = 400usize; // 按钮左缘内侧
         let i = (550 * w + cx) * 4;
-        assert!(is_blue_btn(&rgba[i..i + 4]), "Sound 开关（默认开）皮肤应蓝渐变（b>r）");
+        assert!(is_green_btn(&rgba[i..i + 4]), "Sound 开关（默认开）皮肤应原版纯绿 (80,190,140)");
     }
 
     #[test]
@@ -968,7 +971,7 @@ mod popup_toggle_slider_tests {
     }
 
     #[test]
-    fn settings_cancel_is_blue_not_gray() {
+    fn settings_cancel_is_gray_not_blue() {
         let _l = crate::asset::TEST_FX_LOCK.lock().unwrap();
         crate::asset::FX_SOUND_ON.store(1, std::sync::atomic::Ordering::Relaxed);
         crate::asset::FX_BTN_SOUND_ON.store(1, std::sync::atomic::Ordering::Relaxed);
@@ -979,16 +982,17 @@ mod popup_toggle_slider_tests {
         popup_settings(&mut buf, w, h, &vt);
         let rgba = buf.into_rgba();
         // SETTINGS_BTNS_ORIG[4] = 取消 375,750-555,810；中心 (465,780)。取左缘内侧 (400,780)。
-        // ★ 原版 datah_012 实证：确定**和取消都蓝渐变**（采样双蓝）→ 取消不得是灰。
+        // ★ 2026-12-08 原版截图实测：取消=灰（gameset_orig_vs_fw 左半 (160,160,160)）；
+        //   此前"原版 datah_012 实证双蓝"系误判（XML 不含颜色）。
         let i = (780 * w + 400) * 4;
         let px = &rgba[i..i + 4];
-        assert!(is_blue_btn(px),
-            "settings 取消按钮应为蓝渐变（原版 datah_012 实证双蓝），实测 {:?}（突变改回 BtnGray → FAIL）",
+        assert!(is_gray_btn(px),
+            "settings 取消按钮应为灰（原版截图实测 (160,160,160)），实测 {:?}（突变改回 BtnNormal 蓝 → FAIL）",
             &px[..3]);
     }
 
     #[test]
-    fn gameset_cancel_is_blue_not_gray() {
+    fn gameset_cancel_is_gray_not_blue() {
         let _l = crate::asset::TEST_FX_LOCK.lock().unwrap();
         let (w, h) = (720usize, 1280usize);
         let mut buf = CpuTarget::new(w, h);
@@ -999,8 +1003,8 @@ mod popup_toggle_slider_tests {
         // GAMESET_BTNS_ORIG[5] = 取消 375,793-555,853；中心 (465,823)。取左缘内侧 (400,823)。
         let i = (823 * w + 400) * 4;
         let px = &rgba[i..i + 4];
-        assert!(is_blue_btn(px),
-            "gameset 取消按钮应为蓝渐变（原版 datah_012 实证双蓝），实测 {:?}（突变改回 BtnGray → FAIL）",
+        assert!(is_gray_btn(px),
+            "gameset 取消按钮应为灰（原版截图实测 (160,160,160)），实测 {:?}（突变改回 BtnNormal 蓝 → FAIL）",
             &px[..3]);
     }
 
@@ -1022,7 +1026,7 @@ mod popup_toggle_slider_tests {
             let px = &rgba[pi..pi + 4];
             let on = cfg[i] == 1;
             if on {
-                assert!(is_blue_btn(px), "gameset 开关[{}] cfg=1（开）应蓝渐变，实测 {:?}", i, &px[..3]);
+                assert!(is_green_btn(px), "gameset 开关[{}] cfg=1（开）应原版纯绿 (80,190,140)，实测 {:?}", i, &px[..3]);
             } else {
                 assert!(is_gray_btn(px), "gameset 开关[{}] cfg=0（关）应灰渐变，实测 {:?}", i, &px[..3]);
             }
@@ -1087,10 +1091,11 @@ mod self_drawn_ui_removed_tests {
     use crate::asset::*;
     use crate::render::coord::ViewTransform;
 
-    /// ① 弹窗面板米色渐变（★ 2026-12-08 实锤原版出处：引擎用 dlg.cfg/popup.cfg 自绘渐变 +
-    ///   P2 采样色值 token.rs 固化）已【恢复】。突变：删渐变 → 面板区无米色像素 → FAIL。
+    /// ① 弹窗面板深灰主体（★ 2026-12-08 下午按原版截图实测：gameset_orig_vs_fw 左半 +
+    ///   difficulty_orig_vs_fw 左半 P2 采样 (45,45,45)，无渐变；原版 Dialog 皮肤 dlg.cfg）
+    ///   已【恢复】。突变：删深灰填充 → 面板区无 PANEL_DARK_BODY 像素 → FAIL。
     #[test]
-    fn popup_shell_draws_beige_panel() {
+    fn popup_shell_draws_dark_panel() {
         let _l = crate::asset::TEST_FX_LOCK.lock().unwrap();
         let (w, h) = (720usize, 1280usize);
         let mut buf = CpuTarget::new(w, h);
@@ -1099,21 +1104,19 @@ mod self_drawn_ui_removed_tests {
         popup_shell(&mut buf, w, h, 135.0, 482.0, 450.0, 315.0, &vt);
         let rgba = buf.into_rgba();
         use crate::ui::token::palette as P;
-        let beige = [P::PANEL_BEIGE_TOP, P::PANEL_BEIGE_MID, P::PANEL_BEIGE_BOT];
+        let c = P::PANEL_DARK_BODY;
         let mut hit = false;
-        for y in 482..797usize {
-            for x in 135..585usize {
+        // 采样面板中部（避开边框/高光），步长 2
+        for y in (500..780usize).step_by(2) {
+            for x in (150..570usize).step_by(2) {
                 let i = (y * w + x) * 4;
-                for &c in &beige {
-                    if rgba[i] == c[0] && rgba[i + 1] == c[1] && rgba[i + 2] == c[2] {
-                        hit = true; break;
-                    }
+                if rgba[i] == c[0] && rgba[i + 1] == c[1] && rgba[i + 2] == c[2] {
+                    hit = true; break;
                 }
-                if hit { break; }
             }
             if hit { break; }
         }
-        assert!(hit, "弹窗面板米色渐变必须渲染（原版出处实锤；突变删渐变 → FAIL）");
+        assert!(hit, "弹窗面板深灰主体必须渲染（原版截图实测 (45,45,45)；突变删填充 → FAIL）");
     }
 
     /// ② 复盘回放控制条（无对应 datah XML，纯自绘）已移除——popup_replay 不得写任何像素。

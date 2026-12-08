@@ -21,14 +21,19 @@ use crate::ui::token::dlg_rows as DLG;
 use crate::ui::token::ingame_menu as INM;
 
 /// ★ UI_DESIGN_SDD §1.3 Toggle 组件原语（单一实现，P3 组件单一实现原则）。
-///   开 = BtnNormal 蓝渐变（datah_207）/ 关 = BtnGray 灰（datah_209）。
-///   ★ 2026-12-07 用户"你自己画的UI全删除"：状态字「开/关」为自烘焙字形，已移除；
-///   按钮皮肤（原版 btn.cfg 出处）保留。
+///   开 = **原版纯绿 (80,190,140)**（★ 2026-12-08 原版 gameset 弹窗 P2 实测，无渐变；
+///   原版开关皮肤 = btn.cfg 渲染，无独立绿色 PNG）/ 关 = BtnGray 灰（datah_209）。
+///   ★ 2026-12-08 用户"要原版的"：原版 gameset 开关是绿色（此前误用 BtnNormal 蓝），已改绿。
 pub(crate) fn draw_toggle<T: DrawTarget>(t: &mut T, vt: &ViewTransform,
                                           x0: f32, y0: f32, x1: f32, y1: f32, on: bool) {
     let (a, b, cw, ch) = base_rect(vt, x0, y0, x1 - x0, y1 - y0);
-    let skin = if on { Tex::BtnNormal } else { Tex::BtnGray };
-    blit_9slice(t, skin, a, b, cw, ch, 8, 16, 8, 16, [255, 255, 255, 255]);
+    if on {
+        // ★ 原版开关「开」= 纯绿（P2 实测 (80,190,140)），用原版采样色填充（非 BtnNormal 蓝）
+        use crate::ui::token::palette as P;
+        t.fill(a, b, cw, ch, [P::TOGGLE_ON_GREEN[0], P::TOGGLE_ON_GREEN[1], P::TOGGLE_ON_GREEN[2], 255]);
+    } else {
+        blit_9slice(t, Tex::BtnGray, a, b, cw, ch, 8, 16, 8, 16, [255, 255, 255, 255]);
+    }
     // ★ 2026-12-08 用户"我要的是原版出处"：状态字「开/关」恢复，用原版字体 data_029 光栅化
     //   （替代 2026-12-07 删除的自烘焙字形）。字串 = 原版 datah_012 text=（开/关）。
     let label = if on { "开" } else { "关" };
@@ -75,15 +80,17 @@ pub(crate) fn popup_gameset<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &V
             let p = &crate::ui::SETTINGS_PANEL;
             popup_shell(t, w, h, p.x as f32, p.y as f32, p.w as f32, p.h as f32, vt);
             // ★ UI_DESIGN_SDD §1.3：4 规则开关（和棋/大本营/吃地雷/吃军旗）用 draw_toggle 单一实现
-            //   （开=蓝渐变 / 关=灰，按 cfg[i] 状态）。
-            //   4=确定(蓝) 5=取消(蓝，原版 datah_012 实证双蓝)。
+            //   （开=原版纯绿 / 关=灰，按 cfg[i] 状态）。
+            //   4=确定(蓝) 5=取消(灰)——★ 2026-12-08 原版截图实测取消=灰（gameset_orig_vs_fw 左半 (160,160,160)），
+            //   此前"原版 datah_012 实证双蓝"系误判（XML 不含颜色，颜色来自皮肤 btn.cfg）。
             for (i, &(x0,y0,x1,y1)) in crate::ui::GAMESET_BTNS_ORIG.iter().enumerate() {
                 if i < 4 {
                     draw_toggle(t, vt, x0 as f32, y0 as f32, x1 as f32, y1 as f32, cfg[i] == 1);
                 } else {
-                    // ★ 原版 datah_012 实证：Ok **和 Cancel 都是蓝渐变**（采样 (69,161,230) 双蓝）。
+                    // ★ 原版截图实测：4=确定蓝（BtnNormal）/ 5=取消灰（BtnGray）
+                    let skin = if i == 4 { Tex::BtnNormal } else { Tex::BtnGray };
                     let (a,b,cw,ch) = base_rect(vt, x0 as f32, y0 as f32, (x1-x0) as f32, (y1-y0) as f32);
-                    blit_9slice(t, Tex::BtnNormal, a,b,cw,ch, 8,16,8,16, [255,255,255,255]);
+                    blit_9slice(t, skin, a,b,cw,ch, 8,16,8,16, [255,255,255,255]);
                 }
             }
             // ★ 2026-12-08 用户"我要的是原版出处"：文字恢复，图集已改【运行时原版字体光栅化】
@@ -113,9 +120,11 @@ pub(crate) fn popup_settings<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &
                     1 => draw_toggle(t, vt, x0 as f32, y0 as f32, x1 as f32, y1 as f32, super::ui_btn_sound_on()),
                     2 => draw_slider(t, vt, x0 as f32, y0 as f32, x1 as f32, y1 as f32, super::ui_volume()),
                     3 | 4 => {
-                        // ★ 原版 datah_012 实证：确定 **和取消都蓝渐变**（采样 (69,161,230) 双蓝）。
+                        // ★ 2026-12-08 原版截图实测：3=确定蓝（BtnNormal）/ 4=取消灰（BtnGray），
+                        //   此前"原版 datah_012 实证双蓝"系误判（XML 不含颜色，颜色来自皮肤 btn.cfg）。
+                        let skin = if i == 3 { Tex::BtnNormal } else { Tex::BtnGray };
                         let (a,b,cw,ch) = base_rect(vt, x0 as f32, y0 as f32, (x1-x0) as f32, (y1-y0) as f32);
-                        blit_9slice(t, Tex::BtnNormal, a,b,cw,ch, 8,16,8,16, [255,255,255,255]);
+                        blit_9slice(t, skin, a,b,cw,ch, 8,16,8,16, [255,255,255,255]);
                     }
                     _ => {}
                 }

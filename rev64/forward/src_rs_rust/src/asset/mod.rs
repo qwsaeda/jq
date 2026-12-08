@@ -239,32 +239,33 @@ mod imp {
         }
     }
 
-    /// 弹窗外壳。2026-12-08 用户"菜单相关的背景都没有了？"实锤：原版面板渐变
-    /// = 引擎用 dlg.cfg/popup.cfg 皮肤自绘（dlg.png/popup.png 位图未解出，但 datam_088
-    /// StyleSet Dialog→dlg.cfg + datah_006 image=popup.cfg 实锤），P2 色值采样已固化
-    /// token.rs palette::PANEL_BEIGE_TOP/MID/BOT (228,212,183)/(207,180,132)/(176,151,113)
-    /// + PANEL_BORDER (89,71,46) → **有原版出处，已恢复**（非"无出处自绘"）。
+    /// 弹窗外壳。2026-12-08 用户"要原版的"实锤：原版弹窗面板 = **均匀深灰 (45,45,45)**
+    /// = gameset_orig_vs_fw.png 左半 + difficulty_orig_vs_fw.png 左半 P2 采样（无渐变），
+    /// 深棕细边框 (77,67,49) + 内侧灰高光 (120,120,120)。原版 Dialog 皮肤 = dlg.cfg
+    /// （datam_088 StyleSet Dialog→dlg.cfg；dlg.png 位图未解出但引擎用皮肤自绘）。
+    /// token.rs palette::PANEL_DARK_BODY/BORDER/EDGE → **有原版出处**。
+    /// 注意：2026-12-08 上午曾误恢复为米色渐变（PANEL_BEIGE，源采样错误），下午按原版截图
+    /// 实测改正为深灰面板。☰ 菜单（popup.cfg）是半透明深色，走 popup_ingamemenu 不在此。
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn popup_shell<T: DrawTarget>(t: &mut T, w: usize, h: usize,
                                   px: f32, py: f32, pw: f32, ph: f32, vt: &ViewTransform) {
         // ① 全屏模态遮罩（黑 alpha 0.35）——★ UI_DESIGN_SDD §1.2 令牌（Palette::MODAL_DIM_DIV）
         //   （原版 modal=true 全屏遮罩，保留）
         t.dim(0, 0, w, h, 255 * crate::ui::token::palette::MODAL_DIM_DIV as u32 / 100, 255);
-        // ② 米色渐变面板三段（0-15% 顶 / 15-85% 中 / 85-100% 底）— 原版引擎自绘渐变，P2 采样色值
-        //   ★ UI_DESIGN_SDD §1.2 令牌（Palette::PANEL_BEIGE_TOP/MID/BOT），不写裸色魔数
+        // ② 深灰面板主体（均匀，无渐变）——★ 令牌（Palette::PANEL_DARK_BODY），不写裸色魔数
         let (x0, y0, pw2, ph2) = base_rect(vt, px, py, pw, ph);
         use crate::ui::token::palette as P;
-        let bands: [(f32, f32, [u8;3]); 3] = [
-            (0.0, 0.15, P::PANEL_BEIGE_TOP), (0.15, 0.85, P::PANEL_BEIGE_MID), (0.85, 1.0, P::PANEL_BEIGE_BOT),
-        ];
-        for &(f0, f1, c) in &bands {
-            let by0 = y0 + (ph2 as f32 * f0) as usize;
-            let by1 = y0 + (ph2 as f32 * f1) as usize;
-            t.fill(x0, by0, pw2, by1 - by0, [c[0], c[1], c[2], 255]);
-        }
-        // ③ 深色细边框（2px，原版面板轮廓）——★ 重构消重复：4 边矩形提取 draw_glow_border
+        t.fill(x0, y0, pw2, ph2, [P::PANEL_DARK_BODY[0], P::PANEL_DARK_BODY[1], P::PANEL_DARK_BODY[2], 255]);
+        // ③ 深棕细边框（2px，原版面板轮廓）——★ 重构消重复：4 边矩形提取 draw_glow_border
         let bd = (crate::ui::token::metrics::PANEL_BORDER_W * vt.s).max(1.0) as usize;
-        super::draw_glow_border(t, x0, y0, pw2, ph2, bd, [P::PANEL_BORDER[0], P::PANEL_BORDER[1], P::PANEL_BORDER[2], 255]);
+        super::draw_glow_border(t, x0, y0, pw2, ph2, bd,
+            [P::PANEL_DARK_BORDER[0], P::PANEL_DARK_BORDER[1], P::PANEL_DARK_BORDER[2], 255]);
+        // ④ 内侧灰高光边（1px，原版内嵌边框）——仅顶/左（高光方向），细线即可
+        if pw2 > 2 && ph2 > 2 {
+            let e = [P::PANEL_DARK_EDGE[0], P::PANEL_DARK_EDGE[1], P::PANEL_DARK_EDGE[2], 255];
+            t.fill(x0 + bd, y0 + bd, pw2 - 2 * bd, 1, e);
+            t.fill(x0 + bd, y0 + bd, 1, ph2 - 2 * bd, e);
+        }
     }
 
 

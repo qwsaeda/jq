@@ -21,22 +21,22 @@ def is_blue(r, g, b):    return b > 150 and b > r + 60 and b > g + 30
 def is_gray(r, g, b):    return abs(r - g) < 30 and abs(g - b) < 30 and 100 < r < 200
 def is_green(r, g, b):   return g > 130 and g > r + 40 and g > b + 20
 def is_beige(r, g, b):   return r > 180 and 150 < g < 210 and 100 < b < 170
+def is_dark_panel(r, g, b): return abs(r - 45) < 15 and abs(g - 45) < 15 and abs(b - 45) < 15
 
 CHECKS = [
     # 难度按钮：原版九宫格蓝渐变（布局/翻棋列统一用 btn.png 蓝，无自创紫）
     ("difficulty", (390, 658), is_blue,  "难度布局按钮=原版蓝渐变皮肤"),
     ("difficulty", (570, 658), is_blue,  "难度翻棋按钮=原版蓝渐变皮肤"),
-    # ★ 2026-12-07 用户"你自己画的UI全删除"：面板米色渐变已删（UI_SOURCE_TRACE §4.5，
-    #   dlg.png 未解出为独立 PNG，引擎自绘米色无原版位图出处）。改判**无米色**（防回流，
-    #   加回渐变→FAIL）。面板区现透出棋盘（暗绿），非米色即 PASS。
-    ("difficulty", (250, 700), lambda r, g, b: not is_beige(r, g, b), "难度面板=无米色渐变(已删,防回流)"),
-    ("gameset",    (250, 700), lambda r, g, b: not is_beige(r, g, b), "游戏设置面板=无米色渐变(已删,防回流)"),
-    # ★ 2026-12-07：开关 ON=蓝渐变（btn.cfg datah_205 + datah_207），非旧 BtnColor2 绿块
-    #   （绿块=无出处旧设计，UI_SOURCE_TRACE 定案）。判据改蓝。
-    ("gameset",    (650, 620), is_blue, "游戏设置开关=原版蓝渐变皮肤(btn.cfg datah_207)"),
+    # ★ 2026-12-08 原版截图实测：弹窗面板=深灰 (45,45,45)（gameset_orig_vs_fw/difficulty_orig_vs_fw 左半），
+    #   非米色。改判 is_dark_panel（防米色回流，加回米色→FAIL）。
+    ("difficulty", (250, 700), is_dark_panel, "难度面板=原版深灰(45,45,45)"),
+    ("gameset",    (250, 700), is_dark_panel, "游戏设置面板=原版深灰(45,45,45)"),
+    # ★ 2026-12-08 原版 gameset 弹窗 P2 实测：开关「开」=纯绿 (80,190,140)，非蓝渐变。
+    ("gameset",    (650, 620), is_green, "游戏设置开关=原版纯绿(80,190,140)"),
     ("gameset",    (255, 1028), is_blue, "游戏设置确定=原版蓝渐变皮肤"),
-    # ★ 2026-12-07：取消=蓝渐变（datah_012 双蓝实证 (69,161,230)，非灰色 BtnGray）。
-    ("gameset",    (581, 1028), is_blue, "游戏设置取消=原版蓝渐变(双蓝实证)"),
+    # ★ 2026-12-08 原版截图实测：取消=灰 (160,160,160)（gameset_orig_vs_fw 左半）；
+    #   此前"datah_012 双蓝实证"系误判（XML 不含颜色，颜色来自皮肤 btn.cfg）。
+    ("gameset",    (581, 1028), is_gray, "游戏设置取消=原版灰(BtnGray)"),
 ]
 
 

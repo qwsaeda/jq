@@ -759,6 +759,24 @@ jq.setentry/OnEvent soundset 触发），渲染精确但非 ☰ 常规可达，�
 
 ---
 
+## 38. ★ 2026-12-08 用户"要原版的"→ 更正 §37 误判：弹窗面板深灰 + 开关绿 + 取消灰
+
+**用户指正**："傻逼UI图设计，要原版的"——§37 的"取消=蓝（datah_012 双蓝实证）"是**误判**（XML 不含颜色，颜色来自皮肤 btn.cfg），且面板米色渐变、开关蓝渐变均与原版不符。本轮按**原版截图实测**全部改正：
+
+| 元素 | §37 判断（误） | ★ 2026-12-08 原版实测（正） |
+|---|---|---|
+| 弹窗面板 | 米色渐变（PANEL_BEIGE 历史值） | **均匀深灰 (45,45,45) + 深棕边框 (77,67,49) + 内高光 (120,120,120)**——gameset_orig_vs_fw/difficulty_orig_vs_fw 左半 P2 实测，无渐变 |
+| 开关「开」 | 蓝渐变（BtnNormal） | **纯绿 (80,190,140)**——原版 gameset 弹窗 P2 实测 |
+| 取消按钮 | 蓝渐变（BtnNormal，"双蓝实证"） | **灰 (160,160,160)**——原版 gameset 弹窗 P2 实测（BtnGray） |
+| 确定按钮 | 蓝渐变 | 蓝渐变（BtnNormal，原版实测 (58,103,189)）✓ 未错 |
+
+- **判据反转**：`settings/gameset_cancel_is_blue_not_gray` → `settings/gameset_cancel_is_gray_not_blue`（突变改蓝→FAIL）；`settings_toggle_skin_reflects_state`/`gameset_toggle_reflects_cfg_state` 开态断言蓝→**绿**。
+- **视觉**：`ui_preview/gameset.png`/`settings.png`（深灰面板+绿开关+蓝确定+灰取消）对齐原版 gameset_orig_vs_fw 左半。
+- **门禁**：`ui_color_check.py` CHECKS 更新（面板深灰/开关绿/取消灰）+ `ui_source_check.py` Check F/G（PANEL_DARK_BODY）；236 测试全绿 + clippy 0 警 + android 0 错 + ui_color_check 7/7 PASS。
+- **诚实边界**：原版开关绿无独立 PNG（btn.cfg 皮肤渲染）→ 用原版 P2 采样色 (80,190,140) 填充（有出处）；settings 无独立原版截图，取消/开关按同 Dialog 皮肤（gameset 实测外推）。
+
+---
+
 ## 38. ★ 2026-12-07 用户"所有的UI都要有出处和证明"→ UI 出处溯源矩阵 + 滑轨升级为原版真纹理
 
 **用户指正**："所有的UI都要有出处和证明"。本轮建立**UI 出处溯源体系**（`UI_SOURCE_TRACE.md`），并补上最后一处"无出处"的滑轨：

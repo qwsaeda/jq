@@ -44,10 +44,10 @@
 | 按钮（蓝渐变） | `blit_9slice(Tex::BtnNormal)` | btn.cfg `datah_205` + 纹理 `datah_207`（24×64，蓝 (69,161,230)） | 9patch (8,16,8,16) |
 | 按钮按下态 | `blit_9slice(Tex::BtnPressed)` | btn1.cfg `datah_206` + `datah_208` | 同上 |
 | 灰按钮 | `blit_9slice(Tex::BtnGray)` | 纹理 `datah_209`（24×64 灰） | 同上 |
-| 开关（开/关） | `draw_toggle` | 皮肤 btn.cfg `datah_205`+`datah_207`(开)/`datah_209`(关)；状态字=原版字体 | 开=蓝渐变 + "开"；关=灰 + "关"（状态字 `TOGGLE_TEXT_H=22` 原版字体） |
+| 开关（开/关） | `draw_toggle` | 皮肤 btn.cfg `datah_205`（★ 2026-12-08 原版 P2 实测开=纯绿 (80,190,140)）/`datah_209`(关)；状态字=原版字体 | 开=原版纯绿 + "开"；关=灰 + "关"（状态字 `TOGGLE_TEXT_H=22` 原版字体） |
 | 滑轨（音量） | `draw_slider` | slider.cfg `datah_240/243` + 纹理 `datah_241`(蓝胶囊)/`datah_242`(灰)/`datah_244`(白圆) | 轨道全宽灰 + 填充蓝（至滑块）+ 白圆滑块（48×48 不拉伸），滑块 x=vol% |
 | 弹窗遮罩 | `popup_shell` → `t.dim` | 模态交互遮罩（黑 alpha 0.35，`MODAL_DIM_DIV=65`） | 全屏 dim |
-| 弹窗面板 | **米色渐变 + 深色边框**（★ 2026-12-08 恢复：原版引擎用 dlg.cfg/popup.cfg 自绘渐变，P2 采样色值 token.rs 固化） | 原版引擎自绘渐变 + P2 采样 (228,212,183)/(207,180,132)/(176,151,113) + 边框 (89,71,46) | `popup_shell` 三段渐变（0-15%/15-85%/85-100%）+ 2px 边框 |
+| 弹窗面板 | **深灰主体 + 深棕边框**（★ 2026-12-08 原版截图实测：gameset_orig_vs_fw/difficulty_orig_vs_fw 左半 P2 采样 (45,45,45) 无渐变 + 边框 (77,67,49) + 内高光 (120,120,120)；原版 Dialog 皮肤 dlg.cfg） | 原版截图实测 (45,45,45)/(77,67,49)/(120,120,120) | `popup_shell` 深灰填充 + 2px 边框 + 内高光边 |
 | 文字（标题/标签/按钮） | `text_rows`/`dlg_label` | 字形=原版字体 `data_029`（运行时光栅化）；字串=原版 datah XML `text=` | `dlg_label`：按该行字形真实像素宽等比缩放至 `target_h`（`DLG_BTN_TEXT_H=30`）；`text_rows`：竖排行距 `ATLAS_ROW_STRIDE=46`（sound 40） |
 
 ---
@@ -149,7 +149,7 @@
 | 4 开关 | `GAMESET_BTNS_ORIG[0-3]` (345,483/558/633/708,555,高60) | btn.cfg+datah_207/209 | `draw_toggle(cfg[i]==1)` |
 | 确定 | `DLG::OK_012` 行9，cx=255，y=816 | S4 | `dlg_label` |
 | 取消 | `DLG::CANCEL_012` 行10，cx=465，y=816 | S4 | `dlg_label` |
-| 确定/取消按钮皮肤 | `GAMESET_BTNS_ORIG[4]` (165,793,345,853)/`[5]` (375,793,555,853) | `datah_207`（**双蓝**，原版实证取消非灰） | `blit_9slice(BtnNormal)` |
+| 确定/取消按钮皮肤 | `GAMESET_BTNS_ORIG[4]` (165,793,345,853)/`[5]` (375,793,555,853) | `datah_207`(确定蓝)/`datah_209`(取消灰，★ 2026-12-08 原版实测) | `blit_9slice(确定=BtnNormal/取消=BtnGray)` |
 
 交互：4 开关切换 cfg[i]；确定=持久化+回 Menu；取消/面板外=回滚快照+回 Menu。
 
@@ -167,7 +167,7 @@
 | 音量滑轨 | `[2]` (255,677,562,725) | slider.cfg+datah_241/242/244 | `draw_slider(volume)` |
 | 确定 | `DLG::OK_001` 行3，cx=255，y=780 | S4 | `dlg_label` |
 | 取消 | `DLG::CANCEL_001` 行4，cx=465，y=780 | S4 | `dlg_label` |
-| 确定/取消皮肤 | `[3]` (165,750,345,810)/`[4]` (375,750,555,810) | datah_207（双蓝） | `blit_9slice(BtnNormal)` |
+| 确定/取消皮肤 | `[3]` (165,750,345,810)/`[4]` (375,750,555,810) | datah_207(确定蓝)/datah_209(取消灰，★ 原版实测) | `blit_9slice(确定=BtnNormal/取消=BtnGray)` |
 
 交互：开关/滑轨调设置；确定=持久化（`sfx_sound_load/save`，g_files_dir）；取消/面板外=回滚+回 Menu。
 
@@ -269,12 +269,12 @@
 |---|---|---|
 | `text_rendered_from_original_font_not_selfbaked` | 文字必须存在 + 禁自烘焙 PNG 回流 + draw_number/自绘令牌仍禁 | 删文字调用/引用 PNG→FAIL |
 | `text_rasterizer_tests`（5 条） | 原版字体尺寸/中文光栅化/图集行布局/7 图集有像素/行号契约 | 改字号/行号→FAIL |
-| `popup_shell_draws_beige_panel` | 弹窗面板米色渐变已恢复（原版引擎自绘 + P2 采样） | 删渐变→FAIL |
+| `popup_shell_draws_dark_panel` | 弹窗面板深灰主体已恢复（原版截图实测 (45,45,45)） | 删深灰填充→FAIL |
 | `popup_replay_draws_nothing` | 复盘控制条已删（无原版出处） | 加回控制条→FAIL |
 | `replay_screen_suppresses_anim_feedback` | Replay 屏抑制当前局动画 | 删抑制→FAIL |
 | `ingamemenu_keeps_original_icon_bitmaps` | ☰ 图标位图必须保留（防过度删除） | 删图标→FAIL |
 | `ingamemenu_has_original_panel_background` | ☰ 深色面板底已恢复（orig_ingame_menu 实锤） | 删 t.dim→FAIL |
-| `settings_cancel_is_blue_not_gray` / `gameset_cancel_is_blue_not_gray` | 取消=蓝（原版实证） | 改灰→FAIL |
+| `settings_cancel_is_gray_not_blue` / `gameset_cancel_is_gray_not_blue` | 取消=灰（原版实测 (160,160,160)） | 改蓝→FAIL |
 | `gameset_toggle_reflects_cfg_state` / `settings_toggle_skin_reflects_state` | 开关反映 cfg 状态 | 恒开→FAIL |
 | `slider_uses_token_colors` | 滑轨用原版纹理像素 | 改自绘→FAIL |
 | `ingame_menu_icon_geometry_self_consistent` | 图标几何集中表（无裸魔数） | 改魔数→FAIL |
@@ -288,7 +288,7 @@
 
 | 元素 | 状态 | 依据 |
 |---|---|---|
-| 弹窗面板米色渐变 + 深色边框 | **已恢复**（原版引擎自绘渐变 + P2 采样，2026-12-08 实锤） | UI_SOURCE_TRACE §4.5 |
+| 弹窗面板深灰主体 + 深棕边框 | **已恢复**（原版截图实测 (45,45,45) + dlg.cfg，2026-12-08） | UI_SOURCE_TRACE §4.5 |
 | Info 数值框背景（INFO_BOX_BG） | **已删**（自绘半透明深色） | §4.3 |
 | 复盘回放控制条 | **已删**（无独立 datah XML） | §4.4 |
 | ☰ 菜单深色面板底 | **已恢复**（orig_ingame_menu 截图实锤 + P2 采样，2026-12-08） | §4.6 |

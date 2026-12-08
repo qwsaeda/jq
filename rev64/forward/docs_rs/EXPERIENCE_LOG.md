@@ -36,8 +36,49 @@ cargo test 236 全绿（含 5 新文字判据）/ clippy -D warnings 0 警 / and
 - GPU 路径（QuadTarget）`blit_rgba` 暂为**无动态纹理通道**（只有 Tex 枚举纹理），GPU 不绘制动态文字；
   GPU 直出屏未验证（MuMu 回退 CPU 合成为当前验证路径），见 WGPU_RENDER_DESIGN。CPU 路径全量正确。
 - `draw_number`（7 段自绘）无原版出处，**仍删除**（数值改用原版字体）。
-- Info 数值框背景（INFO_BOX_BG 自绘）/ 弹窗面板米色渐变 / 复盘控制条 / ☰ 面板底 仍删除（无原版出处）。
+- Info 数值框背景（INFO_BOX_BG 自绘）/ 弹窗面板 / 复盘控制条 / ☰ 面板底 仍删除（无原版出处，2026-12-08 后弹窗面板/☰ 底已按实测恢复，见 ROUND_60）。
 - `imen_text_atlas.png`（ImenText，未渲染使用）仍为自烘焙但仅 ALL_TEX 预热，不参与任何屏态渲染。
+
+## ★ ROUND_60（2026-12-08，用户"要原版的"：弹窗面板深灰 + 开关绿 + 取消灰 + ☰ 面板底）
+
+### 缺口（用户"菜单相关的背景都没有了？"→"傻逼UI图设计，要原版的"）
+2026-12-07 曾把 5 类"无出处自绘"全删；2026-12-08 上午误恢复为米色渐变（PANEL_BEIGE 历史值，源采样错误）。
+用户"要原版的"→ 重新查证原版截图，**实测推翻 3 个误判**。
+
+### 决定性发现（实锤，P2 像素采样原版截图）
+| 元素 | 误判（已推翻） | ★ 原版实测（正确） | 出处 |
+|---|---|---|---|
+| 弹窗面板 | 米色渐变（PANEL_BEIGE 历史值） | **均匀深灰 (45,45,45) 无渐变** + 深棕边框 (77,67,49) + 内高光 (120,120,120) | gameset_orig_vs_fw/difficulty_orig_vs_fw 左半（P2）+ datam_088 StyleSet Dialog→dlg.cfg |
+| 开关「开」 | 蓝渐变（BtnNormal） | **纯绿 (80,190,140)** | 原版 gameset 弹窗（P2），btn.cfg 皮肤渲染 |
+| 取消按钮 | 蓝渐变（"datah_012 双蓝实证"） | **灰 (160,160,160)**（确定仍蓝 (58,103,189)） | gameset_orig_vs_fw 左半（P2） |
+| ☰ 面板底 | 已删（无出处） | **深色半透明**（t.dim 55/255≈0.78 压暗） | orig_ingame_menu.png 截图（P5）+ 采样内 (22,31,0)/边 (105,105,105) |
+
+**"datah_012 双蓝实证"系误判**：datah_012 是 XML，只含 text/rect，**不含颜色**——颜色来自皮肤 btn.cfg；原版截图实测取消=灰。
+
+### 修复
+- `token.rs`：PANEL_BEIGE_* → `PANEL_DARK_BODY(45,45,45)/PANEL_DARK_BORDER(77,67,49)/PANEL_DARK_EDGE(120,120,120)` + `TOGGLE_ON_GREEN(80,190,140)`。
+- `popup_shell`：米色三段渐变 → 深灰主体填充 + 深棕边框 + 内高光边（原版截图实测）。
+- `popup_ingamemenu`：☰ 深色半透明面板底（t.dim(PANEL_RECT_720,55,255)）恢复。
+- `draw_toggle`：开=原版纯绿填充（btn.cfg 皮肤渲染无独立 PNG → 用原版 P2 采样色）；关=BtnGray。
+- gameset/settings 取消：BtnNormal(蓝) → BtnGray(灰)。
+
+### 判据（突变可杀伤，反转）
+- `popup_shell_draws_beige_panel` → **`popup_shell_draws_dark_panel`**（必须深灰主体，删填充→FAIL）。
+- `ingamemenu_has_no_self_drawn_overlay` → **`ingamemenu_has_original_panel_background`**（必须有半透明面板，删 t.dim→FAIL）。
+- `settings/gameset_cancel_is_blue_not_gray` → **`settings/gameset_cancel_is_gray_not_blue`**（必须灰，改蓝→FAIL）。
+- `settings_toggle_skin_reflects_state`/`gameset_toggle_reflects_cfg_state`：开态断言蓝→**绿**。
+- `ui_color_check.py` CHECKS：面板 is_dark_panel / 开关 is_green / 取消 is_gray（7/7 PASS）。
+- `ui_source_check.py` Check F/G：PANEL_BEIGE → PANEL_DARK_BODY；矩阵登记深灰恢复。
+
+### 验证链（全 PASS）
+cargo test 236 全绿 / clippy 0 警 / android release 0 错 / 14 JNI 符号 / `ui_color_check` 7/7 PASS /
+`ui_source_check` + `forward_purity` + `reverse_purity` 三门禁 PASS / 渲染实测：gameset 深灰命中 21940(步3)、
+开关纯绿 8610、米色残留 0；☰ 深色面板采样一致。
+
+### 诚实边界
+- 原版开关绿无独立 PNG（btn.cfg 皮肤渲染）→ 用原版 P2 采样色 (80,190,140) 填充（有出处）。
+- settings 无独立原版截图 → 取消/开关按同 Dialog 皮肤（gameset 实测外推）。
+- `dlg.png`/`popup.png` 位图未解出（只有 9patch cfg + 文本引用表）→ 面板按引擎自绘 + P2 实测色。
 
 ## ROUND_53（2026-12-04，AI 挖雷驱动修复：暗棋"从不挖雷"根因）
 
