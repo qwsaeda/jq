@@ -96,8 +96,9 @@ const EXIT_ROWS: &[RowSpec] = &[
     RowSpec::new("您真的要认输吗？", C), RowSpec::new("确定", C), RowSpec::new("取消", C),
 ];
 const SOUND_ROWS: &[RowSpec] = &[
-    // ★ 2026-12-08 sound.png 真原版设备截图实测：标题'声音设置'=(227,226,226) 浅灰
-    //   （非黑——旧烘焙 [0,0,0,255] 在深炭灰面板上不可见；亦非纯白——标题比标签暗一档）。
+    // ★ 2026-12-08 深夜：标题在 Dialog 浅灰面板上染黑（text_rows tint=[0,0,0,255]）。
+    //   烘焙 [227,226,226] 仅作无 tint 兜底色；旧"标题浅灰 (227,226,226)"唯一依据是
+    //   已作废 sound.png 实测 + "深炭灰面板上黑不可见"推断，撤销（Title color="black"）。
     RowSpec::with_color("声音设置", C, [227, 226, 226, 255]),
     RowSpec::new("静音模式:", L), RowSpec::new("按键声音:", L), RowSpec::new("音量:", L),
 ];
