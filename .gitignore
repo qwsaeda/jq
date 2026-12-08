@@ -31,6 +31,10 @@ build/
 # === 保留 ===
 !README.md
 
+# 离线 UI 渲染预览图（用户 2026-12-08"只看图"——不入库，防误提交 16MB 大 PNG；
+# 可重跑 cargo run --release --example render_ui 再生）
+rev64/forward/docs_rs/ui_preview/
+
 # Rust 构建产物（src_rs_rust）
 rev64/forward/src_rs_rust/target/
 **/target/aarch64-linux-android/
