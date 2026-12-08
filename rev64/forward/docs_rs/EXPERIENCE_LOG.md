@@ -100,6 +100,30 @@ cargo test 236 全绿 / clippy 0 警 / android release 0 错 / 14 JNI 符号 / `
 - **坑固化（本轮 3 误判的根因）**：**拿一张"看起来像"的截图当原版真值，会传染到所有下游结论**。sound.png 系正向渲染产物（非军棋.apk 解包），被当"真原版截图"后，面板/取消/开关/滑轨/电平字 5 项结论全部被污染。判别准则：**UI 真值必须来自 spak_res 解包资源（datah XML / cfg / 纹理）或确认真原版的设备截图（棋子=大绿块+橙条等可鉴别特征）**；正向自渲染产物（`*_vs_fw.png`、`sound.png`、任何项目自己生成的 `ui_preview/*`）**不得作原版证据**。
 - **验证链（终审）**：236 全绿（连续 3 轮）+ clippy 0 警 + android 0 错 + 14 JNI + ui_color_check 13/13 + 四门禁 PASS。诚实边界：Title `color="black"` 与深色面板矛盾（原版资源自身冲突，疑 dlg.cfg 位图未生效）；真原版声音设置截图仍无。
 
+- **★ ROUND_62（2026-12-08 深夜，用户"原版的apk不都项目里，自己分析"）—— 面板二分类按资源证据启用（纠正上一轮"全部深色"）**：
+  用户指令=直接分析军棋.apk，不依赖设备截图。系统性深挖 `spak_res`：
+  ① `datam_088` StyleSet：`<Style name="Dialog" type="Dialog" image="dlg.cfg"/>`（**硬证据**）；
+  ② `datah_215` = `dlg.png,8,55,16,59`；③ `datah_216`（dlg.png）= **24×67 浅灰渐变体 顶237→底184
+  + 灰边 105 + 深底边 10 + 透明圆角**（像素实测）。
+  → **绝大多数 `style="Dialog"` 弹窗（settings/gameset/newgame/exit/stats/对局信息…）→ dlg.cfg →
+  浅灰渐变**；仅显式 `image="popup.cfg"` 的少数（☰菜单 datah_006/067、难度 datah_041、图像设置
+  datah_003/004）→ 深色半透明。
+  - **上一轮"全部弹窗统一深色"系用错皮肤**（深色只该给 popup.cfg 弹窗；Dialog 弹窗全被错染深色，
+    且黑标题在深色上不可见=上轮 bug）。已实施：`PanelSkin::Dialog` 默认启用（去 dead_code），
+    画 dlg.png 实测体渐变 237→184 + 灰边 + 深底边；settings/gameset/newgame/exit/stats → Dialog，
+    difficulty/☰菜单 → Dark。标题染黑（`dlg_label_black`/`text_rows tint`）、白标签+黑描边
+    （`text_rows shadow=true`，TransLabel 惯例——原版是能玩的产品，白字必可见故必有描边）。
+  - **坑固化（ROUND_62）**：**"可读性推断"不是资源证据**。上一轮"白字占多数→浅色会让白字全灭→
+    深色面板"是**可读性假设**，非 spak_res 事实；真实资源（StyleSet Dialog→dlg.cfg→dlg.png）明确
+    浅灰，白字靠**黑描边**解决可读性。判别准则补充：**皮肤真值看 StyleSet/XML/cfg/纹理逐级解析**，
+    不看"哪个颜色让文字更可读"。
+  - **验证**：237 全绿（新增 `popup_shell_draws_dialog_light_panel`，突变改深色→FAIL）+ clippy 0 警 +
+    android 0 错 + 14 JNI + ui_color_check 13/13（面板浅灰×2 + 难度深炭灰不变）+ 四门禁 PASS +
+    渲染实测（标题黑字 (16,16,16) / 标签白字 (254,254,254) / 黑描边 (0,0,0) 全命中）。
+  - **诚实边界**：dlg.png 9patch (8,55,16,59) 对 24×67 退化（8+16=24 全宽、55+59>67）→ 引擎
+    fallback 直接拉伸；体渐变按实测逐行近似（非逐像素 blit，边框厚薄与真拉伸有差异）。
+    真原版声音/游戏设置截图仍无（dlg.cfg 生效与否无法最终自证，资源证据已压倒性支持浅灰）。
+
 ## ROUND_53（2026-12-04，AI 挖雷驱动修复：暗棋"从不挖雷"根因）
 
 **闭环事实**：AI 强度样本 30 局 **胜2 负0 和28**（0 送死/炸弹纪律完美但 93% 和棋）→ 诊断

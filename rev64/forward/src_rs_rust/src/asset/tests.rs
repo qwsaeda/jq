@@ -1113,10 +1113,9 @@ mod self_drawn_ui_removed_tests {
     use crate::asset::*;
     use crate::render::coord::ViewTransform;
 
-    /// ① 弹窗面板 = 深炭灰半透明填充（★ 2026-12-08 sound.png 真原版设备截图四边扫描实锤：
-    ///   面板半透明（板透出），基色 (23,22,27) @ alpha 204；over 木 (133,115,82)→(45,41,38)。
-    ///   无边框/高光/渐变。dlg.png(datah_216) 经 9patch 校验非面板，popup.png 实为彩色按钮——均不用。
-    ///   突变删填充 → FAIL）。
+    /// ① popup.cfg 深色面板 = 深炭灰半透明（★ 2026-12-08 资源证据：显式 `image="popup.cfg"` 的
+    ///   ☰ 菜单（datah_006/067）/ 难度（datah_041）等 → 深色半透明，真原版 orig_ingame_menu α0.786）。
+    ///   突变删填充 → FAIL。
     #[test]
     fn popup_shell_draws_dark_panel() {
         let _l = crate::asset::TEST_FX_LOCK.lock().unwrap();
@@ -1125,8 +1124,8 @@ mod self_drawn_ui_removed_tests {
         // 预填木色（模拟原版板后木，dim×0.647 → (133,115,82)；面板 over → (45,41,38)）
         buf.fill(0, 0, w, h, [206, 178, 126, 255]);
         let vt = ViewTransform::new(w as i32, h as i32);
-        // 面板 rect 取 NewGame 原值（135,482,450,315）
-        popup_shell(&mut buf, w, h, 135.0, 482.0, 450.0, 315.0, &vt, PanelSkin::default());
+        // 面板 rect 取 NewGame 原值（135,482,450,315）；★ 显式 Dark（default 已改 Dialog）
+        popup_shell(&mut buf, w, h, 135.0, 482.0, 450.0, 315.0, &vt, PanelSkin::Dark);
         let rgba = buf.into_rgba();
         // 面板体 over 木 = 深炭灰 (45,41,38)，采样面板中部
         let mut hit = false;
@@ -1141,7 +1140,35 @@ mod self_drawn_ui_removed_tests {
             }
             if hit { break; }
         }
-        assert!(hit, "弹窗面板 over 木必须渲染深炭灰 (45,41,38)；突变删填充 → FAIL");
+        assert!(hit, "popup.cfg 面板 over 木必须渲染深炭灰 (45,41,38)；突变删填充 → FAIL");
+    }
+
+    /// ①b dlg.cfg Dialog 面板 = 浅灰渐变（★ 2026-12-08 资源证据定案：StyleSet Dialog →
+    ///   dlg.cfg → dlg.png（datah_216）24×67 浅灰渐变体 237→184 + 灰边 105 + 深底边 10。
+    ///   旧"深色面板+白字"系已作废 sound.png 误判，撤销。突变改深色/米色 → FAIL。
+    #[test]
+    fn popup_shell_draws_dialog_light_panel() {
+        let _l = crate::asset::TEST_FX_LOCK.lock().unwrap();
+        let (w, h) = (720usize, 1280usize);
+        let mut buf = CpuTarget::new(w, h);
+        let vt = ViewTransform::new(w as i32, h as i32);
+        // 面板 rect 取 Settings 原值（135,445,450,390）；默认皮肤 = Dialog
+        popup_shell(&mut buf, w, h, 135.0, 445.0, 450.0, 390.0, &vt, PanelSkin::Dialog);
+        let rgba = buf.into_rgba();
+        // 面板体 = 浅灰渐变（顶部 ~237，底部 ~184，中位 ~210）；采样面板中部避开边框
+        let mut light_hit = false;
+        for y in (500..700usize).step_by(4) {
+            for x in (200..500usize).step_by(4) {
+                let i = (y * w + x) * 4;
+                let (r, g, b) = (rgba[i], rgba[i + 1], rgba[i + 2]);
+                // 浅灰 (180..245 且 R≈G≈B)
+                if (180..=245).contains(&r) && (r as i32 - g as i32).abs() <= 4 && (g as i32 - b as i32).abs() <= 4 {
+                    light_hit = true; break;
+                }
+            }
+            if light_hit { break; }
+        }
+        assert!(light_hit, "dlg.cfg Dialog 面板必须渲染浅灰渐变（237→184）；突变改深色/米色 → FAIL");
     }
 
     /// ② 复盘回放控制条（无对应 datah XML，纯自绘）已移除——popup_replay 不得写任何像素。

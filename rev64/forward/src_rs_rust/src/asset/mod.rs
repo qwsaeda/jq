@@ -160,7 +160,15 @@ mod imp {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn dlg_label<T: DrawTarget>(t: &mut T, row: usize, wpx: usize, hpx: usize,
                                 cx: f32, cy: f32, target_h: f32, vt: &ViewTransform) {
-        dlg_label_tex(t, Tex::DlgBatchText, 28, row, 0, wpx, hpx, cx, cy, target_h, vt);
+        dlg_label_tex(t, Tex::DlgBatchText, 28, row, 0, wpx, hpx, cx, cy, target_h, vt, [255, 255, 255, 255]);
+    }
+
+    /// ★ 2026-12-08 Dialog 浅灰面板（dlg.cfg）标题：Title `color="black"` → 染黑。
+    ///   （白字图集经 tint [0,0,0,255] 染黑，CPU blit RGB 相乘，alpha 保留。）
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn dlg_label_black<T: DrawTarget>(t: &mut T, row: usize, wpx: usize, hpx: usize,
+                                cx: f32, cy: f32, target_h: f32, vt: &ViewTransform) {
+        dlg_label_tex(t, Tex::DlgBatchText, 28, row, 0, wpx, hpx, cx, cy, target_h, vt, [0, 0, 0, 255]);
     }
 
     /// 从指定图集的指定行取单字（按真实行高 rh=tex_h/rows_total），用于跨图集复用原版字形。
@@ -168,7 +176,7 @@ mod imp {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn dlg_label_tex<T: DrawTarget>(t: &mut T, tex: Tex, rows_total: usize, row: usize,
                                     sx: u32, wpx: usize, hpx: usize, cx: f32, cy: f32,
-                                    target_h: f32, vt: &ViewTransform) {
+                                    target_h: f32, vt: &ViewTransform, tint: [u8; 4]) {
         let Some((_, tw, th)) = super::atlas::texture_rgba(tex) else { return };
         let (tw, th) = (*tw as usize, *th as usize);
         if wpx == 0 || hpx == 0 || tw == 0 || th == 0 || rows_total == 0 { return; }
@@ -178,7 +186,7 @@ mod imp {
         let scale = target_h / hpx as f32;
         let dw = wpx as f32 * scale;
         let (dx, dy, dw2, dh2) = base_rect(vt, cx - dw * 0.5, cy - target_h * 0.5, dw, target_h);
-        t.blit(tex, sx, sy0 as u32, wpx as u32, rh as u32, dx, dy, dw2, dh2, [255, 255, 255, 255]);
+        t.blit(tex, sx, sy0 as u32, wpx as u32, rh as u32, dx, dy, dw2, dh2, tint);
     }
 
     /// ★ 图集文字行**标准行距**（46px，正向烘焙真值）。
@@ -188,18 +196,27 @@ mod imp {
     /// rows: (图集行号, 中心x, 中心y, 宽, 高)；中心语义统一（F-01）。
     /// `rh`: 行距（像素）。None = 用标准行距 [ATLAS_ROW_STRIDE]（46，烘焙真值）；
     ///   个别图集行距不同（如 sound 图集 40）须显式传入。
+    /// ★ 2026-12-08 Dialog 弹窗（dlg.cfg 浅灰面板）文字着色：`tint` 染字形（[0,0,0,255]=黑，
+    ///   [255,255,255,255]=白）；`shadow`=黑描边（+2,+2 偏移先画黑字形再画 tint，白字浅灰上可读，
+    ///   原版引擎 TransLabel 惯例）。深色面板（popup.cfg）用白字无 shadow（tint 白 + shadow=false）。
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn text_rows<T: DrawTarget>(t: &mut T, tex: Tex,
                                  rows: &[(usize, f32, f32, f32, f32)], vt: &ViewTransform,
-                                 rh: Option<usize>) {
+                                 rh: Option<usize>, tint: [u8; 4], shadow: bool) {
         let (tex_w, tex_h) = match super::atlas::texture_rgba(tex) { Some((_, w, h)) => (*w as usize, *h as usize), None => return };
         let rh = rh.unwrap_or(ATLAS_ROW_STRIDE).max(1);
         for &(idx, cx, cy, dw, dh) in rows {
             let sy0 = idx * rh;
             if sy0 >= tex_h { continue; }
             let (dx, dy, dw2, dh2) = base_rect(vt, cx - dw * 0.5, cy - dh * 0.5, dw, dh);
+            // ★ 黑描边（先画偏移黑字形，再画 tint 字形；白字浅灰面板上可读）
+            if shadow {
+                let (sdx, sdy) = (dx.saturating_add(2), dy.saturating_add(2));
+                t.blit(tex, 0, sy0 as u32, tex_w as u32, rh.min(tex_h - sy0) as u32,
+                       sdx, sdy, dw2, dh2, [0, 0, 0, 255]);
+            }
             t.blit(tex, 0, sy0 as u32, tex_w as u32, rh.min(tex_h - sy0) as u32,
-                   dx, dy, dw2, dh2, [255, 255, 255, 255]);
+                   dx, dy, dw2, dh2, tint);
         }
     }
 
@@ -239,30 +256,28 @@ mod imp {
         }
     }
 
-    /// 弹窗外壳。★ 2026-12-08 用户"要原版的"+原版=军棋.apk：唯一证据 = `sound.png`
-    /// **真原版设备截图**（与 orig_game_real/orig_ingame_menu 同渲染，已确认真原版）。
-    /// 面板体 = 深炭灰 (45,41,38) 平坦填充，四边扫描板→面板直接过渡（无边框/高光/渐变）。
-    /// 排除：dlg.png (SPAK datah_216, 24×67) 经 dlg.cfg 9patch 校验（8,55,16,59 需 ≥24×114）
-    /// 不满足 → 非面板皮肤（实为滑块/滚动条轨道）；popup.png (320×80) 实为彩色按钮。
-    /// 历史误用已纠正：米色渐变（PANEL_BEIGE 历史值）/ 均匀深灰 (45,45,45)
-    /// （gameset_orig_vs_fw.png 左半——实为正向自渲染冒充原版，非军棋.apk 证据）。
+    /// 弹窗外壳。★ 2026-12-08 深夜资源证据定案（用户"原版的apk不都项目里，自己分析"）：
+    /// **`style="Dialog"`（无 image 覆盖）→ StyleSet Dialog image="dlg.cfg" → dlg.png（datah_216）
+    /// 24×67 浅灰渐变体 237→184 + 灰边 105 + 深底边 10**；仅显式 `image="popup.cfg"` → 深色半透明。
+    /// 旧"唯一证据 = sound.png 深炭灰"已作废（sound.png 系正向自渲染冒充原版）。
     /// ☰ 菜单（popup.cfg）是半透明深色，走 popup_ingamemenu 不在此。
     /// 弹窗面板皮肤（★ 2026-12-08 军棋.apk 资源证据：原版两种皮肤，按 datah XML 区分）。
 /// 见 [`crate::ui::token::palette`] 的分类依据与证据。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum PanelSkin {
     /// ① dlg.cfg（StyleSet `Dialog` 默认）：dlg.png 24×67 浅灰渐变 + 灰边 + 深色底边。
-    ///    datah_001 声音设置 / datah_012 游戏设置 等 `style="Dialog"` 弹窗的**规格出处**。
-    ///    ★ 2026-12-08 **多数决回退：当前未启用**（dead_code）——datah_001/012 的 Title + 3 标签 +
-    ///    按钮文字**全是白字**（`color="white"` / StyleSet Button 默认 `color="white"`），占绝对多数；
-    ///    Title `color="black"` 系少数派且与白字矛盾（浅色面板会让白字全灭，UI 不可用）。
-    ///    故原版实际渲染=深色面板+白字（dlg.cfg 位图未生效），本变体仅作规格证据保留，
-    ///    待真原版声音设置截图（当前**无**）裁决后启用。见 UI_SOURCE_TRACE §4.5。
-    #[allow(dead_code)]
-    Dialog,
-    /// ② popup.cfg（深色半透明，PANEL_DARK_BODY）：用于显式 `image="popup.cfg"` 的
-    ///    ☰ 菜单 / 人机难度 等弹窗（真原版 orig_ingame_menu 颜色代数解出 α0.786）。
+    ///    datah_001 声音设置 / datah_012 游戏设置 / datah_062 新局 / datah_050 对局信息 等
+    ///    **绝大多数 `style="Dialog"` 弹窗**（无 `image=` 覆盖）→ dlg.cfg → 浅灰渐变。
+    ///    ★ 2026-12-08 **资源证据定案**（用户"原版的apk不都项目里，自己分析"）：
+    ///    datam_088 StyleSet `<Style name="Dialog" image="dlg.cfg"/>` + datah_215
+    ///    `dlg.png,8,55,16,59` + datah_216（24×67 浅灰渐变体 237→184 / 灰边 105 / 深底边 10）。
+    ///    旧"深色面板+白字"系已作废 sound.png 误判 + "白字可读性"推断，撤销。
+    ///    Title `color="black"` 在浅灰上可见；标签白字配黑描边（TransLabel 惯例）可读。
     #[default]
+    Dialog,
+    /// ② popup.cfg（深色半透明，PANEL_DARK_BODY）：显式 `image="popup.cfg"` 的
+    ///    ☰ 菜单（datah_006/067）/ 人机难度（datah_041）/ 图像设置（datah_003/004）等。
+    ///    （真原版 orig_ingame_menu 颜色代数解出 α0.786）。
     Dark,
 }
 
@@ -291,11 +306,16 @@ pub(crate) fn popup_shell<T: DrawTarget>(t: &mut T, w: usize, h: usize,
                    [P::PANEL_DARK_BODY[0], P::PANEL_DARK_BODY[1], P::PANEL_DARK_BODY[2], P::PANEL_DARK_ALPHA]);
         }
         PanelSkin::Dialog => {
-            // 浅色（dlg.cfg 类）。dlg.png 9patch 参数 (8,55,16,59) 对 24×67 越界（55+59>67），
-            // 引擎按 9patch 拉伸时中段退化；以渐变中位平坦填充 + 边框线近似
-            // （dlg.png：左右/上边灰 105，底边深色 10，体浅灰 237→184 取中位 210）。
-            let [br, bg, bb] = P::PANEL_DIALOG_BODY;
-            t.fill(x0, y0, pw2, ph2, [br, bg, bb, P::PANEL_DIALOG_ALPHA]);
+            // 浅色（dlg.cfg 类，datah_001/012 等绝大多数 style="Dialog" 弹窗）。
+            // dlg.png 24×67：体浅灰**垂直渐变 237→184**（顶部→底部），左右/上边灰 105，底边深 10，
+            // 四角透明。9patch 参数 (8,55,16,59) 对 24×67 退化（8+16=24 全宽，55+59>67）→ 引擎
+            // 直接拉伸；此处按 dlg.png 实测体渐变逐行填充 + 灰边 + 深底边近似（忠实纹理证据）。
+            let (top, bot) = (237u8, 184u8);
+            for dy in 0..ph2 {
+                let f = if ph2 > 1 { dy as f32 / (ph2 - 1) as f32 } else { 0.0 };
+                let cv = (top as f32 + (bot as f32 - top as f32) * f) as u8;
+                t.fill(x0, y0 + dy, pw2, 1, [cv, cv, cv, P::PANEL_DIALOG_ALPHA]);
+            }
             // 边框（灰 105，宽 2）+ 底边（深 10，宽 3）
             let [er, eg, eb] = P::PANEL_DIALOG_BORDER;
             t.fill(x0, y0, pw2, 2, [er, eg, eb, 255]);
@@ -654,7 +674,7 @@ pub(crate) fn popup_shell<T: DrawTarget>(t: &mut T, w: usize, h: usize,
 pub(crate) use atlas::texture_rgba;
 pub(crate) use atlas::CpuTarget; // CPU 合成器（桌面离线 UI 门禁用，不出 crate）
 pub(crate) use imp::{blit_9slice, base_rect,
-    popup_shell, dlg_label, text_rows, PanelSkin,
+    popup_shell, dlg_label, dlg_label_black, text_rows, PanelSkin,
 }; // 绘制原语（popups.rs 跨域用）
 pub use imp::build_scene; // 临时截图工具用（用完删，恢复 pub(crate)）
 pub use imp::compose_board_rgba;

@@ -47,7 +47,7 @@
 | 开关（开/关） | `draw_toggle` | 皮肤 btn.cfg `datah_205`（★ 2026-12-08 重新读 datah_001/012：`Sound`/`BtnSound`/`Draw`/`Command`/`BingLei`/`BingQi` **全 `style="Button"` 非开关 Toggle**，StyleSet Button 默认 `image="btn.cfg"` 蓝渐变）；状态字=原版字体，居中 | 设置项=原版蓝按钮 + "开"/"关"白字居中（旧"平坦灰"系已作废 sound.png 误判） |
 | 滑轨（音量） | `draw_slider` | slider.cfg `datah_240/243`；★ 2026-12-08 终审：**轨道=datah_241 蓝胶囊（9patch 拉伸）+ 滑块=datah_244 白圆（0,0,48,48 不拉伸，中心 clamp 轨道内）**，旧"平坦灰+电平字"系已作废 sound.png 误判 | 轨道蓝胶囊 + 白圆滑块中心=值位置（vol%，clamp 轨道内） |
 | 弹窗遮罩 | `popup_shell` → `t.dim` | 模态交互遮罩（黑 alpha 0.35，`MODAL_DIM_DIV=65`） | 全屏 dim |
-| 弹窗面板 | **深炭灰半透明主体**（★ 2026-12-08 终审依据：`popup.cfg`=data_114（StyleSet 显式 `image="popup.cfg"`）+ 真原版 `orig_ingame_menu` 颜色代数 α0.786；`dlg.cfg` 浅色位图未生效 → datah_001/012 白字多数决回退深色。旧依据 sound.png 已作废） | `popup.cfg` data_114 + `orig_ingame_menu` P2（α0.786） | `popup_shell` 深炭灰半透明填充（PANEL_DARK_BODY@PANEL_DARK_ALPHA，无边框） |
+| 弹窗面板 | **浅灰渐变主体**（★ 2026-12-08 深夜终审：`StyleSet Dialog image="dlg.cfg"`（datam_088）+ `datah_215` `dlg.png,8,55,16,59` + `datah_216` 24×67 体渐变 237→184 + 灰边 105 + 深底边 10；**绝大多数 `style="Dialog"` 弹窗**。旧"深炭灰半透明"系已作废 sound.png + "白字可读性"推断，撤销） | dlg.cfg（datah_215 → datah_216） | `popup_shell` Dialog 分支：逐行体渐变 237→184 + 灰边 105 + 深底边 10；Title 染黑（`dlg_label_black`）、白标签+黑描边（`text_rows shadow=true`） |
 | 文字（标题/标签/按钮） | `text_rows`/`dlg_label` | 字形=原版字体 `data_029`（运行时光栅化）；字串=原版 datah XML `text=` | `dlg_label`：按该行字形真实像素宽等比缩放至 `target_h`（`DLG_BTN_TEXT_H=30`）；`text_rows`：竖排行距 `ATLAS_ROW_STRIDE=46`（sound 40） |
 
 ---
@@ -269,7 +269,8 @@
 |---|---|---|
 | `text_rendered_from_original_font_not_selfbaked` | 文字必须存在 + 禁自烘焙 PNG 回流 + draw_number/自绘令牌仍禁 | 删文字调用/引用 PNG→FAIL |
 | `text_rasterizer_tests`（5 条） | 原版字体尺寸/中文光栅化/图集行布局/7 图集有像素/行号契约 | 改字号/行号→FAIL |
-| `popup_shell_draws_dark_panel` | 弹窗面板深炭灰半透明主体已恢复（popup.cfg data_114 + orig_ingame_menu 颜色代数 α0.786） | 删深炭灰填充/改不透明→FAIL |
+| `popup_shell_draws_dark_panel` | popup.cfg 弹窗（☰菜单/难度）深炭灰半透明主体已恢复（popup.cfg data_114 + orig_ingame_menu 颜色代数 α0.786） | 删深炭灰填充/改不透明→FAIL |
+| `popup_shell_draws_dialog_light_panel` | dlg.cfg Dialog 弹窗（settings/gameset/newgame/exit/stats）浅灰渐变主体（StyleSet Dialog→dlg.cfg→dlg.png 237→184） | 改深色/米色→FAIL |
 | `popup_replay_draws_nothing` | 复盘控制条已删（无原版出处） | 加回控制条→FAIL |
 | `replay_screen_suppresses_anim_feedback` | Replay 屏抑制当前局动画 | 删抑制→FAIL |
 | `ingamemenu_keeps_original_icon_bitmaps` | ☰ 图标位图必须保留（防过度删除） | 删图标→FAIL |
@@ -288,7 +289,7 @@
 
 | 元素 | 状态 | 依据 |
 |---|---|---|
-| 弹窗面板深炭灰半透明主体 | **已恢复**（popup.cfg data_114 + orig_ingame_menu 颜色代数 α0.786，2026-12-08 终审） | UI_SOURCE_TRACE §4.5 |
+| 弹窗面板浅灰渐变主体 | **已启用**（StyleSet Dialog→dlg.cfg→dlg.png（datah_216）体渐变 237→184，2026-12-08 深夜终审；旧"深炭灰"系已作废 sound.png 推断） | UI_SOURCE_TRACE §4.5 |
 | Info 数值框背景（INFO_BOX_BG） | **已删**（自绘半透明深色） | §4.3 |
 | 复盘回放控制条 | **已删**（无独立 datah XML） | §4.4 |
 | ☰ 菜单深色面板底 | **已恢复**（orig_ingame_menu 截图实锤 + P2 采样，2026-12-08） | §4.6 |

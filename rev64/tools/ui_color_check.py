@@ -27,6 +27,12 @@ def is_deep_charcoal(r, g, b):
     #   本判据对"木透过面板"色 (45,41,38) 判真。dlg.png 经 9patch 校验非面板。
     return abs(r - 45) <= 8 and abs(g - 41) <= 8 and abs(b - 38) <= 8
 
+def is_light_gray(r, g, b):
+    # ★ 2026-12-08 资源证据定案（用户"自己分析 APK"）：StyleSet Dialog → dlg.cfg → dlg.png
+    #   （datah_216）24×67 浅灰渐变体 237→184（顶部→底部），R≈G≈B。旧"深炭灰"系已作废
+    #   sound.png 误判 + "白字可读性"推断，撤销。判真=浅灰 170..245 且 R≈G≈B。
+    return abs(r - g) <= 6 and abs(g - b) <= 6 and 170 < r < 245
+
 def is_switch_blue(r, g, b):
     # ★ 2026-12-08 用户"取消按钮是灰的 说明你不对"追查中重新读 datah XML，纠正**类型误判**：
     #   datah_001 Sound/BtnSound、datah_012 Draw/Command/BingLei/BingQi **全部 style="Button"**
@@ -49,6 +55,16 @@ def panel_wood_count(im, x0, y0, x1, y1):
                 n += 1
     return n
 
+def panel_light_count(im, x0, y0, x1, y1):
+    """Dialog（dlg.cfg）浅灰面板区域内浅灰渐变像素计数。≥6000 判 PASS
+    （防：深炭灰/米色/纯黑 → 0；防渐变端点色错 → 也接近 0）。"""
+    n = 0
+    for y in range(y0, y1, 2):
+        for x in range(x0, x1, 2):
+            if is_light_gray(*im.getpixel((x, y))):
+                n += 1
+    return n
+
 CHECKS = [
     # 难度按钮：原版九宫格蓝渐变（布局/翻棋列统一用 btn.png 蓝，无自创紫）
     ("difficulty", (390, 658), is_blue,  "难度布局按钮=原版蓝渐变皮肤"),
@@ -57,13 +73,13 @@ CHECKS = [
     #   区域扫描计数（防单点落在棋子/暗轨上误判；防 dlg.png 浅灰/米色/纯黑/纯白回流）。
     ("difficulty", (250, 700), lambda r, g, b: panel_wood_count(_IMG["difficulty"], 130, 440, 750, 1110) >= 3000,
      "难度面板=原版深炭灰半透明(popup.cfg,木透(45,41,38))"),
-    # ★ 2026-12-08 多数决回退：datah_001/012 的 Title + 3 标签 + 按钮文字**全是白字**
-    #   (color="white" / StyleSet Button 默认 color="white")，占绝对多数；Title color="black" 系少数派
-    #   且与白字矛盾 → 原版实际渲染=深色面板+白字（dlg.cfg 位图未生效）。浅色面板会让全部文字不可见。
-    ("gameset",    (250, 700), lambda r, g, b: panel_wood_count(_IMG["gameset"], 130, 440, 750, 1110) >= 3000,
-     "游戏设置面板=深炭灰半透明(白字多数决,见 UI_SOURCE_TRACE §4.5)"),
-    ("settings",   (250, 700), lambda r, g, b: panel_wood_count(_IMG["settings"], 130, 440, 750, 1110) >= 3000,
-     "声音设置面板=深炭灰半透明(白字多数决,见 UI_SOURCE_TRACE §4.5)"),
+    # ★ 2026-12-08 资源证据定案（用户"自己分析 APK"）：datah_001/012 style="Dialog" 无 image 覆盖
+    #   → StyleSet Dialog image="dlg.cfg" → dlg.png（datah_216）**浅灰渐变体 237→184**。
+    #   旧"深炭灰(白字多数决)"唯一依据=已作废 sound.png + "白字可读性"推断，撤销。
+    ("gameset",    (250, 700), lambda r, g, b: panel_light_count(_IMG["gameset"], 130, 440, 750, 1110) >= 6000,
+     "游戏设置面板=原版浅灰渐变(dlg.cfg→dlg.png,237→184)"),
+    ("settings",   (250, 700), lambda r, g, b: panel_light_count(_IMG["settings"], 130, 440, 750, 1110) >= 6000,
+     "声音设置面板=原版浅灰渐变(dlg.cfg→dlg.png,237→184)"),
     # ★ 2026-12-08 重新读 datah XML 纠正**类型误判**：datah_001 Sound/BtnSound、datah_012
     #   Draw/Command/BingLei/BingQi **全部 style="Button"**（非开关 Toggle），StyleSet Button
     #   默认 image="btn.cfg" 蓝渐变。旧"平坦灰(130,130,141)"判据唯一依据是已作废的自渲染 sound.png。

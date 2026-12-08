@@ -5,15 +5,15 @@
 //! ★ 2026-12-07 用户指令"你自己画的UI全删除"：
 //!   移除全部**无原版出处自绘**元素（UI_SOURCE_TRACE §4 诚实边界）——
 //!   ① 字体字形（自烘焙图集：text_rows/dlg_label/dlg_label_tex，全部文字绘制移除）
-//!   ② 弹窗面板米色渐变（引擎自绘，dlg.png 纹理未解出）——★ 2026-12-08 已恢复为
-//!      深炭灰 (45,41,38) 平坦填充（sound.png 真原版设备截图实测，见 popup_shell）
+//!   ② 弹窗面板米色渐变（引擎自绘，dlg.png 纹理未解出）——★ 2026-12-08 已按资源证据恢复：
+//!      `style="Dialog"` → dlg.cfg → dlg.png 浅灰渐变（datah_216），`image="popup.cfg"` → 深色半透明
 //!   ③ Info 7 段数字（原版为系统字体 TransTextBox，Rust 无字体渲染）
 //!   ④ 复盘回放控制条（无对应 datah XML）
 //!   ☰ 菜单深色面板底（t.dim 自绘）一并移除。
 //!   **保留**：全部有原版出处（S3 位图 / S2 cfg）的皮肤——按钮 BtnNormal
 //!   （datah_207/209）、开关（btn.cfg）、滑轨（datah_241/242/244）、☰ 图标位图
 //!   （imen_icons_atlas）、☰/↩ 图标（imen_hamburger_atlas）。
-use crate::asset::{DrawTarget, Tex, blit_9slice, base_rect, dlg_label, text_rows, popup_shell, PanelSkin};
+use crate::asset::{DrawTarget, Tex, blit_9slice, base_rect, dlg_label, dlg_label_black, text_rows, popup_shell, PanelSkin};
 use crate::render::coord::ViewTransform;
 // ★ 2026-12-07：EventCounter import 已删——popup_game/popup_stats 签名用全路径
 //   crate::evt::EventCounter（删除自绘数字/标签后不再需要此别名）。
@@ -81,8 +81,11 @@ pub(crate) fn draw_slider<T: DrawTarget>(t: &mut T, vt: &ViewTransform,
 pub(crate) fn popup_gameset<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &ViewTransform,
                                            cfg: &[u8; 5]) {
             let p = &crate::ui::SETTINGS_PANEL;
+            // ★ 2026-12-08 资源证据定案（用户"自己分析 APK"）：datah_012 style="Dialog" 无 image 覆盖
+            //   → StyleSet Dialog image="dlg.cfg" → dlg.png **浅灰渐变**。旧"深色面板+白字"系已作废
+            //   sound.png 误判 + "白字可读性"推断，撤销。
             popup_shell(t, w, h, p.x as f32, p.y as f32, p.w as f32, p.h as f32, vt,
-                        PanelSkin::Dark); // ★ 2026-12-08 多数决回退：同 popup_settings 依据
+                        PanelSkin::Dialog);
             // ★ UI_DESIGN_SDD §1.3：4 规则开关（和棋/大本营/吃地雷/吃军旗）用 draw_toggle 单一实现
             //   （开/关=原版平坦灰 (130,130,141)，按 cfg[i] 状态）。
             //   ★ 2026-12-08 用户"取消按钮是灰的 说明你不对"实锤：4=确定/5=取消**同为蓝**
@@ -101,12 +104,18 @@ pub(crate) fn popup_gameset<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &V
             // ★ 2026-12-08 用户"我要的是原版出处"：文字恢复，图集已改【运行时原版字体光栅化】
             //   （text::TextAtlasKind，替代自烘焙 PNG）。字形=原版字体 data_029，字串=原版 datah XML。
             //   标题 + 4 冒号标签（和棋:/大本营:/吃地雷:/吃军旗:）；开/关状态字由 draw_toggle 画。
-            let mut rows = vec![(0usize, 360.0f32, 433.0f32, 200.0f32, 46.0f32)]; // 标题
+            //   ★ 2026-12-08 浅灰面板（dlg.cfg）上：Title color="black" → 染黑；标签 color="white"
+            //     → 白字 + 黑描边（TransLabel 惯例，白字浅灰上可读）。
+            //   标题（黑，无描边）
+            text_rows(t, Tex::GameSetText, &[(0usize, 360.0f32, 433.0f32, 200.0f32, 46.0f32)],
+                      vt, None, [0, 0, 0, 255], false);
+            // 4 冒号标签（白 + 黑描边）
+            let mut label_rows = Vec::new();
             for r in 0..4usize {
                 let y = 490.0 + r as f32 * 75.0;
-                rows.push((r + 1, 235.0, y + 23.0, 140.0, 46.0)); // 冒号标签（右缘对齐 290）
+                label_rows.push((r + 1, 235.0, y + 23.0, 140.0, 46.0)); // 冒号标签（右缘对齐 290）
             }
-            text_rows(t, Tex::GameSetText, &rows, vt, None);
+            text_rows(t, Tex::GameSetText, &label_rows, vt, None, [255, 255, 255, 255], true);
             // 确定/取消按钮文字（原版共用图集行 9=确定 / 10=取消）
             dlg_label(t, DLG::OK_012.0, DLG::OK_012.1, DLG::OK_012.2, 255.0, 816.0, 24.0, vt);
             dlg_label(t, DLG::CANCEL_012.0, DLG::CANCEL_012.1, DLG::CANCEL_012.2, 465.0, 816.0, 24.0, vt);
@@ -115,11 +124,11 @@ pub(crate) fn popup_gameset<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &V
     /// [Settings] 弹窗覆盖层（从 build_scene 提函数，保绘制顺序，ROUND_重构）。
 pub(crate) fn popup_settings<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &ViewTransform) {
             let p = &crate::ui::SETTINGS_PANEL_ORIG;
+            // ★ 2026-12-08 资源证据定案（用户"自己分析 APK"）：datah_001 style="Dialog" 无 image 覆盖
+            //   → StyleSet Dialog image="dlg.cfg" → dlg.png **浅灰渐变**。旧"深色面板+白字"系已作废
+            //   sound.png 误判 + "白字可读性"推断，撤销（见 UI_SOURCE_TRACE §4.5）。
             popup_shell(t, w, h, p.x as f32, p.y as f32, p.w as f32, p.h as f32, vt,
-                        PanelSkin::Dark); // ★ 2026-12-08 多数决回退：datah_001 白字占绝对多数
-                        //   （Title + 3 标签 color="white" + 按钮文字 Button 默认 white）→ 浅色面板
-                        //   会让全部文字不可见；原版实际渲染=深色面板+白字（dlg.cfg 位图未生效）。
-                        //   Title color="black" 是少数派且与白字矛盾，已按多数决取深色，见 UI_SOURCE_TRACE §4.5
+                        PanelSkin::Dialog);
             // 5 控件：0=Sound 1=BtnSound 2=Volume 3=Ok 4=Cancel
             //   toggle（原版 btn.cfg 皮肤）/ slider（原版 datah_241/242/244 纹理）保留。
             // ★ 2026-12-08 文字恢复（运行时原版字体光栅化）：标题/标签/确定/取消。
@@ -139,12 +148,18 @@ pub(crate) fn popup_settings<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &
                 }
             }
             // 标签在左、控件在右（标签右缘 315 < 控件左缘 355），不重叠。
+            // ★ 2026-12-08 浅灰面板（dlg.cfg）上：Title color="black" → 染黑；标签 color="white"
+            //   → 白字 + 黑描边（TransLabel 惯例，白字浅灰上可读）。
+            // 标题（黑，无描边）
             text_rows(t, Tex::SoundText, &[
-                (0usize, 382.0f32, 475.0f32, 152.0f32, 29.0f32), // 标题（★ 2026-12-08 sound.png 实测 102x26@900 → ~82x21@720）
-                (1, 237.0, 550.0, 119.0, 22.0), // 静音模式:（左对齐 x≈178@720，实测 84x20@900 → 67x16@720）
+                (0usize, 382.0f32, 475.0f32, 152.0f32, 29.0f32), // 标题
+            ], vt, Some(40), [0, 0, 0, 255], false);
+            // 3 冒号标签（白 + 黑描边）
+            text_rows(t, Tex::SoundText, &[
+                (1, 237.0, 550.0, 119.0, 22.0), // 静音模式:（左对齐 x≈178@720）
                 (2, 237.0, 625.0, 119.0, 22.0), // 按键声音:
                 (3, 233.0, 700.0, 110.0, 22.0),  // 音量:
-            ], vt, Some(40)); // 行距 40（sound 图集 4 行）
+            ], vt, Some(40), [255, 255, 255, 255], true); // 行距 40（sound 图集 4 行）
             dlg_label(t, DLG::OK_001.0, DLG::OK_001.1, DLG::OK_001.2, 220.0, 780.0, 24.0, vt); // Ok 中心（★ sound.png 实测文字中心 (220,779)，原版引擎左偏按钮中心 35px，非居中）
             dlg_label(t, DLG::CANCEL_001.0, DLG::CANCEL_001.1, DLG::CANCEL_001.2, 430.0, 780.0, 24.0, vt); // Cancel 中心（实测 (430,779)）
     }
@@ -193,11 +208,16 @@ pub(crate) fn popup_newgame<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &V
                 blit_9slice(t, Tex::BtnNormal, a,b,cw,ch, 8,16,8,16, [255,255,255,255]);
             }
             // ★ 2026-12-08 文字恢复（运行时原版字体光栅化）：标题/玩法标签/值/确定/取消。
-            let rows = [(0usize, 360.0f32, 508.0f32, 200.0f32, 46.0f32),
-                        (1, 230.0, 563.0, 130.0, 46.0), (2, 230.0, 638.0, 130.0, 46.0),
-                        (3, 455.0, 580.0, 200.0, 46.0), (4, 455.0, 655.0, 200.0, 46.0),
-                        (6, -9999.0, -9999.0, 1.0, 1.0)]; // 哑行（行距已不依赖它，保留兼容）
-            text_rows(t, Tex::NewGameText, &rows, vt, None);
+            //   ★ 2026-12-08 浅灰面板（dlg.cfg）上：Title color="black" → 染黑；标签/值 color="white"
+            //     → 白字 + 黑描边。
+            // 标题（黑）
+            text_rows(t, Tex::NewGameText, &[(0usize, 360.0f32, 508.0f32, 200.0f32, 46.0f32)],
+                      vt, None, [0, 0, 0, 255], false);
+            // 玩法/明暗棋标签 + 布局明棋/翻棋暗棋值（白 + 黑描边）
+            text_rows(t, Tex::NewGameText, &[
+                (1, 230.0, 563.0, 130.0, 46.0), (2, 230.0, 638.0, 130.0, 46.0),
+                (3, 455.0, 580.0, 200.0, 46.0), (4, 455.0, 655.0, 200.0, 46.0),
+            ], vt, None, [255, 255, 255, 255], true);
             // 确定/取消按钮文字（原版共用图集行 9=确定 / 10=取消）
             dlg_label(t, DLG::OK_012.0, DLG::OK_012.1, DLG::OK_012.2, 255.0, 741.0, 24.0, vt);
             dlg_label(t, DLG::CANCEL_012.0, DLG::CANCEL_012.1, DLG::CANCEL_012.2, 465.0, 741.0, 24.0, vt);
@@ -206,7 +226,9 @@ pub(crate) fn popup_newgame<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &V
     /// [Difficulty] 弹窗覆盖层（从 build_scene 提函数，保绘制顺序，ROUND_重构）。
 pub(crate) fn popup_difficulty<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &ViewTransform) {
             let p = crate::ui::DIFFICULTY_PANEL;
-            popup_shell(t, w, h, p.x as f32, p.y as f32, p.w as f32, p.h as f32, vt, PanelSkin::default());
+            // ★ 2026-12-08 datah_041 style=BackDlg image=popup.cfg（显式覆盖）→ popup.cfg 深色半透明。
+            //   不是 style="Dialog" 默认（dlg.cfg 浅灰），显式 Dark。
+            popup_shell(t, w, h, p.x as f32, p.y as f32, p.w as f32, p.h as f32, vt, PanelSkin::Dark);
             // ★ 2026-12-08 文字恢复（运行时原版字体光栅化）：区域标签/布局/翻棋。
             //   保留：8 个难度按钮皮肤（datah_207 原版蓝渐变 9patch）。
             for &(x0,y0,x1,y1) in crate::ui::DIFF_BTNS_ORIG.iter() {
@@ -216,7 +238,8 @@ pub(crate) fn popup_difficulty<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt:
             let mut rows: Vec<(usize, f32, f32, f32, f32)> = (0..4usize)
                 .map(|r| (r, 225.0, 527.0 + r as f32 * 75.0, 120.0, 46.0)).collect();
             rows.push((5, -9999.0, -9999.0, 1.0, 1.0)); // 哑行（行距已不依赖它，保留兼容）
-            text_rows(t, Tex::DiffText, &rows, vt, None);
+            // 难度是 popup.cfg 深色面板 → 白字无描边（深底上可读）
+            text_rows(t, Tex::DiffText, &rows, vt, None, [255, 255, 255, 255], false);
             for r in 0..4usize {
                 let cy = 527.0 + r as f32 * 75.0;
                 // 正向文字图集行 12=布局(原版282) / 11=翻棋(原版118)，字形宽高原版实测
@@ -239,9 +262,9 @@ pub(crate) fn popup_exitconfirm<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt
                 blit_9slice(t, *skin, rx,ry,rw,rh, 8,16,8,16, [255,255,255,255]);
             }
             // ★ 2026-12-08 文字恢复（运行时原版字体光栅化）：问句/确定/取消。
-            let rows = [(0usize, 360.0f32, 593.0f32, 320.0f32, 46.0f32),
-                        (4, -9999.0, -9999.0, 1.0, 1.0)];
-            text_rows(t, Tex::ExitText, &rows, vt, None);
+            //   ★ 2026-12-08 浅灰面板（dlg.cfg）上：问句 color="black" → 染黑。
+            text_rows(t, Tex::ExitText, &[(0usize, 360.0f32, 593.0f32, 320.0f32, 46.0f32)],
+                      vt, None, [0, 0, 0, 255], false);
             dlg_label(t, DLG::OK_001.0, DLG::OK_001.1, DLG::OK_001.2, 255.0, 688.0, 24.0, vt); // 确定（原版）
             dlg_label(t, DLG::CANCEL_001.0, DLG::CANCEL_001.1, DLG::CANCEL_001.2, 465.0, 688.0, 24.0, vt); // 取消（原版）
     }
@@ -308,6 +331,7 @@ pub(crate) fn popup_stats<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &Vie
             }
             // ★ 4 数据标签（蓝方/红方/步数/回合）原版为运行时文本框，字串=原版 datah XML text=；
             //   行距现走常量 46（烘焙真值，图集 368/8=46）；哑行保留兼容但行距已不依赖它。
+            //   ★ 2026-12-08 浅灰面板（dlg.cfg）上：标签 color="white" → 白字 + 黑描边。
             let rows = [
                 (1usize, 300.0f32, 560.0f32, 150.0f32, 46.0f32), // 蓝方
                 (2, 300.0, 620.0, 150.0, 46.0), // 红方
@@ -315,9 +339,9 @@ pub(crate) fn popup_stats<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &Vie
                 (4, 300.0, 718.0, 150.0, 46.0), // 回合（上移避免与底部按钮重叠）
                 (7, -9999.0, -9999.0, 1.0, 1.0), // 哑行（行距已不依赖它，保留兼容）
             ];
-            text_rows(t, Tex::GameInfoText, &rows, vt, None);
-            // 原版字：标题'对局信息'(新行24) + 3按钮 复盘(25)/删除(26)/返回(27)
-            dlg_label(t, DLG::STATS_TITLE.0, DLG::STATS_TITLE.1, DLG::STATS_TITLE.2, 360.0, 473.0, 24.0, vt);
+            text_rows(t, Tex::GameInfoText, &rows, vt, None, [255, 255, 255, 255], true);
+            // 原版字：标题'对局信息'(新行24，★ 2026-12-08 浅灰面板上染黑) + 3按钮 复盘(25)/删除(26)/返回(27)
+            dlg_label_black(t, DLG::STATS_TITLE.0, DLG::STATS_TITLE.1, DLG::STATS_TITLE.2, 360.0, 473.0, 24.0, vt);
             dlg_label(t, DLG::REPLAY.0, DLG::REPLAY.1, DLG::REPLAY.2, 230.0, 775.0, 24.0, vt);
             dlg_label(t, DLG::DELETE.0, DLG::DELETE.1, DLG::DELETE.2, 360.0, 775.0, 24.0, vt);
             dlg_label(t, DLG::BACK.0, DLG::BACK.1, DLG::BACK.2, 490.0, 775.0, 24.0, vt);

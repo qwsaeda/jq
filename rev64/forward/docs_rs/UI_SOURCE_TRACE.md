@@ -114,14 +114,21 @@
     - `datah_001`（声音设置）/ `datah_012`（游戏设置）均 `style="Dialog"` → 规格出处 = dlg.cfg 浅色
     - `datah_006`（☰ 菜单）/ 人机难度 `image="popup.cfg"` → **`PanelSkin::Dark` 深色半透明**
       （真原版 `orig_ingame_menu.png` 颜色代数解出 纯黑 @α0.786）
-  - **★ 2026-12-08 多数决回退（Dialog 变体现为 `dead_code` 保留，不启用）**：
-    `datah_001`/`datah_012` 内**白字占绝对多数**——Title 外的 3 个标签均 `color="white"`，
-    确定/取消文字走 StyleSet `Button` 默认 `color="white"`；唯 Title 一处 `color="black"`。
-    若面板取 dlg.cfg 浅色 (210)，**全部白字（标签+按钮文字）在浅灰上不可读，UI 直接不可用**；
-    反之取深色面板则白字全可见，仅 Title 黑字不可见（原版缺陷，诚实登记）。
-    → 原版实际渲染必为**深色面板 + 白字**（`dlg.cfg` 位图未实际生效），故 `PanelSkin::Dialog`
-    仅作**规格证据保留**（`#[allow(dead_code)]`），待真原版声音设置截图（当前**无**）裁决后才启用。
-- **实现**：`popup_shell(..., skin: PanelSkin)` 二分支；`Dialog` 分支已写全（浅灰 (210,210,210) + 灰边 105 + 深色底边 10，`PANEL_DIALOG_*` 令牌）但当前不构造；`Dark` 画深炭灰 (23,22,27)@204（`PANEL_DARK_*` 令牌），**全部弹窗当前走 `Dark`**。
+  - **★ 2026-12-08 资源证据定案（用户"原版的apk不都项目里，自己分析"）—— Dialog 浅灰已启用**：
+    ① `datam_088` StyleSet `<Style name="Dialog" type="Dialog" image="dlg.cfg"/>`（**硬证据**）；
+    ② `datah_215` = `dlg.png,8,55,16,59`；③ `datah_216`（dlg.png）= **24×67 浅灰渐变体
+    顶 237→底 184 + 灰边 105 + 深底边 10 + 透明圆角**（像素实测）。
+    故 `datah_001/012` 等**绝大多数 `style="Dialog"` 弹窗 → dlg.cfg → 浅灰渐变**。
+    旧"深色面板+白字（白字可读性多数决）"唯一依据=已作废 `sound.png` + **可读性推断**（非资源证据），
+    已撤销。Title `color="black"` 在浅灰上**可见**；标签 `color="white"` 配**黑描边**
+    （TransLabel 惯例，白字浅灰上可读）——原版是能玩的产品，白字必可见，故必有描边/阴影。
+- **实现**：`popup_shell(..., skin: PanelSkin)` 二分支；`PanelSkin::Dialog` 默认且已启用
+  （settings/gameset/newgame/exit/stats = Dialog 浅灰；difficulty/☰菜单 = Dark 深色）。
+  `Dialog` 画 **dlg.png 实测体渐变 237→184**（逐行）+ 灰边 105 + 深底边 10（`PANEL_DIALOG_*` 令牌）；
+  `Dark` 画深炭灰 (23,22,27)@204（`PANEL_DARK_*` 令牌）。文字：Dialog 标题染黑
+  （`dlg_label_black`/`text_rows tint=[0,0,0,255]`）、白标签+黑描边（`text_rows shadow=true`）；
+  Dark 白字无描边。判据：`popup_shell_draws_dialog_light_panel`（突变改深色→FAIL）+
+  `popup_shell_draws_dark_panel`（popup.cfg 保留）+ `ui_color_check` 面板浅灰×2。
 - **★ 2026-12-08 续（同轮，追到底）：设置项也是 Button 不是开关 + 滑轨回到真纹理**：
   重新逐字读 `datah_001`/`datah_012`，`Sound`/`BtnSound`/`Draw`/`Command`/`BingLei`/`BingQi`
   **6 个控件全 `style="Button"`（无自定义 `image`）→ 全是蓝按钮**，此前"灰方块开关"的实现
@@ -137,7 +144,24 @@
   → StyleSet `Button` 默认 `image="btn.cfg"` **蓝色**，**确定/取消同为蓝渐变**（实测 (33,130,203)）。
   旧实现把取消/继续做成 `BtnGray` 灰，系已作废 `sound.png` 误判，**已全部改回 `BtnNormal`**。
   判据：`ui_color_check` 10/10（含"取消=蓝渐变"）+ 单测 `settings_cancel_is_gray_not_blue`/`gameset_cancel_is_gray_not_blue` 已改断言蓝。
-- 防回流判据：`popup_shell_draws_dark_panel`（`PanelSkin::Dark` 分支，全部弹窗）+ `ui_color_check` 的 `panel_wood_count`（深炭灰，声音设置/游戏设置/人机难度）+ `is_blue_btn` 单测（取消=蓝）。
+- 防回流判据：`popup_shell_draws_dark_panel`（`PanelSkin::Dark` 分支 = popup.cfg 深色，☰菜单/难度）+ `popup_shell_draws_dialog_light_panel`（`PanelSkin::Dialog` 分支 = dlg.cfg 浅灰，settings/gameset/newgame/exit/stats）+ `ui_color_check` 的 `panel_light_count`（浅灰，声音/游戏设置）+ `panel_wood_count`（深炭灰，人机难度）+ `is_blue_btn` 单测（取消=蓝）。
+- **★ 2026-12-08 深夜终审（用户"原版的apk不都项目里，自己分析"）—— ROUND_62：面板二分类按资源证据启用**：
+  ① 全仓扫描 `datah_*` XML 的 `style=`/`image=`：**绝大多数弹窗 `style="Dialog"` 无 `image=` 覆盖**
+  （datah_001 声音设置 / datah_012 游戏设置 / datah_062 新局 / datah_050 对局信息 / datah_025 确定…）
+  → dlg.cfg → **浅灰渐变**；仅显式 `image="popup.cfg"` 的少数（☰菜单 datah_006/067、难度 datah_041、
+  图像设置 datah_003/004）→ **深色半透明**。
+  ② **上一轮"全部弹窗统一深色"系用错皮肤**（深色只该给 popup.cfg 弹窗；Dialog 弹窗全被错染深色）。
+  ③ 已实施：`PanelSkin::Dialog` 默认启用（去 dead_code），画 dlg.png 实测体渐变 237→184 + 灰边 105 +
+  深底边 10；settings/gameset/newgame/exit/stats 走 Dialog，difficulty/☰菜单走 Dark。
+  ④ 文字：Dialog 弹窗 Title `color="black"` → **染黑**（`dlg_label_black`/`text_rows tint=[0,0,0,255]`，
+  旧黑字在深色面板上不可见=上一轮 bug）；白标签 + **黑描边**（`text_rows shadow=true`，白字浅灰上可读，
+  TransLabel 惯例）。Dark 弹窗白字无描边不变。
+  ⑤ 验证：237 全绿（新增 `popup_shell_draws_dialog_light_panel`，突变改深色→FAIL）+ clippy 0 警 +
+  android 0 错 + 14 JNI + ui_color_check 13/13（面板浅灰×2 + 难度深炭灰不变）+ 四门禁 PASS +
+  渲染实测：标题黑字 (16,16,16)/标签白字 (254,254,254)/黑描边 (0,0,0) 全部命中。
+  ⑥ **诚实边界**：dlg.png 9patch 参数 (8,55,16,59) 对 24×67 退化（8+16=24 全宽、55+59>67）→ 引擎
+  fallback 直接拉伸；体渐变按 dlg.png 实测逐行近似（非逐像素纹理 blit，边框厚薄与真拉伸有差异）。
+  真原版声音/游戏设置截图**仍无**（dlg.cfg 是否真正生效无法最终自证，资源证据已压倒性支持浅灰）。
 
 ### 4.6 ☰ 菜单深色面板底 —— ★ 2026-12-08 已恢复（原版出处实锤）
 - **★ 2026-12-08 决定性溯源**：`orig_ingame_menu.png` 原版截图实锤——☰ 菜单有**深色半透明面板底**（datah_006 `<Window style="Dialog" rect="0,0,450,285" image="popup.cfg" modal="true">`）；P2 采样：面板内 (22,31,0)/边框 (105,105,105)（棋盘透出微光=半透明）。

@@ -764,22 +764,30 @@ jq.setentry/OnEvent soundset 触发），渲染精确但非 ☰ 常规可达，�
 
 **用户指正**："傻逼UI图设计，要原版的"——§37 的"取消=蓝（datah_012 双蓝实证）"是**误判**（XML 不含颜色，颜色来自皮肤 btn.cfg），且面板米色渐变、开关蓝渐变均与原版不符。本轮按**原版截图实测**全部改正：
 
-| 元素 | §37 判断（误） | ★ 2026-12-08 晚 sound.png 实测（**同样误，已作废**） | ★ 2026-12-08 最终态（军棋.apk 资源 + 真原版截图） |
+| 元素 | §37 判断（误） | ★ 2026-12-08 晚 sound.png 实测（**同样误，已作废**） | ★ 2026-12-08 深夜最终态（军棋.apk 资源证据定案） |
 |---|---|---|---|
-| 弹窗面板 | 米色渐变（PANEL_BEIGE） | 深炭灰半透明（sound.png P2）——sound.png 系**正向自渲染冒充原版**，已作废 | **深炭灰半透明**（`popup.cfg`=data_114，真原版 `orig_ingame_menu` 颜色代数 α0.786；`dlg.cfg` 浅色位图未生效 → 白字多数决回退深色） |
+| 弹窗面板 | 米色渐变（PANEL_BEIGE） | 深炭灰半透明（sound.png P2）——sound.png 系**正向自渲染冒充原版**，已作废 | **浅灰渐变**（`StyleSet Dialog image="dlg.cfg"`（datam_088）+ `datah_215` `dlg.png,8,55,16,59` + `datah_216` 24×67 体渐变 237→184 + 灰边 105 + 深底边 10；**绝大多数 `style="Dialog"` 弹窗**）。仅 `image="popup.cfg"` 的少数（☰菜单/难度）→ 深色半透明 |
 | 设置项「开/关」 | 蓝渐变→纯绿（二次误判） | 平坦灰 (130,130,141)（sound.png）——已作废 | **蓝按钮**（datah_001/012 六个控件**全 style="Button"**，StyleSet Button 默认 btn.cfg 蓝渐变；非开关 Toggle） |
 | 取消按钮 | 蓝渐变（"双蓝实证"） | 灰（BtnGray）（sound.png）——已作废 | **蓝**（datah XML Cancel `style="Button"` 无覆盖 `image` → btn.cfg 蓝） |
 | 确定按钮 | 蓝渐变 | 蓝渐变 ✓ | 蓝渐变 ✓ |
 | 音量滑轨 | 蓝胶囊+白圆（原版纹理） | 平坦灰+电平字（sound.png）——已作废 | **蓝胶囊轨道**（datah_241，slider.cfg datah_240）+ **白圆滑块**（datah_244，slider_thumb.cfg datah_243），中心 clamp 轨道内 |
+| 标题文字 | 自烘焙 | 浅灰（sound.png）——已作废 | **黑**（Title `color="black"`，浅灰面板上可见；`dlg_label_black`/`text_rows tint` 染黑） |
+| 标签文字 | 自烘焙 | 白（sound.png）——已作废 | **白 + 黑描边**（`color="white"` + TransLabel 惯例描边，白字浅灰上可读） |
 
-- **判据链**：`settings/gameset_cancel_is_gray_not_blue` → 改回断言**蓝**（`is_blue_btn`，突变改 BtnGray→FAIL）；`settings_toggle_skin_reflects_state`/`gameset_toggle_reflects_cfg_state` 改断言**蓝渐变**；`slider_uses_token_colors` → `slider_uses_original_textures`（蓝轨道+白圆，突变改平坦灰→FAIL）。
-- **视觉**：`ui_preview/gameset.png`/`settings.png`（深炭灰面板 + 蓝设置项 + 蓝确定/取消 + 蓝滑轨/白圆滑块），对齐军棋.apk 资源。
-- **门禁**：`ui_color_check.py` 13 项（面板深炭灰/设置项蓝×2/蓝轨道/白圆滑块/确定取消蓝）+ `ui_source_check.py`；236 测试全绿 + clippy 0 警 + android 0 错 + 四门禁 PASS。
-- **诚实边界**：Title `color="black"` 与深色面板矛盾（原版资源自身冲突，疑 dlg.cfg 位图未生效）；「低/中/高」电平字无第一手出处已移除；真原版声音设置截图**仍无**。
+- **判据链**：`settings/gameset_cancel_is_gray_not_blue` → 改回断言**蓝**（`is_blue_btn`，突变改 BtnGray→FAIL）；`settings_toggle_skin_reflects_state`/`gameset_toggle_reflects_cfg_state` 改断言**蓝渐变**；`slider_uses_token_colors` → `slider_uses_original_textures`（蓝轨道+白圆，突变改平坦灰→FAIL）；`popup_shell_draws_dialog_light_panel`（Dialog 浅灰，突变改深色→FAIL）。
+- **视觉**：`ui_preview/gameset.png`/`settings.png`（**浅灰渐变面板** + 黑标题 + 白标签带黑边 + 蓝设置项 + 蓝确定/取消 + 蓝滑轨/白圆滑块），对齐军棋.apk 资源。
+- **门禁**：`ui_color_check.py` 13 项（面板浅灰×2/难度深炭灰/设置项蓝×2/蓝轨道/白圆滑块/确定取消蓝）+ `ui_source_check.py`；237 测试全绿 + clippy 0 警 + android 0 错 + 四门禁 PASS。
+- **诚实边界**：dlg.png 9patch (8,55,16,59) 对 24×67 退化 → 引擎 fallback 直接拉伸；体渐变按实测逐行近似（非逐像素 blit）。真原版声音/游戏设置截图**仍无**（dlg.cfg 生效与否无法最终自证，资源证据已压倒性支持浅灰）。
 
 ### 38.1 ★ 2026-12-08 晚 2（用户"ui没有和原版对齐"）→ 滑轨 + 全部文字按 sound.png 实测对齐 —— **★ 2026-12-08 终审：整段作废**
 - 该段全部结论（滑轨平坦灰 / 文字尺寸 30→24 / 状态字左偏 23px / 按钮字左偏 35px / 标签左对齐）**唯一依据是已作废的自渲染 sound.png**，无第一手资源出处 → **全部撤销**，回退为：滑轨真纹理（datah_241/244）、状态字/按钮字**居中**（StyleSet Button 默认居中式，旧"左偏"系误判）。
 - **实测**：`ui_color_check` 13/13 + 四门禁 PASS（替换原"7/7 + sound.png 实测"）。
+
+### 38.2 ★ 2026-12-08 深夜（用户"原版的apk不都项目里，自己分析"）→ 面板二分类按资源证据启用
+- **发现**：全仓扫 `datah_*` XML，**绝大多数弹窗 `style="Dialog"` 无 `image=` 覆盖**（settings/gameset/newgame/exit/stats/对局信息…）→ dlg.cfg → **浅灰渐变**（datah_216 dlg.png 24×67，体 237→184）；仅显式 `image="popup.cfg"` 的少数（☰菜单 datah_006/067、难度 datah_041）→ 深色半透明。
+- **上一轮"全部弹窗统一深色"系用错皮肤**（深色只该给 popup.cfg 弹窗；Dialog 弹窗全被错染深色，且黑标题在深色上不可见）。
+- **已实施**：`PanelSkin::Dialog` 默认启用（去 dead_code）+ 画 dlg.png 实测体渐变 237→184 + 灰边 105 + 深底边 10；settings/gameset/newgame/exit/stats → Dialog，difficulty/☰菜单 → Dark。标题染黑（`dlg_label_black`）、白标签+黑描边（`text_rows shadow=true`）。
+- **验证**：237 全绿 + clippy 0 警 + android 0 错 + 14 JNI + ui_color_check 13/13 + 四门禁 PASS + 渲染实测（标题黑/标签白/黑描边全命中）。
 
 ---
 
