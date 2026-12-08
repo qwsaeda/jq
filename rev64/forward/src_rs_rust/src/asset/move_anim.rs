@@ -354,6 +354,11 @@ pub trait DrawTarget {
     );
     fn fill(&mut self, dx0: usize, dy0: usize, dw: usize, dh: usize, color: [u8; 4]);
     fn dim(&mut self, dx0: usize, dy0: usize, dw: usize, dh: usize, num: u32, den: u32);
+    /// 原始 RGBA 缓冲贴图（运行时从原版字体光栅化的动态文字）。CPU 全量合成；
+    /// GPU 暂为诚实边界（无动态纹理通道，见 WGPU_RENDER_DESIGN——GPU 直出屏未验证，
+    /// MuMu 回退 CPU 合成路径为当前验证路径）。
+    fn blit_rgba(&mut self, rgba: &[u8], sw: u32, sh: u32,
+                 dx0: usize, dy0: usize, dw: usize, dh: usize);
     /// 棋子：椭圆正面 / 方块背面，按图集 cell 切片。CPU 实现保留原逐像素遮罩；
     /// GPU 实现只发一个 quad（上传时已按 front/back 预处理 alpha 遮罩）。
     #[allow(clippy::too_many_arguments)]

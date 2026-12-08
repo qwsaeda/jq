@@ -4,6 +4,41 @@
 > 每轮 loop 闭环后在此追加（AGENTS.md 只做路由指向）。
 > 规格/规范基准见 `SPEC_BUSINESS.md` / `GAME_DEV_GUIDELINE.md` / `CODE_STYLE.md`。
 
+## ★ ROUND_59（2026-12-08，原版字体实锤 + 全部 UI 文字恢复：替代自烘焙图集）
+
+### 缺口（用户"我要的是原版出处"）
+2026-12-07 用户"你自己画的UI全删除"曾因"字形无出处"删除全部文字（dlg_label/text_rows/draw_number）。
+用户 2026-12-08 指令"我要的是原版出处"——**此前前提是错的**：原版字体一直在库，只是没找到。
+
+### 决定性发现（实锤）
+- `data_font_all.ttf`(1,578,092B) = SPAK 资源 **data_029**（TrueType 魔数 + manifest 登记），
+  `data_font_mb.ttf`=`data_030`、`data_font_sb.ttf`=`data_031`，均**逐字节一致**（cmp 实锤）。
+- 原版引擎用 TTF 直光栅化渲染文字（APK 无 text_atlas 位图；datax 110 PNG 全图形；datah XML 101 个有 text=）。
+- 全部文字图集（difficulty/gameset/newgame/exit/sound/gameinfo/forward_text）为**自烘焙**（PIL 从 data_font_all.ttf）。
+
+### 修复
+- 新建 `asset/text.rs`：`render_string`（ab_glyph 从原版字体 data_029 光栅化单串→RGBA）+ `rasterize_atlas`（行图集）+ `TextAtlasKind`（7 种文字图集规格：行/对齐/颜色/字号，数据源=原版 datah XML text= + 原版字体字号）。
+- `atlas.rs` 文字变体 texture_rgba 改 `TextAtlasKind::rasterize()`（运行时原版字体），**替代自烘焙 PNG**（零自造中间产物）。
+- `mod.rs` 恢复 `dlg_label`/`text_rows`（旧 a407d83f~1）；`DrawTarget` 加 `blit_rgba`（原始 RGBA 缓冲直贴，CPU 全量合成）。
+- `popups.rs` 恢复全部文字调用（gameset/settings/ingamemenu/newgame/difficulty/exit/stats）+ 开关状态字"开/关"（原版字体）+ 对局信息数值（原版字体，替代 7 段自绘）。
+- `ui_source_check.py` Check F/G 更新（文字必须存在 + 禁自烘焙 PNG 回流 + draw_number/自绘令牌仍禁 + data_029 在矩阵）。
+- `UI_SOURCE_TRACE.md` 更新（S4 改原版字体；§4.2/4.3 字体/数值恢复；§2 开关字恢复）。
+
+### 判据（突变可杀伤）
+- `text_rasterizer_tests` 5 条：原版字体尺寸 1,578,092B / 中文光栅化非空 / 图集行布局 / 全部 7 种图集渲染有像素 / DlgBatch 行号=DLG 常量行号。
+- `text_rendered_from_original_font_not_selfbaked`（原 `no_self_drawn_draw_calls_or_tokens_in_popups` 反转）：文字函数必须**存在**、禁自烘焙 PNG include_bytes! 回流、draw_number（7 段）/自绘令牌仍禁。
+
+### 验证链（全 PASS）
+cargo test 236 全绿（含 5 新文字判据）/ clippy -D warnings 0 警 / android release 0 错 / 14 JNI 符号（nm -D 实锤）/
+`ui_source_check.py` PASS / `forward_purity_check.py` + `reverse_purity_check.py` PASS / 弹窗文字渲染像素实测（标题 809 亮像素、gameset 79665）。
+
+### 诚实边界
+- GPU 路径（QuadTarget）`blit_rgba` 暂为**无动态纹理通道**（只有 Tex 枚举纹理），GPU 不绘制动态文字；
+  GPU 直出屏未验证（MuMu 回退 CPU 合成为当前验证路径），见 WGPU_RENDER_DESIGN。CPU 路径全量正确。
+- `draw_number`（7 段自绘）无原版出处，**仍删除**（数值改用原版字体）。
+- Info 数值框背景（INFO_BOX_BG 自绘）/ 弹窗面板米色渐变 / 复盘控制条 / ☰ 面板底 仍删除（无原版出处）。
+- `imen_text_atlas.png`（ImenText，未渲染使用）仍为自烘焙但仅 ALL_TEX 预热，不参与任何屏态渲染。
+
 ## ROUND_53（2026-12-04，AI 挖雷驱动修复：暗棋"从不挖雷"根因）
 
 **闭环事实**：AI 强度样本 30 局 **胜2 负0 和28**（0 送死/炸弹纪律完美但 93% 和棋）→ 诊断

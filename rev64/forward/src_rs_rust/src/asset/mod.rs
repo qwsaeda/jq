@@ -11,6 +11,7 @@ pub use move_anim::*; // 走子动画域 + DrawTarget + draw_glow_border（build
 use crate::asset::popups::*; // 弹窗覆盖层（保序调用，ROUND_重构）——lib 构建 popup_* 仅 tests 经此再导出，故 allow
 mod atlas; // 图集解码域（texture_rgba/decode_png/CpuTarget，从 mod imp 拆出）
 mod popups; // 弹窗覆盖层绘制域（从 mod imp 拆出）
+mod text; // ★ 2026-12-08 文字光栅化域：原版字体 data_029 运行时直光栅化（替代自烘焙图集）
 // ★ 正向开发规范（CODE_STYLE §13 / SPEC_HUMAN_PLAY §1）：
 //   场景布局只有一份（build_scene），CPU 像素合成与 GPU render pass 都是 DrawTarget 的实现，
 //   杜绝"画一套、GPU 另一套"漂移（旧版 CPU 合成与 wgpu 骨架各写一遍 = 渲染分叉根因）。
@@ -153,16 +154,54 @@ mod imp {
     // ★ F-01 语义修正：rows 的 (cx,cy) 是 720 基准的【文字中心】，与原版 C
     //   文字中心语义（tx0=cx-tw*0.5）同源；内部换算成左上角
     //   再交给 base_rect。旧版把中心当左上角 → 文字整体右移 dw/2（Stats 标题≈110px）。
-    // ★ 原版共用弹窗文字图集标签：
-    //   从 dlg_batch_text 取指定行（行高 40），**按该行字形的真实像素宽**取子区
-    //   （u1 = (字形宽+1)/图集宽），再等比缩放到目标字高——避免整行 460px 被压成竖条。
-    //   `wpx`/`hpx` = 该行字形像素宽高（由原版图集实测得出）。
-    // ★ 按钮/标题/标签文字图集字形（dlg_label/dlg_label_tex/text_rows）已按用户 2026-12-07
-    //   指令删除："你自己画的UI全删除"——字体字形为**自烘焙图集**（data_font_all.ttf 非 APK
-    //   内资源，无原版位图出处，UI_SOURCE_TRACE §4.6 诚实边界），按指令移除所有文字绘制。
-    //   原版皮肤位图（BtnNormal/BtnGray/slider 等，有 datah 出处）**保留**。
-    // ★ 程序化 7 段数字已按用户 2026-12-07 指令删除（见上；原版 Info 为系统字体 TransTextBox，
-    //   Rust 侧无字体渲染能力，7 段自绘无原版出处）。原 draw_number 函数已移除。
+    // ★ 2026-12-08 用户"我要的是原版出处"：文字图集已改【运行时从原版字体 data_029 光栅化】
+    //   （text::TextAtlasKind，替代自烘焙 PNG）。字形 = 原版字体（字节级一致实锤），
+    //   字串 = 原版 datah XML text=。`wpx`/`hpx` = 该行字形像素宽高（原版图集实测）。
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn dlg_label<T: DrawTarget>(t: &mut T, row: usize, wpx: usize, hpx: usize,
+                                cx: f32, cy: f32, target_h: f32, vt: &ViewTransform) {
+        dlg_label_tex(t, Tex::DlgBatchText, 28, row, 0, wpx, hpx, cx, cy, target_h, vt);
+    }
+
+    /// 从指定图集的指定行取单字（按真实行高 rh=tex_h/rows_total），用于跨图集复用原版字形。
+    /// sx=字形在图集内的起始 x。
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn dlg_label_tex<T: DrawTarget>(t: &mut T, tex: Tex, rows_total: usize, row: usize,
+                                    sx: u32, wpx: usize, hpx: usize, cx: f32, cy: f32,
+                                    target_h: f32, vt: &ViewTransform) {
+        let Some((_, tw, th)) = super::atlas::texture_rgba(tex) else { return };
+        let (tw, th) = (*tw as usize, *th as usize);
+        if wpx == 0 || hpx == 0 || tw == 0 || th == 0 || rows_total == 0 { return; }
+        let rh = th / rows_total;
+        let sy0 = row * rh;
+        if sy0 + rh > th || sx as usize + wpx > tw { return; }
+        let scale = target_h / hpx as f32;
+        let dw = wpx as f32 * scale;
+        let (dx, dy, dw2, dh2) = base_rect(vt, cx - dw * 0.5, cy - target_h * 0.5, dw, target_h);
+        t.blit(tex, sx, sy0 as u32, wpx as u32, rh as u32, dx, dy, dw2, dh2, [255, 255, 255, 255]);
+    }
+
+    /// ★ 图集文字行**标准行距**（46px，正向烘焙真值）。
+    const ATLAS_ROW_STRIDE: usize = 46;
+
+    /// 竖排文本图集（每行一行，按行号取）逐行贴到画布中心 (cx,cy)，贴图尺寸 (dw,dh)。
+    /// rows: (图集行号, 中心x, 中心y, 宽, 高)；中心语义统一（F-01）。
+    /// `rh`: 行距（像素）。None = 用标准行距 [ATLAS_ROW_STRIDE]（46，烘焙真值）；
+    ///   个别图集行距不同（如 sound 图集 40）须显式传入。
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn text_rows<T: DrawTarget>(t: &mut T, tex: Tex,
+                                 rows: &[(usize, f32, f32, f32, f32)], vt: &ViewTransform,
+                                 rh: Option<usize>) {
+        let (tex_w, tex_h) = match super::atlas::texture_rgba(tex) { Some((_, w, h)) => (*w as usize, *h as usize), None => return };
+        let rh = rh.unwrap_or(ATLAS_ROW_STRIDE).max(1);
+        for &(idx, cx, cy, dw, dh) in rows {
+            let sy0 = idx * rh;
+            if sy0 >= tex_h { continue; }
+            let (dx, dy, dw2, dh2) = base_rect(vt, cx - dw * 0.5, cy - dh * 0.5, dw, dh);
+            t.blit(tex, 0, sy0 as u32, tex_w as u32, rh.min(tex_h - sy0) as u32,
+                   dx, dy, dw2, dh2, [255, 255, 255, 255]);
+        }
+    }
 
 
     /// 主菜单画面：★ 完全正向自主设计（2026-11-23 用户定案）——不依赖来源存疑的 orig_*.png，
@@ -560,7 +599,7 @@ mod imp {
 pub(crate) use atlas::texture_rgba;
 pub(crate) use atlas::CpuTarget; // CPU 合成器（桌面离线 UI 门禁用，不出 crate）
 pub(crate) use imp::{blit_9slice, base_rect,
-    popup_shell,
+    popup_shell, dlg_label, text_rows,
 }; // 绘制原语（popups.rs 跨域用）
 pub use imp::build_scene; // 临时截图工具用（用完删，恢复 pub(crate)）
 pub use imp::compose_board_rgba;

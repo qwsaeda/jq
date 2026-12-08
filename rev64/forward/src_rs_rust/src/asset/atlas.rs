@@ -71,15 +71,18 @@ use std::io::Cursor;
             Tex::House => || decode_png(include_bytes!("../../assets/icon_house.png")),
             Tex::PieceFront | Tex::PieceBack => || decode_png(include_bytes!("../../assets/piece_atlas.png")),
             Tex::ImenIcons => || decode_png(include_bytes!("../../assets/imen_icons_atlas.png")),
+            // ★ 2026-12-08 用户"我要的是原版出处"：文字图集改为【运行时从原版字体 data_029 光栅化】
+            //   （替代自烘焙 PNG）。原版字体 data_font_all.ttf 逐字节 = pak 资源 data_029（实锤），
+            //   字形/字串全部原版出处。ImenText 未使用（☰ 菜单文字走 DlgBatchText），保留原 PNG。
             Tex::ImenText => || decode_png(include_bytes!("../../assets/imen_text_atlas.png")),
             Tex::ImenHamburger => || decode_png(include_bytes!("../../assets/imen_hamburger_atlas.png")),
-            Tex::DiffText => || decode_png(include_bytes!("../../assets/difficulty_text_atlas.png")),
-            Tex::GameSetText => || decode_png(include_bytes!("../../assets/gameset_text_atlas.png")),
-            Tex::NewGameText => || decode_png(include_bytes!("../../assets/newgame_text_atlas.png")),
-            Tex::ExitText => || decode_png(include_bytes!("../../assets/exit_text_atlas.png")),
-            Tex::SoundText => || decode_png(include_bytes!("../../assets/sound_text_atlas.png")),
-            Tex::DlgBatchText => || decode_png(include_bytes!("../../assets/forward_text_atlas.png")),
-            Tex::GameInfoText => || decode_png(include_bytes!("../../assets/gameinfo_text_atlas.png")),
+            Tex::DiffText => || Some(super::text::TextAtlasKind::Difficulty.rasterize()),
+            Tex::GameSetText => || Some(super::text::TextAtlasKind::GameSet.rasterize()),
+            Tex::NewGameText => || Some(super::text::TextAtlasKind::NewGame.rasterize()),
+            Tex::ExitText => || Some(super::text::TextAtlasKind::Exit.rasterize()),
+            Tex::SoundText => || Some(super::text::TextAtlasKind::Sound.rasterize()),
+            Tex::DlgBatchText => || Some(super::text::TextAtlasKind::DlgBatch.rasterize()),
+            Tex::GameInfoText => || Some(super::text::TextAtlasKind::GameInfo.rasterize()),
             Tex::BtnNormal => || decode_png(include_bytes!("../../assets/btn_normal.png")),
             Tex::BtnPressed => || decode_png(include_bytes!("../../assets/btn_pressed.png")),
             Tex::BtnGray => || decode_png(include_bytes!("../../assets/btn_gray.png")),
@@ -170,6 +173,38 @@ use std::io::Cursor;
                         self.out[di+2] = ((self.out[di+2] as u16 * ia + color[2] as u16 * a) / 255) as u8;
                     }
                     self.out[di+3] = 255;
+                }
+            }
+        }
+        fn blit_rgba(&mut self, rgba: &[u8], sw: u32, sh: u32,
+                     dx0: usize, dy0: usize, dw: usize, dh: usize) {
+            // 原始 RGBA 直贴（最近邻缩放 + alpha 混合），语义与 blit 相同但数据源为运行时光栅化缓冲。
+            if dw == 0 || dh == 0 || sw == 0 || sh == 0 { return; }
+            let (sw, sh) = (sw as usize, sh as usize);
+            for dy in 0..dh {
+                let y = dy0 + dy;
+                if y >= self.h { break; }
+                for dx in 0..dw {
+                    let x = dx0 + dx;
+                    if x >= self.w { break; }
+                    let sxp = dx * sw / dw;
+                    let syp = dy * sh / dh;
+                    if sxp >= sw || syp >= sh { continue; }
+                    let si = (syp * sw + sxp) * 4;
+                    if si + 3 >= rgba.len() { continue; }
+                    let a = rgba[si + 3] as u16;
+                    if a == 0 { continue; }
+                    let di = (y * self.w + x) * 4;
+                    if a == 255 {
+                        self.out[di] = rgba[si]; self.out[di+1] = rgba[si+1];
+                        self.out[di+2] = rgba[si+2]; self.out[di+3] = 255;
+                    } else {
+                        let ia = 255 - a;
+                        self.out[di] = ((self.out[di] as u16 * ia + rgba[si] as u16 * a) / 255) as u8;
+                        self.out[di+1] = ((self.out[di+1] as u16 * ia + rgba[si+1] as u16 * a) / 255) as u8;
+                        self.out[di+2] = ((self.out[di+2] as u16 * ia + rgba[si+2] as u16 * a) / 255) as u8;
+                        self.out[di+3] = 255;
+                    }
                 }
             }
         }

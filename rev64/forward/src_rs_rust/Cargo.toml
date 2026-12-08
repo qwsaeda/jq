@@ -12,6 +12,7 @@ opt-level = 3
 # ★ 离线 UI 渲染门禁（render_ui example）：png 为纯 Rust，桌面/Android 共用
 [dependencies]
 png = "0.17"
+ab_glyph = "0.2"
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"

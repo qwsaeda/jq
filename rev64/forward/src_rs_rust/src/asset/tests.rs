@@ -1132,23 +1132,41 @@ mod self_drawn_ui_removed_tests {
         assert!(!written, "复盘回放控制条应已删除（突变加回 → 渲染出像素）");
     }
 
-    /// ③ 字体字形 + ④ 7 段数字的**绘制入口已删**（mod.rs dlg_label/dlg_label_tex/text_rows/draw_number
-    ///   函数整体移除，编译期即强制）。静态检查 popups.rs 无自绘绘制调用、无自绘令牌回流：
-    ///   突变（加回任一行）→ FAIL。
+    /// ③ 文字渲染【已恢复】——但必须从**原版字体**运行时光栅化，禁止自烘焙 PNG 回流。
+    ///   （2026-12-07 用户"你自己画的UI全删除"因"字形无出处"前提删除文字；2026-12-08 用户
+    ///   "我要的是原版出处"实锤原版字体 data_029 在库 → 文字恢复且数据源=原版字体。）
+    ///   text_rows/dlg_label 必须存在（恢复），draw_number（7 段自绘）必须不存在（无原版出处），
+    ///   自绘令牌（REPLAY_STRIP_BG/INFO_BOX_BG）不得回流，atlas.rs 文字变体不得引用自烘焙 PNG。
     #[test]
-    fn no_self_drawn_draw_calls_or_tokens_in_popups() {
-        let src = include_str!("popups.rs");
-        let banned = ["text_rows(", "dlg_label(", "dlg_label_tex(", "draw_number(",
-                      "REPLAY_STRIP_BG", "INFO_BOX_BG", "draw_glow_border"];
-        for pat in banned {
-            assert!(!src.contains(pat),
-                "popups.rs 出现自绘绘制入口/自绘令牌 `{}`——按用户 2026-12-07 指令已删，不得回流", pat);
+    fn text_rendered_from_original_font_not_selfbaked() {
+        let popup_src = include_str!("popups.rs");
+        // 文字已恢复（原版字体光栅化图集）
+        assert!(popup_src.contains("text_rows("),
+            "text_rows 应已恢复（原版出处文字）——2026-12-08 用户指令");
+        assert!(popup_src.contains("dlg_label("),
+            "dlg_label 应已恢复（原版出处文字）——2026-12-08 用户指令");
+        // 7 段自绘数字无原版出处，不得回流
+        assert!(!popup_src.contains("draw_number("),
+            "draw_number（7 段自绘）无原版出处，不得回流");
+        // 自绘令牌不得回流
+        for pat in ["REPLAY_STRIP_BG", "INFO_BOX_BG", "draw_glow_border"] {
+            assert!(!popup_src.contains(pat),
+                "popups.rs 出现自绘令牌 `{}`——按用户 2026-12-07 指令已删，不得回流", pat);
         }
-        // mod.rs 中 4 个自绘函数本体也不得回流
+        // mod.rs：dlg_label/text_rows 定义已恢复；draw_number 不得回流
         let mod_src = include_str!("mod.rs");
-        for pat in ["fn dlg_label", "fn dlg_label_tex", "fn draw_number", "fn text_rows"] {
-            assert!(!mod_src.contains(pat),
-                "mod.rs 出现自绘函数定义 `{}`——已删，不得回流", pat);
+        assert!(mod_src.contains("fn dlg_label"), "dlg_label 定义应已恢复");
+        assert!(mod_src.contains("fn text_rows"), "text_rows 定义应已恢复");
+        assert!(!mod_src.contains("fn draw_number"), "draw_number 不得回流");
+        // atlas.rs：文字变体必须走运行时原版字体光栅化（TextAtlasKind），禁止自烘焙 PNG include_bytes!
+        let atlas_src = include_str!("atlas.rs");
+        assert!(atlas_src.contains("TextAtlasKind"), "文字变体应走运行时原版字体光栅化");
+        for png in ["difficulty_text_atlas.png", "gameset_text_atlas.png",
+                    "newgame_text_atlas.png", "exit_text_atlas.png",
+                    "sound_text_atlas.png", "forward_text_atlas.png",
+                    "gameinfo_text_atlas.png"] {
+            assert!(!atlas_src.contains(png),
+                "atlas.rs 引用自烘焙文字 PNG `{}`——数据源必须是原版字体，禁止回流", png);
         }
     }
 

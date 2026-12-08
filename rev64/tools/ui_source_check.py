@@ -118,32 +118,59 @@ if "## 4. 诚实边界" not in mx:
 if "icon_config.png" not in mx:
     fail("E: 诚实边界未登记 icon_config.png（已知缺失资源，不许静默删）")
 
-# ── F. 自绘 UI 元素不得回流（用户 2026-12-07 指令"你自己画的UI全删除"）────
-# 正向源码侧静态检查：自绘绘制入口（函数本体）与自绘令牌都不得回流。
+# ── F. 自绘 UI 元素不得回流 + 文字必须原版出处（用户 2026-12-08"我要的是原版出处"）──
+# 文字已【恢复】但数据源必须=原版字体（运行时光栅化），禁止自烘焙 PNG 回流；
+# 7 段自绘数字（无原版出处）与自绘令牌仍不得回流。
 POPUPS_RS = os.path.join(ROOT, "rev64/forward/src_rs_rust/src/asset/popups.rs")
 ASSET_MOD = os.path.join(ROOT, "rev64/forward/src_rs_rust/src/asset/mod.rs")
+ATLAS_RS = os.path.join(ROOT, "rev64/forward/src_rs_rust/src/asset/atlas.rs")
 if os.path.exists(POPUPS_RS):
     ps = open(POPUPS_RS, encoding="utf-8").read()
-    for pat in ("text_rows(", "dlg_label(", "dlg_label_tex(", "draw_number(",
-                "REPLAY_STRIP_BG", "INFO_BOX_BG"):
+    # 文字已恢复（原版字体光栅化）→ 必须存在
+    if "text_rows(" not in ps:
+        fail("F: popups.rs 缺 text_rows(——文字已按原版出处恢复，不得再删")
+    if "dlg_label(" not in ps:
+        fail("F: popups.rs 缺 dlg_label(——文字已按原版出处恢复，不得再删")
+    # 7 段自绘数字（无原版出处）+ 自绘令牌不得回流
+    for pat in ("draw_number(", "REPLAY_STRIP_BG", "INFO_BOX_BG"):
         if pat in ps:
-            fail(f"F: popups.rs 出现自绘绘制入口/令牌 `{pat}`（已按用户指令删除，不得回流）")
+            fail(f"F: popups.rs 出现自绘绘制入口/令牌 `{pat}`（无原版出处，不得回流）")
 if os.path.exists(ASSET_MOD):
     ms = open(ASSET_MOD, encoding="utf-8").read()
-    for pat in ("fn dlg_label", "fn dlg_label_tex", "fn draw_number", "fn text_rows"):
-        if pat in ms:
-            fail(f"F: mod.rs 出现自绘函数定义 `{pat}`（已按用户指令删除，不得回流）")
+    # 文字绘制函数定义已恢复（原版字体光栅化）
+    if "fn dlg_label" not in ms:
+        fail("F: mod.rs 缺 fn dlg_label——文字恢复函数定义不得再删")
+    if "fn text_rows" not in ms:
+        fail("F: mod.rs 缺 fn text_rows——文字恢复函数定义不得再删")
+    # 7 段自绘数字不得回流
+    if "fn draw_number" in ms:
+        fail("F: mod.rs 出现 fn draw_number（7 段自绘无原版出处，不得回流）")
     if "PANEL_BEIGE_MID" in ms and "popup_shell" in ms:
-        # popup_shell 内不得再引用米色渐变令牌（面板渐变已删）
         shell = ms.split("pub(crate) fn popup_shell")[1][:800] if "pub(crate) fn popup_shell" in ms else ""
         if "PANEL_BEIGE" in shell:
             fail("F: popup_shell 内出现 PANEL_BEIGE（弹窗面板米色渐变已删，不得回流）")
+if os.path.exists(ATLAS_RS):
+    asrc = open(ATLAS_RS, encoding="utf-8").read()
+    # 文字变体必须走运行时原版字体光栅化（TextAtlasKind），禁止自烘焙 PNG include_bytes!
+    if "TextAtlasKind" not in asrc:
+        fail("F: atlas.rs 文字变体未走运行时原版字体光栅化（TextAtlasKind 缺失）")
+    for png in ("difficulty_text_atlas.png", "gameset_text_atlas.png",
+                "newgame_text_atlas.png", "exit_text_atlas.png",
+                "sound_text_atlas.png", "forward_text_atlas.png",
+                "gameinfo_text_atlas.png"):
+        if png in asrc:
+            fail(f"F: atlas.rs 引用自烘焙文字 PNG `{png}`——数据源必须是原版字体，禁止回流")
 
-# ── G. 矩阵 §4 必须登记已删除的 4 类自绘元素（防"删了元素又删掉登记"）────
-for key, name in (("字体字形", "自绘字体字形"), ("7 段数字", "Info 7 段数字"),
+# ── G. 矩阵 §4 必须登记已删除的自绘元素（防"删了元素又删掉登记"）────
+# 字体字形已恢复为 S4（原版字体 data_029，见矩阵 §3 文字溯源）→ 不再属于"已删除"类；
+# 其余 3 类（7 段数字/复盘条/面板渐变）仍删除，必须登记。
+for key, name in (("7 段数字", "Info 7 段数字"),
                   ("复盘回放控制条", "复盘控制条"), ("面板米色渐变", "弹窗面板渐变")):
     if key not in mx:
         fail(f"G: 矩阵 §4 未登记已删除的自绘元素「{name}」（{key} 未出现，登记不得静默删）")
+# ★ 2026-12-08：字体字形已恢复为原版出处（data_029），矩阵必须登记该 S4 溯源
+if "data_029" not in mx:
+    fail("G: 矩阵未登记原版字体 data_029（字体字形恢复的出处链，缺失=出处断链）")
 
 # ── H. icon_config 弹窗图标：原版控件 rect 宽高全 0（引擎不渲染）─────────
 # ★ 2026-12-07 决定性溯源：datah/datax/datam 全部 44 处 <Window name="Icon"

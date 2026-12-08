@@ -12,11 +12,12 @@
 //!   **保留**：全部有原版出处（S3 位图 / S2 cfg）的皮肤——按钮 BtnNormal/BtnGray
 //!   （datah_207/209）、开关（btn.cfg）、滑轨（datah_241/242/244）、☰ 图标位图
 //!   （imen_icons_atlas）、☰/↩ 图标（imen_hamburger_atlas）。
-use crate::asset::{DrawTarget, Tex, blit_9slice, base_rect, popup_shell};
+use crate::asset::{DrawTarget, Tex, blit_9slice, base_rect, dlg_label, text_rows, popup_shell};
 use crate::render::coord::ViewTransform;
 // ★ 2026-12-07：EventCounter import 已删——popup_game/popup_stats 签名用全路径
 //   crate::evt::EventCounter（删除自绘数字/标签后不再需要此别名）。
 // ★ UI_DESIGN_SDD §2.3 ☰ 图标几何集中表（图标位图仍在，文字已删）
+use crate::ui::token::dlg_rows as DLG;
 use crate::ui::token::ingame_menu as INM;
 
 /// ★ UI_DESIGN_SDD §1.3 Toggle 组件原语（单一实现，P3 组件单一实现原则）。
@@ -28,6 +29,22 @@ pub(crate) fn draw_toggle<T: DrawTarget>(t: &mut T, vt: &ViewTransform,
     let (a, b, cw, ch) = base_rect(vt, x0, y0, x1 - x0, y1 - y0);
     let skin = if on { Tex::BtnNormal } else { Tex::BtnGray };
     blit_9slice(t, skin, a, b, cw, ch, 8, 16, 8, 16, [255, 255, 255, 255]);
+    // ★ 2026-12-08 用户"我要的是原版出处"：状态字「开/关」恢复，用原版字体 data_029 光栅化
+    //   （替代 2026-12-07 删除的自烘焙字形）。字串 = 原版 datah_012 text=（开/关）。
+    let label = if on { "开" } else { "关" };
+    if let Some((buf, bw, bh)) = super::text::render_string(label, 22, [255, 255, 255, 255]) {
+        let cx = (x0 + x1) * 0.5;
+        let cy = (y0 + y1) * 0.5;
+        let target_h = crate::ui::token::metrics::TOGGLE_TEXT_H;
+        let scale = target_h / bh as f32;
+        let dw = (bw as f32 * scale).max(1.0) as usize;
+        let dh = target_h.max(1.0) as usize;
+        // 文字中心 = 控件中心（与 dlg_label 同语义）
+        let (vx, vy) = vt.to_view(cx, cy);
+        let dx = (vx - dw as f32 * 0.5).max(0.0) as usize;
+        let dy = (vy - dh as f32 * 0.5).max(0.0) as usize;
+        t.blit_rgba(&buf, bw, bh, dx, dy, dw, dh);
+    }
 }
 
 /// ★ UI_DESIGN_SDD §1.3 Slider 组件原语（单一实现）。音量滑轨 = **原版真纹理**：
@@ -69,7 +86,18 @@ pub(crate) fn popup_gameset<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &V
                     blit_9slice(t, Tex::BtnNormal, a,b,cw,ch, 8,16,8,16, [255,255,255,255]);
                 }
             }
-            // ★ 2026-12-07：标题/标签/确定/取消文字（自烘焙字形）已删除——仅保留原版皮肤。
+            // ★ 2026-12-08 用户"我要的是原版出处"：文字恢复，图集已改【运行时原版字体光栅化】
+            //   （text::TextAtlasKind，替代自烘焙 PNG）。字形=原版字体 data_029，字串=原版 datah XML。
+            //   标题 + 4 冒号标签（和棋:/大本营:/吃地雷:/吃军旗:）；开/关状态字由 draw_toggle 画。
+            let mut rows = vec![(0usize, 360.0f32, 433.0f32, 200.0f32, 46.0f32)]; // 标题
+            for r in 0..4usize {
+                let y = 490.0 + r as f32 * 75.0;
+                rows.push((r + 1, 235.0, y + 23.0, 140.0, 46.0)); // 冒号标签（右缘对齐 290）
+            }
+            text_rows(t, Tex::GameSetText, &rows, vt, None);
+            // 确定/取消按钮文字（原版共用图集行 9=确定 / 10=取消）
+            dlg_label(t, DLG::OK_012.0, DLG::OK_012.1, DLG::OK_012.2, 255.0, 816.0, 30.0, vt);
+            dlg_label(t, DLG::CANCEL_012.0, DLG::CANCEL_012.1, DLG::CANCEL_012.2, 465.0, 816.0, 30.0, vt);
     }
 
     /// [Settings] 弹窗覆盖层（从 build_scene 提函数，保绘制顺序，ROUND_重构）。
@@ -77,8 +105,8 @@ pub(crate) fn popup_settings<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &
             let p = &crate::ui::SETTINGS_PANEL_ORIG;
             popup_shell(t, w, h, p.x as f32, p.y as f32, p.w as f32, p.h as f32, vt);
             // 5 控件：0=Sound 1=BtnSound 2=Volume 3=Ok 4=Cancel
-            // ★ 2026-12-07：标题/标签/确定/取消文字（自烘焙字形）已删除。
             //   toggle（原版 btn.cfg 皮肤）/ slider（原版 datah_241/242/244 纹理）保留。
+            // ★ 2026-12-08 文字恢复（运行时原版字体光栅化）：标题/标签/确定/取消。
             for (i, &(x0,y0,x1,y1)) in crate::ui::SETTINGS_BTNS_ORIG.iter().enumerate() {
                 match i {
                     0 => draw_toggle(t, vt, x0 as f32, y0 as f32, x1 as f32, y1 as f32, super::ui_sound_on()),
@@ -92,12 +120,21 @@ pub(crate) fn popup_settings<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &
                     _ => {}
                 }
             }
+            // 标签在左、控件在右（标签右缘 315 < 控件左缘 355），不重叠。
+            text_rows(t, Tex::SoundText, &[
+                (0usize, 382.0f32, 475.0f32, 220.0f32, 40.0f32), // 标题
+                (1, 245.0, 550.0, 150.0, 40.0), // 静音模式:
+                (2, 245.0, 625.0, 150.0, 40.0), // 按键声音:
+                (3, 212.0, 700.0, 140.0, 40.0),  // 音量:
+            ], vt, Some(40)); // 行距 40（sound 图集 4 行）
+            dlg_label(t, DLG::OK_001.0, DLG::OK_001.1, DLG::OK_001.2, 255.0, 780.0, 30.0, vt); // Ok 中心 (255,780)
+            dlg_label(t, DLG::CANCEL_001.0, DLG::CANCEL_001.1, DLG::CANCEL_001.2, 465.0, 780.0, 30.0, vt); // Cancel 中心 (465,780)
     }
 
     /// [IngameMenu] 弹窗覆盖层（从 build_scene 提函数，保绘制顺序，ROUND_重构）。
 pub(crate) fn popup_ingamemenu<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &ViewTransform) {
-            // ★ 2026-12-07 用户"你自己画的UI全删除"：
-            //   ① 深色面板底（t.dim 自绘）已移除；② 8 项菜单文字（自烘焙字形）已移除。
+            // ★ 2026-12-07 用户"你自己画的UI全删除"：深色面板底（t.dim 自绘）已移除。
+            // ★ 2026-12-08 文字恢复（运行时原版字体光栅化）：☰ 菜单 8 项文字。
             let _ = (w, h); // 面板底已删 → w/h 仅保留签名兼容（build_scene 调用不变）
             //   保留：8 个 ☰ 图标位图（imen_icons_atlas 原版）。
             if let Some(&(_, iw, ih)) = super::atlas::texture_rgba(Tex::ImenIcons) {
@@ -111,6 +148,16 @@ pub(crate) fn popup_ingamemenu<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt:
                     }
                 }
             }
+            // ★ 用户 2026-11-24：☰菜单 8 项文字用原版共用图集（运行时原版字体光栅化）。
+            //   每项字形宽高按原版实测（菜单项有长有短：重新开始151px / 悔棋75px …）。
+            for row in 0..2usize {
+                for (col, &cx) in INM::ICON_COLS_720.iter().enumerate() {
+                    let i = row * 4 + col;
+                    let cy = INM::TEXT_ROWS_720[row];
+                    let (atlas_row, wpx, hpx) = DLG::INGAME_MENU_8[i];
+                    dlg_label(t, atlas_row, wpx, hpx, cx, cy, 30.4, vt);
+                }
+            }
     }
 
     /// [NewGame] 弹窗覆盖层（从 build_scene 提函数，保绘制顺序，ROUND_重构）。
@@ -121,18 +168,36 @@ pub(crate) fn popup_newgame<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &V
                 if i == 1 { blit_9slice(t, Tex::BtnGray, a,b,cw,ch, 8,16,8,16, [255,255,255,255]); }
                 else { blit_9slice(t, Tex::BtnNormal, a,b,cw,ch, 8,16,8,16, [255,255,255,255]); }
             }
-            // ★ 2026-12-07：标题/玩法标签/确定/取消文字（自烘焙字形）已删除。
+            // ★ 2026-12-08 文字恢复（运行时原版字体光栅化）：标题/玩法标签/值/确定/取消。
+            let rows = [(0usize, 360.0f32, 508.0f32, 200.0f32, 46.0f32),
+                        (1, 230.0, 563.0, 130.0, 46.0), (2, 230.0, 638.0, 130.0, 46.0),
+                        (3, 455.0, 580.0, 200.0, 46.0), (4, 455.0, 655.0, 200.0, 46.0),
+                        (6, -9999.0, -9999.0, 1.0, 1.0)]; // 哑行（行距已不依赖它，保留兼容）
+            text_rows(t, Tex::NewGameText, &rows, vt, None);
+            // 确定/取消按钮文字（原版共用图集行 9=确定 / 10=取消）
+            dlg_label(t, DLG::OK_012.0, DLG::OK_012.1, DLG::OK_012.2, 255.0, 741.0, 30.0, vt);
+            dlg_label(t, DLG::CANCEL_012.0, DLG::CANCEL_012.1, DLG::CANCEL_012.2, 465.0, 741.0, 30.0, vt);
     }
 
     /// [Difficulty] 弹窗覆盖层（从 build_scene 提函数，保绘制顺序，ROUND_重构）。
 pub(crate) fn popup_difficulty<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &ViewTransform) {
             let p = crate::ui::DIFFICULTY_PANEL;
             popup_shell(t, w, h, p.x as f32, p.y as f32, p.w as f32, p.h as f32, vt);
-            // ★ 2026-12-07：区域标签/布局/翻棋文字（自烘焙字形）已删除。
+            // ★ 2026-12-08 文字恢复（运行时原版字体光栅化）：区域标签/布局/翻棋。
             //   保留：8 个难度按钮皮肤（datah_207 原版蓝渐变 9patch）。
             for &(x0,y0,x1,y1) in crate::ui::DIFF_BTNS_ORIG.iter() {
                 let (dx, dy, dw, dh) = base_rect(vt, x0 as f32, y0 as f32, (x1-x0) as f32, (y1-y0) as f32);
                 blit_9slice(t, Tex::BtnNormal, dx, dy, dw, dh, 8, 16, 8, 16, [255,255,255,255]);
+            }
+            let mut rows: Vec<(usize, f32, f32, f32, f32)> = (0..4usize)
+                .map(|r| (r, 225.0, 527.0 + r as f32 * 75.0, 120.0, 46.0)).collect();
+            rows.push((5, -9999.0, -9999.0, 1.0, 1.0)); // 哑行（行距已不依赖它，保留兼容）
+            text_rows(t, Tex::DiffText, &rows, vt, None);
+            for r in 0..4usize {
+                let cy = 527.0 + r as f32 * 75.0;
+                // 正向文字图集行 12=布局(原版282) / 11=翻棋(原版118)，字形宽高原版实测
+                dlg_label(t, DLG::LAYOUT.0, DLG::LAYOUT.1, DLG::LAYOUT.2, 350.0, cy, 30.0, vt); // 布局
+                dlg_label(t, DLG::FLIP.0, DLG::FLIP.1, DLG::FLIP.2, 495.0, cy, 30.0, vt); // 翻棋
             }
     }
 
@@ -147,7 +212,12 @@ pub(crate) fn popup_exitconfirm<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt
                 let (rx,ry,rw,rh) = base_rect(vt, rect.x as f32, rect.y as f32, rect.w as f32, rect.h as f32);
                 blit_9slice(t, *skin, rx,ry,rw,rh, 8,16,8,16, [255,255,255,255]);
             }
-            // ★ 2026-12-07：问句/确定/取消文字（自烘焙字形）已删除。
+            // ★ 2026-12-08 文字恢复（运行时原版字体光栅化）：问句/确定/取消。
+            let rows = [(0usize, 360.0f32, 593.0f32, 320.0f32, 46.0f32),
+                        (4, -9999.0, -9999.0, 1.0, 1.0)];
+            text_rows(t, Tex::ExitText, &rows, vt, None);
+            dlg_label(t, DLG::OK_001.0, DLG::OK_001.1, DLG::OK_001.2, 255.0, 688.0, 30.0, vt); // 确定（原版）
+            dlg_label(t, DLG::CANCEL_001.0, DLG::CANCEL_001.1, DLG::CANCEL_001.2, 465.0, 688.0, 30.0, vt); // 取消（原版）
     }
 
     /// [Game] 对局 UI（☰/↩ 图标 + stats 角标，从 build_scene 提函数，保序）。
@@ -179,19 +249,50 @@ pub(crate) fn popup_replay<T: DrawTarget>(t: &mut T, vt: &ViewTransform,
 
     /// [Stats] 战况统计弹窗（从 build_scene 提函数，保序）。
 pub(crate) fn popup_stats<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &ViewTransform,
-                                 _stats: Option<&crate::evt::EventCounter>) {
+                                 stats: Option<&crate::evt::EventCounter>) {
             let px = 150.0f32; let py = 450.0f32;
             popup_shell(t, w, h, px, py, 420.0, 380.0, vt);
-            // ★ 2026-12-07 用户"你自己画的UI全删除"：
-            //   ① Info 数值框背景（t.fill 半透明深色自绘）已移除；
-            //   ② Info 7 段数字（draw_number 自绘，原版为系统字体 TransTextBox）已移除；
-            //   ③ 4 数据标签/标题/3 按钮文字（自烘焙字形）已移除。
-            //   保留：3 个按钮皮肤（datah_207 原版蓝渐变 9patch）。
-            //   ★ _stats 不再读取（数值已删）；参数保留签名稳定，下划线前缀=有意不用。
+            // ★ 2026-12-07 用户"你自己画的UI全删除"：Info 数值框背景（t.fill 半透明深色自绘）
+            //   无原版出处，已移除且不再恢复。仅保留原版皮肤（3 按钮 9patch）+ 原版字体文字。
+            // ★ 2026-12-08 用户"我要的是原版出处"：文字恢复，图集=运行时原版字体光栅化。
+            //   数值（蓝方/红方/步数/回合）用原版字体 data_029 光栅化（替代旧 7 段自绘 draw_number）。
+            if let Some(st) = stats {
+                let blue = st.by_code[crate::state::Ev::Move as usize]
+                    + st.by_code[crate::state::Ev::Eat as usize];
+                let red = st.by_code[crate::state::Ev::Bomb as usize]
+                    + st.by_code[crate::state::Ev::Dead as usize];
+                let flips = st.by_code[crate::state::Ev::Flip as usize];
+                // 数值移到标签右侧（标签 cx=300，数值 x=410）
+                for (v, y720) in [(blue, 560.0f32), (red, 620.0), (st.total, 680.0), (flips, 718.0)] {
+                    if let Some((buf, bw, bh)) = super::text::render_string(&v.to_string(), 30, [255,255,255,255]) {
+                        let (dx, dy, dw, dh) = base_rect(vt, px + 260.0, py + (y720 - 450.0) - 14.0, 90.0, 28.0);
+                        // 等比缩放至目标高（数字宽按比例）
+                        let scale = dh as f32 / bh as f32;
+                        let dw_eff = (bw as f32 * scale) as usize;
+                        t.blit_rgba(&buf, bw, bh, dx + (dw - dw_eff) / 2, dy, dw_eff, dh);
+                    }
+                }
+            }
+            // 3 按钮（原版真值局部 rect + 偏移）
             for (bx0, by0, bx1, by1) in [(25.0f32,295.0f32,135.0f32,355.0f32),
                                           (155.0,295.0,265.0,355.0),
                                           (285.0,295.0,395.0,355.0)] {
                 let (a,b,cw,ch) = base_rect(vt, px+bx0, py+by0, bx1-bx0, by1-by0);
                 blit_9slice(t, Tex::BtnNormal, a,b,cw,ch, 8,16,8,16, [255,255,255,255]);
             }
+            // ★ 4 数据标签（蓝方/红方/步数/回合）原版为运行时文本框，字串=原版 datah XML text=；
+            //   行距现走常量 46（烘焙真值，图集 368/8=46）；哑行保留兼容但行距已不依赖它。
+            let rows = [
+                (1usize, 300.0f32, 560.0f32, 150.0f32, 46.0f32), // 蓝方
+                (2, 300.0, 620.0, 150.0, 46.0), // 红方
+                (3, 300.0, 680.0, 150.0, 46.0), // 步数
+                (4, 300.0, 718.0, 150.0, 46.0), // 回合（上移避免与底部按钮重叠）
+                (7, -9999.0, -9999.0, 1.0, 1.0), // 哑行（行距已不依赖它，保留兼容）
+            ];
+            text_rows(t, Tex::GameInfoText, &rows, vt, None);
+            // 原版字：标题'对局信息'(新行24) + 3按钮 复盘(25)/删除(26)/返回(27)
+            dlg_label(t, DLG::STATS_TITLE.0, DLG::STATS_TITLE.1, DLG::STATS_TITLE.2, 360.0, 473.0, 30.0, vt);
+            dlg_label(t, DLG::REPLAY.0, DLG::REPLAY.1, DLG::REPLAY.2, 230.0, 775.0, 30.0, vt);
+            dlg_label(t, DLG::DELETE.0, DLG::DELETE.1, DLG::DELETE.2, 360.0, 775.0, 30.0, vt);
+            dlg_label(t, DLG::BACK.0, DLG::BACK.1, DLG::BACK.2, 490.0, 775.0, 30.0, vt);
     }

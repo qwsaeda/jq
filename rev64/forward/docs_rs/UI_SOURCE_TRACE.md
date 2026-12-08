@@ -8,7 +8,7 @@
 > - **S1 原版 XML 布局**：`datah_XXX.bin`（GBK 解码全文，控件 rect/text/style 逐条）——布局/控件/文字的一手真值。
 > - **S2 原版皮肤配置**：`datah_XXX.bin` 切片定义（`image,left,top,right,bottom` 9patch 内边距）+ `datam_088` StyleSet（style→image 映射）。
 > - **S3 原版位图**：`datah_/datax_/datam_` PNG（SPAK 解包，字节级原版资源）。
-> - **S4 原版文字图集**：`forward_text_atlas/gameset_text_atlas/sound_text_atlas/...`（从原版字体烘焙，行号对应原版图集行）。
+> - **S4 原版文字/字体**：原版字体 `data_029`（=data_font_all.ttf，字节级一致实锤，2026-12-08）+ 原版 datah XML `text=` 字串；运行时用 ab_glyph 从原版字体光栅化文字（替代自烘焙图集，零自造中间产物）。
 > - **S5 正向自绘**：无原版位图可引，按 S1/S2 几何+语义自行绘制（**必须标诚实边界**）。
 >
 > 证明类别：
@@ -44,12 +44,12 @@
 | 按钮（蓝渐变） | **btn.cfg** = `datah_205`（`btn.png,8,29,16,30`）；纹理 **datah_207**（24×64 蓝渐变圆角 9patch）；StyleSet `Button→btn.cfg` | P3（24×64 ≥ 29+30）+ P2（蓝 (69,161,230)） |
 | 按钮按下态 | **btn1.cfg** = `datah_206`（`btn1.png,8,31,16,32`）；纹理 **datah_208**（24×64） | P3 |
 | 灰按钮 | 纹理 **datah_209**（24×64 灰） | P3 + P2 |
-| 开关状态字"开/关" | ~~gameset 图集行 5/6~~ **★ 2026-12-07 已删除**（自烘焙字形无出处，用户"你自己画的UI全删除"）；开关皮肤（btn.cfg 原版蓝/灰）**保留** | P4（`settings_toggle_skin_reflects_state` 只锁皮肤） |
+| 开关状态字"开/关" | **★ 2026-12-08 已恢复**：字形 = 原版字体 `data_029`（运行时光栅化）+ 字串 = 原版 datah_012 `text=`（开/关）；开关皮肤（btn.cfg 原版蓝/灰）**保留** | P4（`text_rendered_from_original_font_not_selfbaked`）+ P2（开关蓝/灰皮肤） |
 | 音量滑轨 | **slider.cfg** = `datah_240`（`slider_shaft.png,16,0,32,48`）+ `datah_243`（`slider_thumb.png,0,0,48,48`）；纹理 **datah_241**(蓝胶囊)/**datah_242**(灰胶囊)/**datah_244**(白圆)（**S3**，2026-12-07 溯源接入） | P3（48×48 拉伸区 0 垂直不切）+ P4（slider 判据查原版纹理像素 (91,196,244)/(205,205,205)） |
 | 小按钮 sbtn | **sbtn.cfg** = `datah_228`（`sbtn.png,8,19,16,20`）+ `datah_229/233`（sbtn1/sbtn2） | P3 |
 | ☰ 菜单 8 图标 | 原版 `imen_icons_atlas.png`（datax 图标组，S3）；图标文字 = 原版图集行 13-20（S4） | P4（ingame_menu 几何自洽判据） |
-| 对局信息数值框 | Info TransTextBox（datah_050 rect 30,75,390,285）——**★ 2026-12-07 数值 7 段自绘已删除**（原版系统字体不可得，自绘无出处，用户"你自己画的UI全删除"）；3 按钮皮肤（datah_207）**保留** | P1（布局 rect）+ P4（`no_self_drawn_draw_calls_or_tokens_in_popups` 静态锁无回流） |
-| 弹窗标题/标签文字 | ~~原版图集行（S4）+ datah XML text=~~ **★ 2026-12-07 全部文字绘制已删除**（自烘焙字形无原版位图出处；仅 datah XML 文本内容有出处，字形无出处 → 按指令不画） | P4（`no_self_drawn_draw_calls_or_tokens_in_popups` 禁 text_rows/dlg_label 调用回流） |
+| 对局信息数值框 | Info TransTextBox（datah_050 rect 30,75,390,285）；**★ 2026-12-08 数值用原版字体 data_029 光栅化**（替代 7 段自绘，有原版出处）；3 按钮皮肤（datah_207）**保留** | P1（布局 rect）+ P4（`text_rendered_from_original_font_not_selfbaked` 禁自烘焙回流） |
+| 弹窗标题/标签文字 | **★ 2026-12-08 已恢复**：字形 = 原版字体 `data_029`（运行时 ab_glyph 光栅化，S4）+ 字串 = 原版 datah XML `text=`（S1）；**替代自烘焙图集**（零自造中间产物） | P4（`text_rendered_from_original_font_not_selfbaked` 禁自烘焙 PNG 回流 + text 单测中文光栅化） |
 | 对话框 9patch | **popup.cfg** = `data_114`（`popup.png,8,8,16,16`，datah_006/041 用） | P3 |
 
 ## 3. 溯源落地记录（本轮新增出处）
@@ -61,13 +61,15 @@
 | 开关按钮 | BtnColor2 绿块 + 恒"开"（**无出处+不反映状态**） | **btn.cfg(datah_205)+纹理(datah_207) 蓝渐变 + 按 cfg 状态开/关**；判据 `gameset_toggle_reflects_cfg_state`（突变恒开→FAIL） |
 | 按钮文字行号 | 各弹窗裸写 9/10/3/4/24…（**散落魔数**） | **dlg_rows 集中表**（ui/token.rs，行号=原版图集行）+ 判据 `dlg_rows_centralized_values`/`popups_no_literal_dlg_row`（突变改值→FAIL） |
 | ☰ 图标几何 | 函数内魔数 | **ingame_menu 集中表**（ui/token.rs）+ 判据 `ingame_menu_icon_geometry_self_consistent` |
+| **字体字形（全部 UI 文字）** | ~~自烘焙图集（字形无出处，2026-12-07 删除）~~ | **★ 2026-12-08 决定性溯源**：原版字体**一直在库**——`data_font_all.ttf`(1,578,092B) = SPAK 资源 **data_029**（TrueType 魔数 + manifest 登记），`data_font_mb.ttf`=`data_030`/`data_font_sb.ttf`=`data_031`，均**逐字节一致**（cmp 实锤）。**文字已恢复**：运行时 ab_glyph 从原版字体 data_029 光栅化（`asset::text`，替代自烘焙 PNG），字串 = 原版 datah XML `text=`。判据 `text_rendered_from_original_font_not_selfbaked`（禁自烘焙 PNG 回流 + 文字函数必须存在，突变→FAIL 实测） |
 
 ## 4. 诚实边界（无出处自绘元素）—— ★ 2026-12-07 用户"你自己画的UI全删除"已全部移除
 
-> 用户指令原文：**"你自己画的UI全删除"**。以下 4 类元素（+1 类）此前为**无原版出处的自绘**
-> （S5），按指令**全部从渲染器删除**。删除后 UI 仅保留**有原版出处**的位图皮肤
-> （按钮 datah_207/209、开关 btn.cfg、滑轨 datah_241/242/244、☰ 图标 imen_icons、☰/↩ 图标）。
-> 防回流由 `asset::tests::self_drawn_ui_removed_tests`（4 判据）+ 编译期强制（函数本体已删）承担。
+> 用户指令原文：**"你自己画的UI全删除"**（2026-12-07）+ **"我要的是原版出处"**（2026-12-08）。
+> 2026-12-07 曾把 5 类无出处自绘（S5）全部删除；**2026-12-08 实锤原版字体 data_029 在库**（字节级一致），
+> **字体字形/开关状态字已恢复**（数据源=原版字体，见 §4.2/§2），其余无出处自绘（7 段数字/复盘条/
+> 面板渐变/☰ 面板底）**仍删除**。防回流由 `asset::tests`（`text_rendered_from_original_font_not_selfbaked` 等）
+> + 编译期强制（draw_number 函数本体已删）承担。
 
 ### 4.1 `icon_config.png`（弹窗左上角小图标）—— ★ 已溯源：原版控件 0×0 不渲染
 - 出处：datah_001/012/038/062/050 等 XML 均 `image="icon_config.png"`（S1 引用存在）。
@@ -78,17 +80,22 @@
 - 机读证明：`ui_source_check.py` **Check H**（遍历全部引用，断言 Icon rect 宽=高=0；突变某处非 0 → FAIL）。
 - 诚实边界：`icon_config.png` 独立文件仍不在 spak_res（但**无影响**——0×0 控件即使有资源也不渲染）。
 
-### 4.2 字体字形（全部 UI 文字）—— ★ 已删除
-- 原出处状态：字形为**自烘焙图集**（data_font_all.ttf 非 APK 内资源），仅 datah XML 文本**内容**有出处，**字形无原版位图出处**。
-- **删除内容**：`dlg_label` / `dlg_label_tex` / `text_rows` 三个绘制函数**整体移除**（mod.rs）；popups.rs 全部文字调用清零。
-- **影响**：弹窗标题/标签/确定·取消按钮文字/☰ 8 项菜单文字/开关"开/关"状态字全部不再绘制。
-- 防回流判据：`no_self_drawn_draw_calls_or_tokens_in_popups`（静态禁 text_rows/dlg_label 调用与函数定义回流）。
-- 突变验证：加回任一文字绘制调用 → **FAIL**（实测）。
+### 4.2 字体字形（全部 UI 文字）—— ★ 2026-12-08 已恢复（原版出处实锤）
+- **★ 2026-12-08 决定性溯源**：原版字体**一直在库**——`data_font_all.ttf`(1,578,092B) = SPAK 资源 `data_029`
+  （TrueType 魔数 + manifest 登记），`data_font_mb.ttf`=`data_030`、`data_font_sb.ttf`=`data_031`，均**逐字节一致**
+  （cmp 实锤）。2026-12-07"字形无出处→删除文字"的**前提是错的**：不是字体缺失，是没找到。
+- **恢复内容**：`dlg_label` / `text_rows` 绘制函数**恢复**（mod.rs）；popups.rs 全部文字调用恢复；
+  数据源 = **运行时从原版字体 data_029 光栅化**（`asset::text`，ab_glyph，替代自烘焙 PNG，零自造中间产物）。
+- **出处链**：字形 = 原版字体 data_029（字节级一致）；字串 = 原版 datah XML `text=`（GBK，S1）。
+- **未恢复**：`draw_number`（7 段自绘）无原版出处，**仍删除**。
+- 防回流判据：`text_rendered_from_original_font_not_selfbaked`（禁自烘焙 PNG 回流 + 文字函数必须存在）。
+- 突变验证：删文字调用 → **FAIL**；引用自烘焙 PNG → **FAIL**（实测）。
 
-### 4.3 对局信息 Info 数值（7 段数字）—— ★ 已删除
-- 原出处状态：datah_050 `Info` TransTextBox（运行时系统字体渲染），Rust 侧无字体渲染能力 → 7 段数字自绘。
-- **删除内容**：`draw_number` 函数 + `SEG_DIGITS` 段位表**整体移除**；popup_stats 的 Info 数值框背景块（INFO_BOX_BG 半透明深色自绘）一并删除。
-- 防回流判据：`no_self_drawn_draw_calls_or_tokens_in_popups`（禁 draw_number 调用/定义、INFO_BOX_BG 令牌回流）。
+### 4.3 对局信息 Info 数值 —— ★ 2026-12-08 数值已用原版字体恢复
+- 原出处状态：datah_050 `Info` TransTextBox（运行时系统字体渲染），7 段数字自绘无原版出处。
+- **★ 2026-12-08**：数值（蓝方/红方/步数/回合）改用**原版字体 data_029 光栅化**渲染（`render_string`→`blit_rgba`），
+  有原版出处；`draw_number`（7 段自绘）**仍删除**；Info 数值框背景块（INFO_BOX_BG 半透明深色自绘）**仍删除**（无原版出处）。
+- 防回流判据：`text_rendered_from_original_font_not_selfbaked`（禁 draw_number/INFO_BOX_BG 回流）。
 
 ### 4.4 复盘回放控制条 —— ★ 已删除
 - 原出处状态：无对应 datah XML 独立弹窗（回放条为对局态内置控件，纯自绘）。
@@ -131,7 +138,7 @@
 | `ingamemenu_keeps_original_icon_bitmaps` | ★ 防**过度**删除：☰ 原版图标位图必须在 | 删图标位图→FAIL |
 | `popup_shell_draws_no_beige_panel` | ★ 防回流：弹窗面板米色渐变已删 | 加回渐变→FAIL（实测命中 (207,180,132)） |
 | `popup_replay_draws_nothing` | ★ 防回流：复盘控制条已删（渲染零像素） | 加回控制条→FAIL（实测） |
-| `no_self_drawn_draw_calls_or_tokens_in_popups` | ★ 防回流：禁 text_rows/dlg_label/draw_number/自绘令牌回流 | 加回令牌/调用→FAIL（实测） |
+| `text_rendered_from_original_font_not_selfbaked` | ★ 防回流：文字已恢复但数据源必须=原版字体 data_029（禁自烘焙 PNG 回流）；draw_number（7 段）/自绘令牌仍禁 | 删文字调用/引用自烘焙 PNG→FAIL（实测） |
 | `ingamemenu_has_no_self_drawn_overlay` | ★ 防回流：☰ 自绘半透明黑面板底已删（GPU 路径） | 加回 t.dim→FAIL |
 
 **★ 2026-12-07 因元素删除而移除的判据**（判据不空转，元素没了判据即删）：

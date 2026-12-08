@@ -793,6 +793,7 @@ jq.setentry/OnEvent soundset 触发），渲染精确但非 ☰ 常规可达，�
 **删除后 UI 效果**：弹窗无背景（透明，叠在棋盘上）、无文字（标题/标签/按钮文字/☰ 菜单文字全不画）、对局信息无数值、复盘无控制条。仅剩**原版位图皮肤**（按钮/开关/滑轨/图标）。
 
 **判据**：新增 `asset::tests::self_drawn_ui_removed_tests` 4 条防回流判据（`popup_shell_draws_no_beige_panel` 像素断言 / `popup_replay_draws_nothing` 渲染零像素 / `no_self_drawn_draw_calls_or_tokens_in_popups` 静态禁入口 / `ingamemenu_keeps_original_icon_bitmaps` 防过度删除）+ 改写 `ingamemenu_has_no_self_drawn_overlay`（原 `dim_is_black_alpha_overlay` 反相断言）。**突变验证**：加回米色渐变→FAIL（命中 (207,180,132) 于 (135,482)）/ 加回控制条→FAIL / 加回 REPLAY_STRIP_BG 令牌→FAIL。
+**★ 2026-12-08 修正**：`no_self_drawn_draw_calls_or_tokens_in_popups` 已更名 `text_rendered_from_original_font_not_selfbaked`——文字已按原版出处恢复（原版字体 data_029 实锤在库），判据反转：文字函数必须**存在**、禁自烘焙 PNG 回流、draw_number（7 段）/自绘令牌仍禁。
 
 **判据移除**（元素没了，判据不空转）：`popup_newgame_row_tests::newgame_text_rows_have_distinct_and_owned_glyphs`、`popup_design_tokens_tests::popups_no_literal_dlg_row`（无调用点后恒真=空转）。
 

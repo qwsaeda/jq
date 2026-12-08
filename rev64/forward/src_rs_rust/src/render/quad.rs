@@ -59,6 +59,13 @@ impl asset::DrawTarget for QuadTarget {
                    color[2] as f32/255.0, color[3] as f32/255.0],
         });
     }
+    fn blit_rgba(&mut self, _rgba: &[u8], _sw: u32, _sh: u32,
+                 _dx0: usize, _dy0: usize, _dw: usize, _dh: usize) {
+        // ★ 诚实边界：GPU 显示列表只有 Tex 枚举纹理通道，无动态 RGBA 缓冲通道。
+        //   运行时字光栅化（原版字体 data_029）只走 CPU 合成路径（MuMu 当前验证路径，
+        //   GPU 直出屏未验证——WGPU_RENDER_DESIGN）。GPU 暂不绘制动态文字，明确标注不静默。
+        //   若将来 GPU 直出屏成为验证路径，须补动态纹理上传（bind_groups 动态通道）。
+    }
     fn dim(&mut self, dx0: usize, dy0: usize, dw: usize, dh: usize, num: u32, den: u32) {
         // CPU 行为 = RGB × num/den；等价 GPU 黑半透明覆盖 alpha = 1-num/den
         let alpha = 1.0 - (num as f32 / den.max(1) as f32);
