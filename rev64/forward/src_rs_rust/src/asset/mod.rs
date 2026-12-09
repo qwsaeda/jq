@@ -220,6 +220,24 @@ mod imp {
         }
     }
 
+    /// ★ 2026-12-09 终局覆盖层居中文字（原版字体 data_029 运行时光栅化）：
+    ///   白字 + 黑描边（+2,+2），在彩色色带上可读。`size` = 字号（像素高，720 基准）。
+    ///   等比缩放到色带高 ~55%，水平/垂直居中。
+    fn draw_centered_text<T: DrawTarget>(t: &mut T, s: &str, x: usize, y: usize,
+                                         w: usize, h: usize, size: usize) {
+        let Some((buf, bw, bh)) = super::text::render_string(s, size as u32, [255, 255, 255, 255]) else { return };
+        let dh = ((h as f32 * 0.55) as usize).max(1);
+        let scale = dh as f32 / bh.max(1) as f32;
+        let dw = ((bw as f32 * scale) as usize).max(1);
+        let dx = x + w.saturating_sub(dw) / 2;
+        let dy = y + h.saturating_sub(dh) / 2;
+        // 黑描边（先画偏移黑字形，同尺寸对齐）
+        if let Some((sbuf, sbw, sbh)) = super::text::render_string(s, size as u32, [0, 0, 0, 255]) {
+            t.blit_rgba(&sbuf, sbw, sbh, dx + 2, dy + 2, dw, dh);
+        }
+        t.blit_rgba(&buf, bw, bh, dx, dy, dw, dh);
+    }
+
 
     /// 主菜单画面：★ 完全正向自主设计（2026-11-23 用户定案）——不依赖来源存疑的 orig_*.png，
     ///   改用【从原始 APK 现场解包字节验证过的原版资源】组装：
@@ -637,15 +655,22 @@ pub(crate) fn popup_shell<T: DrawTarget>(t: &mut T, w: usize, h: usize,
         // 终局覆盖（rs_draw_overlay 真值）
         if let Some(st) = board {
             if st.stage == crate::state::Stage::Over {
-                let c = match st.winner {
-                    crate::state::Winner::Blue => [38,89,217,230],
-                    crate::state::Winner::Red => [217,51,51,230],
-                    _ => [140,140,140,230],
+                // ★ 2026-12-09 用户"UI有问题"（截图）：终局只画纯色块、**无任何文字** →
+                //   玩家看不懂结果，观感"弹窗不可玩了"。色带 rect 仍是原值（红/蓝/灰胜方色
+                //   + 绿色"再来一局"按钮区，触摸区 y992-1152 与之对齐），补原版字体文字。
+                let (txt, c) = match st.winner {
+                    crate::state::Winner::Blue => ("蓝方胜", [38, 89, 217, 230]),
+                    crate::state::Winner::Red => ("红方胜", [217, 51, 51, 230]),
+                    _ => ("和棋", [140, 140, 140, 230]),
                 };
-                t.fill((w as f32*0.20) as usize, (h as f32*0.42) as usize,
-                       (w as f32*0.60) as usize, (h as f32*0.16) as usize, c);
-                t.fill((w as f32*0.35) as usize, (h as f32*0.62) as usize,
-                       (w as f32*0.30) as usize, (h as f32*0.10) as usize, [51,191,77,230]);
+                let rx = (w as f32 * 0.20) as usize; let ry = (h as f32 * 0.42) as usize;
+                let rw = (w as f32 * 0.60) as usize; let rh = (h as f32 * 0.16) as usize;
+                t.fill(rx, ry, rw, rh, c);
+                draw_centered_text(t, txt, rx, ry, rw, rh, 64);
+                let gx = (w as f32 * 0.35) as usize; let gy = (h as f32 * 0.62) as usize;
+                let gw = (w as f32 * 0.30) as usize; let gh = (h as f32 * 0.10) as usize;
+                t.fill(gx, gy, gw, gh, [51, 191, 77, 230]);
+                draw_centered_text(t, "再来一局", gx, gy, gw, gh, 44);
             }
         }
         // 退出确认 datah_025
