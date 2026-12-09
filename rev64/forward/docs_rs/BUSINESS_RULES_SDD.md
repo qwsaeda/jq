@@ -72,7 +72,7 @@
 | B1 | 炸弹不第一行 | 明「炸弹不能放在第一行」 | `rules::validate_layout` | `layout_restrictions_follow_original_text`（炸弹第一行→拒） | ✓ |
 | B2 | 地雷最后两行 | 明「地雷只能放在最后两行」 | `validate_layout` | `layout_restrictions_follow_original_text`（地雷出后两行→LEI_ERROR） | ✓ |
 | B3 | 军旗大本营 | 明「军旗只能放在大本营」 | `validate_layout` | `layout_restrictions_follow_original_text`（军旗出大本营→QI_ERROR） | ✓ |
-| C1 | 25枚摆自己范围 | 明「25枚摆自己范围内兵站/大本营」 | `validate_layout` | `layout_restrictions_follow_original_text` / `state::random_flip_layout_legal` | ✓ |
+| C1 | 25枚摆自己范围 | 明「25枚摆自己范围内兵站/大本营」 | `validate_layout` | `layout_restrictions_follow_original_text` / `state::random_flip_layout_legal` / `layout_has_standard_25_piece_set_in_own_half` | ✓ |
 | C2 | 杀光可动子胜 | 明/暗「杀光所有能移动的棋子胜」 | `side_stalemated` → `on_stalemate` | `rprobe::g4_kill_all_stalemate` / `rprobe::c4_stalemate_mine_included` / `rprobe::c4b_stalemate_only_flag` / `stalemate_no_moves` | ✓ |
 | C3 | 明棋扛旗胜（任何子） | 明「任何棋子都能扛军旗」「扛走军旗胜」 | `try_move` dr==FLAG cfg3 | `rprobe::b4_normal_vs_flag` / `flag_capture_win` | ✓ |
 | D1 | 吃子序 | 明/暗「司令>…>工兵」 | `rank_of` 比较 | `settle_eat` / `non_engineer_slide_capture` / `state::is_capture_classification` | ✓ |

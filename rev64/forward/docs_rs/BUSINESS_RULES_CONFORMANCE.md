@@ -14,7 +14,7 @@
 | B1 | 炸弹不第一行 | layout_restrictions_follow_original_text=ok | ✅ |
 | B2 | 地雷最后两行 | layout_restrictions_follow_original_text=ok | ✅ |
 | B3 | 军旗大本营 | layout_restrictions_follow_original_text=ok | ✅ |
-| C1 | 25枚摆自己范围 | layout_restrictions_follow_original_text=ok state::random_flip_layout_legal=ok | ✅ |
+| C1 | 25枚摆自己范围 | layout_restrictions_follow_original_text=ok state::random_flip_layout_legal=ok layout_has_standard_25_piece_set_in_own_half=ok | ✅ |
 | C2 | 杀光可动子胜 | rprobe::g4_kill_all_stalemate=ok rprobe::c4_stalemate_mine_included=ok rprobe::c4b_stalemate_only_flag=ok stalemate_no_moves=ok | ✅ |
 | C3 | 明棋扛旗胜（任何子） | rprobe::b4_normal_vs_flag=ok flag_capture_win=ok | ✅ |
 | D1 | 吃子序 | settle_eat=ok non_engineer_slide_capture=ok state::is_capture_classification=ok | ✅ |

@@ -195,3 +195,48 @@
             "首翻定色：AI=翻出子色反色（突变固定红→FAIL）");
         assert!(s.cells[target].revealed);
     }
+
+    /// ★ 2026-12-09 绑定原文：「将 25 枚棋子摆放在自己范围内的兵站和大本营中」（rulelay）。
+    ///   核对：①每方恰 25 子；②标准兵种构成（司令1 军长1 师长2 旅长2 团长2 营长2
+    ///   连长3 排长3 工兵3 炸弹2 地雷3 军旗1 = 原版布局字节 JQ_DEFAULT_LAY 实测）；
+    ///   ③明棋初始布局每方棋子都在自己半区（蓝 row0-5 / 红 row6-11）。
+    #[test]
+    fn layout_has_standard_25_piece_set_in_own_half() {
+        // rank → 应有数量（标准军棋一套）
+        let expect: [(u8, usize); 12] = [
+            (1, 1), (2, 1), (3, 2), (4, 2), (5, 2), (6, 2),
+            (7, 3), (8, 3), (9, 3), (10, 2), (11, 3), (12, 1),
+        ];
+        // ① 明棋固定布局：逐方核对构成 + 半区
+        let st = crate::gametest::make_default_layout();
+        for side in [SIDE_BLUE, SIDE_RED] {
+            let mut got = [0usize; 13];
+            for (i, c) in st.cells.iter().enumerate() {
+                if c.is_empty() || c.side != side {
+                    continue;
+                }
+                got[rank_of(c).0 as usize] += 1;
+                let row = i / 5;
+                let own_half = if side == SIDE_BLUE { row <= 5 } else { row >= 6 };
+                assert!(own_half, "明棋初始布局：{:?} 子必须在自己的半区，实测 cell{} row{}", side, i, row);
+            }
+            let n: usize = got.iter().sum();
+            assert_eq!(n, 25, "每方必须恰 25 枚棋子（原文「将25枚棋子」）；实测 {}", n);
+            for &(r, cnt) in &expect {
+                assert_eq!(got[r as usize], cnt, "rank {} 数量应为 {}（标准军棋构成）；实测 {}", r, cnt, got[r as usize]);
+            }
+        }
+        // ② 暗棋随机布局：全盘多重集 = 2 × 标准构成（side 预分配，翻前未知色）
+        let mut st2 = State::random_flip_layout(7);
+        let mut got = [0usize; 13];
+        for c in st2.cells.iter() {
+            if !c.is_empty() {
+                got[rank_of(c).0 as usize] += 1;
+            }
+        }
+        assert_eq!(got.iter().sum::<usize>(), 50, "暗棋开局必须恰 50 枚（双方各 25）");
+        for &(r, cnt) in &expect {
+            assert_eq!(got[r as usize], cnt * 2, "全盘 rank {} 应为双方合计 {}；实测 {}", r, cnt * 2, got[r as usize]);
+        }
+        let _ = &mut st2;
+    }
