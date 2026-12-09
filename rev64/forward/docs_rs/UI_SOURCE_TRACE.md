@@ -33,7 +33,7 @@
 | 声音设置 Settings | **datah_001** XML（450×390，icon_config.png+Title"声音设置"+静音模式:/按键声音:/音量:+Sound/BtnSound/Volume(Slider)+Ok/Cancel）（S1） | P1 + P5 |
 | 退出确认 ExitConfirm | **datah_025** XML（450×220，Msg+Ok/Confirm/Cancel，visible 切换）（S1） | P1 |
 | 对局信息 Stats | **datah_050** XML（420×380，icon_info.png+Title"对局信息"+Info TransTextBox+复盘/删除/返回）（S1） | P1 |
-| 复盘 Replay | **datah_107** 控制条 XML（460×60@(10,705)，5 Button 84×60）+ BackDlg 无底（S1） | P1 |
+| 复盘 Replay | **datah_107** 控制条 XML（460×60@(10,705)，5 Button 84×60）+ **datah_111** 进度条（460×88@(10,635)：CurMov EditLabel + Move Slider）+ BackDlg 无底（S1） | P1 |
 | 登录 Login | **datah_038** XML（432×285，icon_file.png+Title"登录"+用户名:/密码:+User/Password EditLabel+登录/注册/游客/返回）（S1） | P1（P1 登录弹窗对齐） |
 
 ## 2. 组件级出处（皮肤/控件）
@@ -110,6 +110,13 @@
 - 判据：`popup_replay_draws_control_bar_from_datah107`（控制条外零像素 + 5 按钮蓝渐变 + 5 标签白字；
   突变删渲染 → FAIL，已实测）。
 - 诚实边界：datah_095/260 的"取消托管"按钮（原版复盘态附加控件）未实现（复盘托管通道，见 UI_COMPARE）。
+- **2026-12-09 进度条（datah_111）**：`<Window style="Dialog" rect="10,635,w460,h88" image="popup.cfg">`
+  + `CurMov` EditLabel(15,22,65,h45) + `Move` Slider(75,20,445,h48)。显式 image="popup.cfg" → 深色半透明
+  面板（非模态外壳，无全屏 dim）。绘制：`draw_centered_text`（步数）+ `draw_slider`（滑轨）；
+  触摸：点哪跳到哪（`slider_vol_from_x` ↔ 绘制 `slider_thumb_cx` 同源）。
+  判据：`popup_replay_draws_progress_panel_from_datah111`（突变禁用→FAIL 实测）。
+  进度经 `asset::set_replay_progress`（渲染线程每帧从 board_snapshot 顺序取，不嵌套锁）。
+  诚实边界：datah_076（同内容的居中变体）未使用。
 
 ### 4.5 弹窗面板皮肤**二分类**（`PanelSkin`）—— ★ 2026-12-08 按军棋.apk 资源重建（`sound.png` 证据已作废）
 - **★ 作废声明**：旧版"唯一证据 = `sound.png`"已作废——`sound.png` 系**正向自渲染冒充原版**（棋子=小绿块+圆环，与真原版 `orig_game_real.png` 大绿块+橙条不符）。基于它的全部"面板深炭灰半透明"结论**撤销**。

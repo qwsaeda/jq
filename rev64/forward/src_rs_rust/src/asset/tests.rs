@@ -1177,6 +1177,7 @@ mod self_drawn_ui_removed_tests {
     #[test]
     fn popup_replay_draws_control_bar_from_datah107() {
         let _l = crate::asset::TEST_FX_LOCK.lock().unwrap();
+        crate::asset::set_replay_progress(-1, -1); // 全局复位（其它测试可能设置过）
         let (w, h) = (720usize, 1280usize);
         let mut buf = CpuTarget::new(w, h);
         let vt = ViewTransform::new(w as i32, h as i32);
@@ -1335,5 +1336,54 @@ mod over_overlay_text_tests {
         // 绿色"再来一局"按钮带 30%×10% @ (35%,62%)
         let btn = white_px(&rgba, w, 252, 793, 468, 921);
         assert!(btn > 100, "再来一局按钮必须含文字；实测白字像素={}", btn);
+    }
+}
+
+
+/// ★ 2026-12-09 复盘进度面板（datah_111）判据。
+mod replay_progress_tests {
+    use crate::asset::*;
+    use crate::render::coord::ViewTransform;
+
+    /// ②b 复盘进度面板（datah_111）：CurMov 步数 + Move 滑轨 + 深色面板。
+    ///   突变：删进度绘制 → 滑轨/数字像素 0 → FAIL。
+    #[test]
+    fn popup_replay_draws_progress_panel_from_datah111() {
+        let _l = crate::asset::TEST_FX_LOCK.lock().unwrap();
+        crate::asset::set_replay_progress(3, 10);
+        let (w, h) = (720usize, 1280usize);
+        let mut buf = CpuTarget::new(w, h);
+        let vt = ViewTransform::new(w as i32, h as i32);
+        popup_replay(&mut buf, &vt);
+        crate::asset::set_replay_progress(-1, -1); // 立即复位，防污染后续测试
+        let rgba = buf.into_rgba();
+        // 面板区域 (10,635)-(470,723)：深色半透明像素存在
+        let mut dark = 0;
+        for y in 640..720usize {
+            for x in 15..465usize {
+                let i = (y * w + x) * 4;
+                if rgba[i + 3] > 100 && rgba[i] < 80 && rgba[i + 1] < 80 { dark += 1; }
+            }
+        }
+        assert!(dark > 1000, "datah_111 深色进度面板必须绘制：实测 {}", dark);
+        // 滑轨区 (85,655)-(530,703)：蓝胶囊像素
+        let mut blue = 0;
+        for y in 660..700usize {
+            for x in 90..525usize {
+                let i = (y * w + x) * 4;
+                let (r, b) = (rgba[i], rgba[i + 2]);
+                if b > 150 && b as i32 - r as i32 > 60 { blue += 1; }
+            }
+        }
+        assert!(blue > 500, "Move 滑轨必须绘制（slider.cfg 蓝胶囊）：实测 {}", blue);
+        // CurMov 数字区 (25,657)-(90,702)：近白像素（原版字体）
+        let mut white = 0;
+        for y in 657..702usize {
+            for x in 25..90usize {
+                let i = (y * w + x) * 4;
+                if rgba[i] > 230 && rgba[i + 1] > 230 && rgba[i + 2] > 230 { white += 1; }
+            }
+        }
+        assert!(white > 10, "CurMov 步数数字必须绘制：实测 {}", white);
     }
 }

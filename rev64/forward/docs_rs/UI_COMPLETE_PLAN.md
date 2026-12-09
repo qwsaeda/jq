@@ -188,6 +188,7 @@
 |---|---|---|---|
 | 棋盘历史局面 | 与 Game 同棋盘+棋子（`board`） | datah_187/183 | 画（**无当前局动画反馈**：MOVE_ANIM/FX/selected 抑制，判据 `replay_screen_suppresses_anim_feedback`） |
 | 回放控制条 | 5×Button 84×60 + 标签（菜单/回退/前进/跳转/返回） | **datah_107**（BackDlg image="" 无底）+ StyleSet Button | `popup_replay` 蓝渐变 9patch + 原版字体 |
+| 回放进度条 | 460×88 面板 + CurMov 步数 + Move 滑轨 | **datah_111**（popup.cfg 深色） | `popup_replay` 深色面板 + `draw_slider`；触摸点哪跳哪（`slider_vol_from_x`） |
 
 ### 4.10 Stats 战况统计（`popup_stats`）
 

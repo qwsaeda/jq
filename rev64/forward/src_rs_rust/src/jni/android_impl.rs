@@ -114,6 +114,16 @@ pub(crate) fn inv_check(before: &State, after: &State, who: &str, act: &str) {
             btn_sound_on,
             volume,
         };
+        // ★ 2026-12-09 复盘进度（datah_111 CurMov+Move）：顺序获取（不与上面的 with_lock 嵌套，
+        //   同一 GAME Mutex 嵌套会死锁）。非复盘屏写哨兵 = 不绘制。
+        let (rp_cur, rp_cnt) = with_game(|g| {
+            if g.ui.screen == ui::Screen::Replay {
+                (g.rp.cur() as i32, g.rp.count() as i32)
+            } else {
+                (-1, -1)
+            }
+        });
+        crate::asset::set_replay_progress(rp_cur, rp_cnt);
         with_lock(|st, u, c| Some((st.clone(), u.screen, evt::EventCounter { by_code: c.by_code, total: c.total }, fx)))
     }
 

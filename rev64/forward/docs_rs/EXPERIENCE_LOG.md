@@ -141,6 +141,11 @@ cargo test 236 全绿 / clippy 0 警 / android release 0 错 / 14 JNI 符号 / `
   （`BackDlg` 460×60@(10,705) + 5 Button 84×60：菜单/回退/前进/跳转/返回），且 `jni/touch.rs` 命中区
   一直按它实现（用户点的是**看不见的按钮**）。恢复渲染（BtnNormal 9patch + 原版字体标签），
   判据 `popup_replay_draws_control_bar_from_datah107`（突变删渲染→FAIL 实测）。
+- **UI（复盘进度条 datah_111）**：CurMov 步数 + Move 滑轨（深色面板 460×88@(10,635)），触摸点哪跳到哪
+  （与绘制同源 `slider_vol_from_x`/`slider_thumb_cx`）。进度走 `asset::set_replay_progress`
+  （board_snapshot 内**顺序**取 rp，不与 GAME Mutex 嵌套，防死锁）。判据
+  `popup_replay_draws_progress_panel_from_datah111`（突变禁用→FAIL 实测）。
+  datah_076 居中变体未用（诚实边界）。
 - **炸弹完后弹窗**：规则层审计=标准终局条件（吃光/困毙/70步/1000步和棋/扛旗），未发现早终 bug；
   "不可玩了"观感主因 = 覆盖层无字不可读（已修）。终局后有再来一局/复盘入口（触摸区已验证）。
 

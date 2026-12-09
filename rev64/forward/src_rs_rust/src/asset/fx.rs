@@ -95,6 +95,26 @@ pub(crate) fn unpack_move(v: u64) -> (Option<usize>, Option<usize>, u64) {
 pub(crate) static FX_SOUND_ON:  std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
 pub(crate) static FX_BTN_SOUND_ON:  std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
 pub(crate) static FX_VOLUME:  std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(100);
+/// ★ 2026-12-09 复盘进度（datah_111 CurMov+Move）：(cur, count) 打包单原子；
+///   0xFFFF_FFFF_FFFF_FFFF = 非复盘屏/无进度。渲染线程每帧从 jni 设置，popup_replay 读取。
+pub(crate) static FX_RP_PROGRESS:  std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0xFFFF_FFFF_FFFF_FFFF);
+#[inline]
+pub(crate) fn pack_rp_progress(cur: i32, count: i32) -> u64 {
+    ((cur as u32 as u64) << 32) | (count as u32 as u64)
+}
+#[inline]
+pub(crate) fn unpack_rp_progress(v: u64) -> Option<(i32, i32)> {
+    if v == 0xFFFF_FFFF_FFFF_FFFF { None } else { Some(((v >> 32) as u32 as i32, (v & 0xFFFF_FFFF) as u32 as i32)) }
+}
+/// 复盘进度读取（popup_replay 用）：None = 非复盘屏。
+pub(crate) fn replay_progress() -> Option<(i32, i32)> {
+    unpack_rp_progress(FX_RP_PROGRESS.load(std::sync::atomic::Ordering::Relaxed))
+}
+/// 复盘进度写入（渲染线程每帧从 jni::board_snapshot 设置）。cur<0 或 count<0 = 清除。
+pub fn set_replay_progress(cur: i32, count: i32) {
+    let v = if cur < 0 || count < 0 { 0xFFFF_FFFF_FFFF_FFFF } else { pack_rp_progress(cur, count) };
+    FX_RP_PROGRESS.store(v, std::sync::atomic::Ordering::Relaxed);
+}
 
 /// 渲染线程每帧设置 UI 视觉反馈（选中/吃子/翻棋动画）。
 pub fn set_ui_fx(fx: UiFx) {

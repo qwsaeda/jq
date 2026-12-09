@@ -461,7 +461,7 @@ jq.setentry/OnEvent soundset 触发），渲染精确但非 ☰ 常规可达，�
 | 028 | 聊天 | MISS Block | 原版 CheckBox"屏蔽聊天"，正向聊天弹窗无复选框——**屏蔽聊天功能未实现（诚实边界）** |
 | 108 | 对局信息 | MISS Close1 | 原版冗余，正向实现 Close ✅ |
 | 123 | Wall 按钮 | DIFF (7,7)→(307,610) | 原版 BackDlg `rect=0,0,w120,h75` 无 center/popup——**原版运行时动态定位**，静态无法定；正向放 (307,610) 自定 + 诚实边界弹窗 |
-| 076/111 | 复盘进度条 | MISS（无 rs_draw_dXXX） | 原版复盘回放进度条（Slider+EditLabel）——**复盘托管通道未实现（诚实边界）** |
+| 076/111 | 复盘进度条 | ✅ 已实现（datah_111）：CurMov 步数 + Move 滑轨（点哪跳哪）；datah_076 居中变体未用 |
 | 092 | 棋子标记 | MISS（无 rs_draw_dXXX） | 原版棋子标记弹窗（SgPieceBtn 16 格+清除标记）——**棋盘标记功能未实现（诚实边界）** |
 | 117 | UiConfig 样式表 | 非弹窗 | 原版 UI 样式定义（StyleSet），非交互弹窗，无需实现 |
 

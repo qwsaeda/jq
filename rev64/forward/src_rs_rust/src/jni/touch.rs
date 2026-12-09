@@ -297,6 +297,22 @@ use jni::objects::JClass;
                 // ★ 轮10 datah_107 真值：控制条 460×60@(10,705) 720基准，5按钮各84×60
                 //   x=10/104/198/292/386 y=705-765 → view(900系)×1.25。命中→对应动作。
                 let (bx, by) = (x * crate::render::coord::VIRTUAL_720, y * crate::render::coord::VIRTUAL_720);
+                // ★ 2026-12-09 datah_111 复盘进度滑轨 (75,20,445,48)@(10,635) → 绝对 (85,655)-(530,703)：
+                //   点哪跳到哪（与绘制同一映射 slider_vol_from_x / slider_thumb_cx 互逆）。
+                if (655.0..=703.0).contains(&by) && (85.0..=530.0).contains(&bx) {
+                    let pct = crate::ui::slider_vol_from_x(85.0, 530.0, 48.0, bx);
+                    let (_ok, label) = with_game(|g| {
+                        let count = g.rp.count();
+                        let target = (((count as f32) * (pct as f32 / 100.0)).round() as usize).min(count);
+                        let old = g.rp.cur();
+                        g.rp.cur_set(target);
+                        let ok = g.rp.rewind_to(&mut g.state, target);
+                        if !ok { g.rp.cur_set(old); } // 失败回滚游标（与回退/前进同口径）
+                        (ok, if ok { "seek" } else { "seek_fail" })
+                    });
+                    crate::log::setprop("jq.replay_act", label);
+                    return 1;
+                }
                 let btn = if by >= 705.0 && by <= 765.0 {
                     [10.0f32, 104.0, 198.0, 292.0, 386.0].iter().position(|&x0| bx >= x0 && bx <= x0 + 84.0)
                 } else { None };

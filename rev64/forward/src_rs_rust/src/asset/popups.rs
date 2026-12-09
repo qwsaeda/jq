@@ -302,6 +302,26 @@ pub(crate) fn popup_replay<T: DrawTarget>(t: &mut T, vt: &ViewTransform) {
                 blit_9slice(t, Tex::BtnNormal, dx, dy, dw, dh, 8, 16, 8, 16, [255, 255, 255, 255]);
                 draw_centered_text(t, label, dx, dy, dw, dh, 30);
             }
+            // ★ 2026-12-09 复盘进度（datah_111 原版真值）：
+            //   `<Window style="Dialog" rect="10,635,w460,h88" image="popup.cfg">`
+            //   + `CurMov` EditLabel (15,22,65,h45) + `Move` Slider (75,20,445,h48)。
+            //   显式 image="popup.cfg" → 深色半透明面板（无全屏 dim，非模态外壳）。
+            //   （datah_076 是同一内容的居中变体，用于其它屏；复盘屏用 datah_111 的 (10,635)。）
+            if let Some((cur, count)) = super::replay_progress() {
+                if count > 0 {
+                    use crate::ui::token::palette as P;
+                    let (px, py, pw, ph) = base_rect(vt, 10.0, 635.0, 460.0, 88.0);
+                    t.fill(px, py, pw, ph,
+                           [P::PANEL_DARK_BODY[0], P::PANEL_DARK_BODY[1],
+                            P::PANEL_DARK_BODY[2], P::PANEL_DARK_ALPHA]);
+                    // 步数（原版字体，CurMov 区居中）
+                    let (mx, my, mw, mh) = base_rect(vt, 25.0, 657.0, 65.0, 45.0);
+                    draw_centered_text(t, &cur.to_string(), mx, my, mw, mh, 26);
+                    // 滑轨（与触摸同一映射：slider_thumb_cx）
+                    let pct = ((cur.max(0) * 100) / count.max(1)) as u8;
+                    draw_slider(t, vt, 85.0, 655.0, 530.0, 703.0, pct.min(100));
+                }
+            }
     }
 
     /// [Stats] 战况统计弹窗（从 build_scene 提函数，保序）。
