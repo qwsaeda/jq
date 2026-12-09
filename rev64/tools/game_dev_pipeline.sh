@@ -90,7 +90,13 @@ gate_G0(){
 # G1 编译门禁（rust_all 的 [1][2][3]）
 gate_G1(){ bash $TOOLS/rust_all.sh --quick >/tmp/gdp_G1_full.log 2>&1; }
 # G2 行为对齐（rust_all 的 [4] 系列，非 quick）
-gate_G2(){ bash $TOOLS/rust_all.sh >/tmp/gdp_G2_full.log 2>&1; }
+gate_G2(){
+  bash $TOOLS/rust_all.sh >/tmp/gdp_G2_full.log 2>&1 || return 1
+  # ★ 2026-12-09：规则符合性证据（原文条款→SDD 映射→测试实测，见 BUSINESS_RULES_SDD §1.1）。
+  #   条款改坏 / SDD 引用悬空测试名 → 非 0 → G2 FAIL。
+  export PATH="$HOME/.cargo/bin:$PATH"
+  python3 $TOOLS/rules_conformance_report.py >>/tmp/gdp_G2_full.log 2>&1
+}
 # G3 UI/几何门禁
 gate_G3(){
   cd "$WS/rev64/forward/src_rs_rust" || return 1
