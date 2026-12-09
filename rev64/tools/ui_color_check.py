@@ -87,6 +87,17 @@ def text_white_count(im, x0, y0, x1, y1):
                 n += 1
     return n
 
+def panel_dark_count(im, x0, y0, x1, y1):
+    """☰菜单 dim 深色半透明面板（t.dim 0.784 压暗，透出棋盘）近黑像素计数。
+    ≥3000 判 PASS（防：浅灰/米色面板/无 dim → 0）。"""
+    n = 0
+    for y in range(y0, y1, 2):
+        for x in range(x0, x1, 2):
+            r, g, b = im.getpixel((x, y))
+            if r < 60 and g < 60 and b < 60:
+                n += 1
+    return n
+
 CHECKS = [
     # 难度按钮：原版九宫格蓝渐变（布局/翻棋列统一用 btn.png 蓝，无自创紫）
     ("difficulty", (390, 658), is_blue,  "难度布局按钮=原版蓝渐变皮肤"),
@@ -134,6 +145,16 @@ CHECKS = [
      "对局信息数据标签=白字+黑描边"),
     ("stats",    (450, 591), lambda r, g, b: text_black_count(_IMG["stats"], 300, 560, 600, 620) >= 100,
      "对局信息标题=黑字(Title color=black)"),
+    # ★ 2026-12-09 补面板色门禁缺口：原仅 settings/gameset/difficulty 有面板判据，
+    #   newgame/exitconfirm/stats（Dialog→dlg.cfg 浅灰）+ ☰菜单（dim 深色）此前只靠临时像素扫描。
+    ("newgame",     (300, 900), lambda r, g, b: panel_light_count(_IMG["newgame"], 200, 620, 700, 980) >= 6000,
+     "新局面板=原版浅灰渐变(dlg.cfg)"),
+    ("exitconfirm", (200, 800), lambda r, g, b: panel_light_count(_IMG["exitconfirm"], 200, 680, 700, 920) >= 6000,
+     "退出确认面板=原版浅灰渐变(dlg.cfg)"),
+    ("stats",       (300, 700), lambda r, g, b: panel_light_count(_IMG["stats"], 220, 580, 680, 1010) >= 6000,
+     "对局信息面板=原版浅灰渐变(dlg.cfg)"),
+    ("ingame",      (450, 800), lambda r, g, b: panel_dark_count(_IMG["ingame"], 300, 500, 600, 1100) >= 3000,
+     "☰菜单面板=深色半透明(t.dim 0.784,orig_ingame_menu α0.786)"),
 ]
 
 _IMG = {}
