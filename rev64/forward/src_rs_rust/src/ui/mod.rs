@@ -22,7 +22,7 @@ use crate::state::State;
 mod btn_hit;
 // ★ UI_DESIGN_SDD §1.2 设计令牌集中定义（调色板/尺寸/间距单一真值，组件引用不写魔数）
 pub mod token;
-pub use btn_hit::{difficulty_hit, exit_btn_hit, ingame_hit, is_outside_panel, newgame_btn_hit, settings_btn_hit}; // 按钮命中 pub API
+pub use btn_hit::{difficulty_hit, exit_btn_hit, ingame_hit, is_outside_panel, newgame_btn_hit, settings_btn_hit, slider_thumb_cx, slider_vol_from_x}; // 按钮命中 pub API
 pub use btn_hit::{EXIT_BTN_QUIT, EXIT_BTN_STAY, SETTINGS_PANEL}; // 按钮几何常量（jni 触摸 + 测试全路径调）
 
 // ---- 屏态（人机对战核心子集，对齐 C ui_menu.h 同名枚举）----

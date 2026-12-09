@@ -68,13 +68,15 @@ pub(crate) fn draw_slider<T: DrawTarget>(t: &mut T, vt: &ViewTransform,
     // ② 滑块：白圆，边长 = 轨道高（与 datah_243 `0,0,48,48` 不拉伸语义一致），中心 @ vol% 位置
     //   ★ 原版 Slider 语义：滑块中心约束在轨道内（vol=0 → 左缘内缩半径；vol=100 → 右缘内缩半径），
     //   否则端点时白圆会溢出轨道。
-    let vol = vol_pct.min(100);
+    //   ★ 2026-12-09：中心位置走 `ui::btn_hit::slider_thumb_cx`（画与触摸命中同一真值，
+    //   防"看到的滑块位置"与"点到的音量"漂移）。
     let th = (ch as f32).min(48.0);
-    let half = th * 0.5;
-    let raw = x0 + (x1 - x0) * (vol as f32 / 100.0);
-    let cx = (x0 + half).max((x1 - half).min(raw));
+    let cx = crate::ui::slider_thumb_cx(x0, x1, y1 - y0, vol_pct);
     let cy = (y0 + y1) * 0.5;
-    let (sx, sy, _, _) = base_rect(vt, cx - half, cy - half, th, th);
+    // 滑块按 view 像素尺寸 th 绘制，中心 = 720 基准位置经 ViewTransform 变换（坐标系不混用）
+    let (vcx, vcy) = vt.to_view(cx, cy);
+    let sx = (vcx - th * 0.5).max(0.0) as usize;
+    let sy = (vcy - th * 0.5).max(0.0) as usize;
     t.blit(Tex::SliderThumb, 0, 0, 48, 48, sx, sy, th as usize, th as usize, [255, 255, 255, 255]);
 }
 

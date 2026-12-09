@@ -274,10 +274,16 @@ use jni::objects::JClass;
                                     crate::log::setprop("jq.popup_act", "btnsound_toggle");
                                 }
                                 2 => {
+                                    // ★ 2026-12-09：按点击位置设定音量（原版 Slider 语义：
+                                    //   点哪就是哪），旧实现每次 +10 循环与滑轨视觉位置不符。
+                                    //   映射与绘制同源：ui::btn_hit::slider_vol_from_x。
+                                    let (x0, y0, x1, y1) = crate::ui::SETTINGS_BTNS_ORIG[2];
                                     let v = with_lock(|_st, u, _c| {
-                                        u.volume = if u.volume >= 100 { 0 } else { (u.volume + 10).min(100) };
+                                        u.volume = crate::ui::slider_vol_from_x(
+                                            x0 as f32, x1 as f32, (y1 - y0) as f32, bx);
                                         u.volume
                                     });
+                                    let _ = (y0, y1);
                                     crate::log::setprop("jq.popup_act", &format!("volume_{}", v));
                                 }
                                 _ => {}

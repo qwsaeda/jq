@@ -8,6 +8,31 @@ pub fn is_outside_panel(px: i32, py: i32, panel: &Rect) -> bool {
     !panel.contains(px, py)
 }
 
+/// ★ 2026-12-09 音量滑轨几何**单一真值**（画与命中共用，防两端漂移）：
+///   滑块中心 x = 音量百分比位置，端点内缩半个滑块（vol=0 在轨道左缘内侧，
+///   vol=100 在右缘内侧）——原版 Slider 语义。
+///   `track_h720` = 轨道高（720 基准），滑块直径取其 1 倍。
+pub fn slider_thumb_cx(x0: f32, x1: f32, track_h720: f32, vol_pct: u8) -> f32 {
+    let half = track_h720.max(2.0) * 0.5;
+    let (lo, hi) = (x0 + half, x1 - half);
+    if hi <= lo {
+        return (x0 + x1) * 0.5;
+    }
+    // 与 slider_vol_from_x 严格互逆：0..100 映射到滑块中心的可行区间 [lo, hi]。
+    lo + (hi - lo) * (vol_pct.min(100) as f32 / 100.0)
+}
+
+/// 反函数：触摸 x（720 基准）→ 音量百分比 0-100（点哪就是哪，替代旧的 +10 循环）。
+pub fn slider_vol_from_x(x0: f32, x1: f32, track_h720: f32, px: f32) -> u8 {
+    let half = track_h720.max(2.0) * 0.5;
+    let (lo, hi) = (x0 + half, x1 - half);
+    if hi <= lo {
+        return 0;
+    }
+    let f = ((px - lo) / (hi - lo)).clamp(0.0, 1.0);
+    (f * 100.0).round() as u8
+}
+
 /// ★ 原版 datah_012 游戏设置面板真值（450×465 → 720 偏移 +135,+407.5）
 pub const SETTINGS_PANEL: Rect = Rect { x: 135, y: 407, w: 450, h: 465 };
 /// ★ 原版 datah_025 退出确认真值（450×220 居中 → 720 偏移 +135,+530，整数化 530）

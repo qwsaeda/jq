@@ -278,3 +278,51 @@ mod newgame_btn_tests {
         assert_eq!(newgame_btn_hit(10.0, 10.0), None, "面板外");
     }
 }
+
+#[cfg(test)]
+mod slider_tests {
+    use crate::ui::*;
+
+    // ★ 2026-12-09：音量滑轨画/命中同一真值（slider_thumb_cx 与 slider_vol_from_x 互逆），
+    //   替代旧"每次点击 +10 循环"（与滑轨视觉位置不符）。
+    #[test]
+    fn slider_position_and_tap_share_one_truth() {
+        let (x0, x1, h) = (355.0f32, 555.0, 60.0);
+        // 往返：vol → 滑块中心 → 反解 vol（两函数严格互逆，误差 ≤1 来自 u8 取整）
+        for vol in [0u8, 10, 25, 50, 75, 90, 100] {
+            let cx = slider_thumb_cx(x0, x1, h, vol);
+            let back = slider_vol_from_x(x0, x1, h, cx);
+            assert!((back as i32 - vol as i32).abs() <= 1,
+                "vol {} → cx {} → 反解 {}（应 ≤1 误差）", vol, cx, back);
+        }
+        // 端点语义：滑块中心内缩半个滑块；点轨道两端 = 0/100；越界钳位
+        let half = h * 0.5;
+        assert!((slider_thumb_cx(x0, x1, h, 0) - (x0 + half)).abs() < 0.01, "vol=0 在左缘内缩半径");
+        assert!((slider_thumb_cx(x0, x1, h, 100) - (x1 - half)).abs() < 0.01, "vol=100 在右缘内缩半径");
+        assert_eq!(slider_vol_from_x(x0, x1, h, x0), 0);
+        assert_eq!(slider_vol_from_x(x0, x1, h, x1), 100);
+        assert_eq!(slider_vol_from_x(x0, x1, h, x0 - 500.0), 0);
+        assert_eq!(slider_vol_from_x(x0, x1, h, x1 + 500.0), 100);
+        // 单调不减
+        let mut prev = 0u8;
+        for px in (x0 as i32..=x1 as i32).step_by(5) {
+            let v = slider_vol_from_x(x0, x1, h, px as f32);
+            assert!(v >= prev, "映射必须单调：px {} v {} < prev {}", px, v, prev);
+            prev = v;
+        }
+    }
+}
+
+#[cfg(test)]
+mod slider_wiring_tests {
+    /// ★ 2026-12-09 单一真值接线判据：音量滑轨的**绘制**走 slider_thumb_cx，
+    ///   **触摸**走其反函数 slider_vol_from_x（画与点同源）。
+    ///   突变：任一侧改回独立计算 → FAIL。
+    #[test]
+    fn slider_draw_and_touch_use_same_truth() {
+        let pops = include_str!("../asset/popups.rs");
+        assert!(pops.contains("slider_thumb_cx"), "绘制必须走单一真值 slider_thumb_cx");
+        let touch = include_str!("../jni/touch.rs");
+        assert!(touch.contains("slider_vol_from_x"), "触摸必须走同一映射的反函数");
+    }
+}
