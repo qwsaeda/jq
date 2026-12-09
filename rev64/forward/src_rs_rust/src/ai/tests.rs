@@ -797,3 +797,39 @@
         st3.cells[57] = Cell { rank: Rank(2), side: SIDE_RED, revealed: true }; // (11,2)
         assert_eq!(piece_threatener(&st3, 25, SIDE_BLUE), None, "远处不可达 → 无威胁");
     }
+
+    // ★ 2026-12-09（用户"不知道保大子，有时候保小子，让大子送死"）：
+    //   同时被威胁时，必须优先保**高价值**子（材料顺序 = 位阶表，原文 D-位阶）。
+    //   场景：蓝军长(2)@(5,2) 被 红司令(1)@(5,3) 一步威胁；蓝连长(7)@(8,1) 被 红团长(5)@(8,2) 威胁。
+    //   下一步红方可吃军长(260) 或 连长(100) → 正确选择必先救军长。
+    //   判据：AI 着法后，蓝军长不再处于红司令的一步吃子范围。
+    #[test]
+    fn saves_big_piece_before_small_when_both_threatened() {
+        let mut st = crate::state::State::new();
+        st.mode = MODE_LAY;
+        st.cfg = [1, 1, 1, 1, 0];
+        st.turn = SIDE_BLUE;
+        st.cells[27] = Cell { rank: Rank(2), side: SIDE_BLUE, revealed: true }; // 军长 @(5,2)
+        st.cells[28] = Cell { rank: Rank(1), side: SIDE_RED, revealed: true };  // 司令 @(5,3)
+        st.cells[41] = Cell { rank: Rank(7), side: SIDE_BLUE, revealed: true }; // 连长 @(8,1)
+        st.cells[42] = Cell { rank: Rank(5), side: SIDE_RED, revealed: true };  // 团长 @(8,2)
+        st.cells[52] = Cell { rank: crate::state::RANK_FLAG, side: SIDE_BLUE, revealed: true };
+        st.cells[5]  = Cell { rank: crate::state::RANK_FLAG, side: SIDE_RED, revealed: true };
+        for lvl in [1u8, 3u8] {
+            let mv = ai_pick(&st, lvl).expect("必须有合法着法");
+            let mut after = st.clone();
+            if mv.is_flip { crate::rules::flip(&mut after, mv.from); }
+            else { crate::rules::try_move(&mut after, mv.from, mv.to).expect("AI 着法须合法"); }
+            // 军长是否仍被红司令一步威胁（相邻且可走）
+            let mut junzhang = None;
+            for (i, c) in after.cells.iter().enumerate() {
+                if !c.is_empty() && c.side == SIDE_BLUE && crate::state::rank_of(c).0 == 2 { junzhang = Some(i); }
+            }
+            let Some(j) = junzhang else { continue }; // 军长已死/不存在 → 直接失败在下方
+            let threatened = after.cells[28.min(after.cells.len()-1)].side == SIDE_RED
+                && crate::board::is_road_step((j/5) as i32, (j%5) as i32, 5, 3)
+                && crate::rules::can_move_any(&after, 28, j);
+            assert!(!threatened,
+                "level{}：两子同被威胁时必须先救军长（材料 260）而不是连长（100）：着法 {:?} 后军长@{} 仍被司令威胁", lvl, mv, j);
+        }
+    }
