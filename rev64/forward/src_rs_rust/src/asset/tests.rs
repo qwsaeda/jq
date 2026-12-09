@@ -1385,5 +1385,18 @@ mod replay_progress_tests {
             }
         }
         assert!(white > 10, "CurMov 步数数字必须绘制：实测 {}", white);
+        // 层叠：进度面板底缘(723)与按钮条顶(705)重叠 18px → 先画面板后画按钮。
+        //   非空转双断言（y=710 重叠行）：
+        //   ① 按钮间隙 x=100（btn0 右缘 94 与 btn1 左缘 104 之间）必须是深色面板 →
+        //      证明面板确实覆盖该行（否则②无意义）；
+        //   ② 按钮中心 x=52 必须是蓝色按钮 → 证明按钮画在面板之上。
+        let i_panel = (710 * w + 100) * 4;
+        let (pr, pg, pb, pa) = (rgba[i_panel], rgba[i_panel + 1], rgba[i_panel + 2], rgba[i_panel + 3]);
+        assert!(pa > 100 && pr < 80 && pg < 80,
+            "重叠行按钮间隙应为进度面板：实测 ({},{},{},{})", pr, pg, pb, pa);
+        let i = (710 * w + 52) * 4; // 第 1 个按钮中心 x=10+42=52
+        let (r, g, b) = (rgba[i], rgba[i + 1], rgba[i + 2]);
+        assert!(b > 150 && b as i32 - r as i32 > 60,
+            "重叠区按钮必须画在面板之上：实测 ({},{},{})", r, g, b);
     }
 }

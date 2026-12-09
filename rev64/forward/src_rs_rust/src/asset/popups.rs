@@ -295,18 +295,13 @@ pub(crate) fn popup_game<T: DrawTarget>(t: &mut T, vt: &ViewTransform, stats: Op
     ///   BackDlg = `style="Dialog" image=""` → 无面板底；按钮走 StyleSet Button（btn.cfg 蓝渐变）；
     ///   文字=原版字体运行时光栅化（白字黑描边）。
 pub(crate) fn popup_replay<T: DrawTarget>(t: &mut T, vt: &ViewTransform) {
-            const LABELS: [&str; 5] = ["菜单", "回退", "前进", "跳转", "返回"];
-            for (k, &label) in LABELS.iter().enumerate() {
-                let x0 = 10.0 + k as f32 * 94.0;
-                let (dx, dy, dw, dh) = base_rect(vt, x0, 705.0, 84.0, 60.0);
-                blit_9slice(t, Tex::BtnNormal, dx, dy, dw, dh, 8, 16, 8, 16, [255, 255, 255, 255]);
-                draw_centered_text(t, label, dx, dy, dw, dh, 30);
-            }
             // ★ 2026-12-09 复盘进度（datah_111 原版真值）：
             //   `<Window style="Dialog" rect="10,635,w460,h88" image="popup.cfg">`
             //   + `CurMov` EditLabel (15,22,65,h45) + `Move` Slider (75,20,445,h48)。
             //   显式 image="popup.cfg" → 深色半透明面板（无全屏 dim，非模态外壳）。
             //   （datah_076 是同一内容的居中变体，用于其它屏；复盘屏用 datah_111 的 (10,635)。）
+            //   ★ 层叠：datah_111 面板底缘 635+88=723 与 datah_107 按钮条顶 705 在原版几何上
+            //     重叠 18px → 先画进度面板、后画按钮条（按钮在上，不被面板盖住）。
             if let Some((cur, count)) = super::replay_progress() {
                 if count > 0 {
                     use crate::ui::token::palette as P;
@@ -321,6 +316,13 @@ pub(crate) fn popup_replay<T: DrawTarget>(t: &mut T, vt: &ViewTransform) {
                     let pct = ((cur.max(0) * 100) / count.max(1)) as u8;
                     draw_slider(t, vt, 85.0, 655.0, 530.0, 703.0, pct.min(100));
                 }
+            }
+            const LABELS: [&str; 5] = ["菜单", "回退", "前进", "跳转", "返回"];
+            for (k, &label) in LABELS.iter().enumerate() {
+                let x0 = 10.0 + k as f32 * 94.0;
+                let (dx, dy, dw, dh) = base_rect(vt, x0, 705.0, 84.0, 60.0);
+                blit_9slice(t, Tex::BtnNormal, dx, dy, dw, dh, 8, 16, 8, 16, [255, 255, 255, 255]);
+                draw_centered_text(t, label, dx, dy, dw, dh, 30);
             }
     }
 
