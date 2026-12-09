@@ -834,3 +834,15 @@ jq.setentry/OnEvent soundset 触发），渲染精确但非 ☰ 常规可达，�
 **★ 2026-12-08 icon_config 决定性溯源 + 连锁回归修复**：`icon_config.png`（弹窗左上角小图标）全部 **44 处**控件 `rect` 宽高全 **0**（`datah_001 rect="5,4,0,0"`）→ 原版引擎**不渲染** → 正向不画 = 与原版一致（**非"资源缺失"**，UI_SOURCE_TRACE §4.1 已溯源；`ui_source_check` 新增 **Check H** 机读断言，突变某处非 0→FAIL）。UI 删除连锁回归 8 处全修（popups.rs 空实现 / G1 61 未用 import+clippy 39 警 / geometry_const+ui_color+ui_offline+ui_control_audit+fx_clear_gate_check 五脚本过期路径与判据），**G0–G7 全流程 PASS**。
 
 **结果**：299 lib 测试全绿 + clippy `--all-targets -D warnings` 0 警 + aarch64 release 0 警 + 14 JNI 符号。
+
+## 39. ★ 2026-12-09 datah_079 游戏规则正文屏（新实现）
+
+| 元素 | 原版 datah_079 | 正向实现 |
+|---|---|---|
+| 面板 | `Dialog`（无 image 覆盖）→ dlg.cfg 浅灰 | `PopupSkin::Dialog` 440×615@(140,365) |
+| 标题 | Title `游戏规则` color=black | 黑字居中（draw_centered_text_colored） |
+| 正文 | Rule TransTextBox (30,80)-(410,515) | 原版规则原文（strings::ORIG_RULES_*，GBK→UTF-8 逐字）+ 分页（点正文翻页） |
+| 确定 | Ok Button (130,535)-(310,595) | 蓝渐变 9patch + 确定 |
+| 入口 | ☰ Rule | ☰ 第 3 项（旧为开关面板，已改） |
+
+声音设置（datah_001）入口：原版位置未知；暂挂游戏设置面板下方按钮（S5 自设计，UI_SOURCE_TRACE §4.5）。

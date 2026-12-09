@@ -202,13 +202,17 @@ use jni::objects::JClass;
                         with_lock(|st, u, _c| { u.begin_popup(st); u.set_screen(ui::Screen::Difficulty); });
                         crate::log::setprop("jq.ingame_act", "difficulty");
                     }
-                    Some(3) => { // 游戏规则→GameSet
+                    Some(3) => { // 游戏规则 → datah_079 规则正文屏
+                        // ★ 2026-12-09 入口对齐 datah_006「Rule=游戏规则」/ datah_079「Title=游戏规则」：
+                        //   旧版此项目打开的是 4 开关面板（datah_012），与菜单项名不符。
+                        with_lock(|st, u, _c| { u.begin_popup(st); u.rules_page = 0; u.set_screen(ui::Screen::GameRules); });
+                        crate::log::setprop("jq.ingame_act", "rules");
+                    }
+                    Some(4) => { // 功能设置 → 4 开关面板（datah_012 游戏设置）
+                        // ★ 2026-12-09：功能开关（和棋/大本营/吃地雷/吃军旗）由本项目承载；
+                        //   声音设置（datah_001）入口移到该面板下方按钮（原版入口未知，登记 S5）。
                         with_lock(|st, u, _c| { u.begin_popup(st); u.set_screen(ui::Screen::GameSet); });
                         crate::log::setprop("jq.ingame_act", "gameset");
-                    }
-                    Some(4) => { // 功能设置→Settings
-                        with_lock(|st, u, _c| { u.begin_popup(st); u.set_screen(ui::Screen::Settings); });
-                        crate::log::setprop("jq.ingame_act", "settings");
                     }
                     Some(5) => { // 战况统计 → Stats 屏（F3：事件计数可视化）
                         // ★ ROUND_12 D9-N1：Stats 是覆盖性屏态，补 begin_popup 快照——
@@ -237,10 +241,32 @@ use jni::objects::JClass;
                 }
                 return 1;
             }
+            ui::Screen::GameRules => {
+                // ★ 2026-12-09 datah_079：Ok (130,535)-(310,595) 局部 + 面板 (140,365)
+                //   → 绝对 (270,900)-(450,960)；正文区 (170,445)-(550,880) → 点=下一页（循环）。
+                let (bx, by) = (x * crate::render::coord::VIRTUAL_720, y * crate::render::coord::VIRTUAL_720);
+                if (270.0..=450.0).contains(&bx) && (900.0..=960.0).contains(&by) {
+                    with_lock(|st, u, _c| { u.cancel_popup(st); u.rules_page = 0; });
+                    crate::log::setprop("jq.rules_act", "ok");
+                } else if (170.0..=550.0).contains(&bx) && (445.0..=880.0).contains(&by) {
+                    with_lock(|st, u, _c| {
+                        u.rules_page = crate::ui::rules_next_page(st.mode == crate::state::MODE_FLIP, u.rules_page);
+                    });
+                    crate::log::setprop("jq.rules_act", "page");
+                }
+                return 1;
+            }
             ui::Screen::GameSet | ui::Screen::Settings => {
                 // ★ 原版真值：GameSet=datah_012 / Settings=datah_001；MotionEvent 900×1600 → ×0.8 转 720 基准
                 let is_gameset = screen == ui::Screen::GameSet;
                 let (bx, by) = (x * crate::render::coord::VIRTUAL_720, y * crate::render::coord::VIRTUAL_720);
+                // ★ 2026-12-09 声音设置入口（S5 正向自设计）：datah_012 无此控件、原版入口未知，
+                //   为不丢失已有功能放在面板下方按钮 (240,895)-(480,955)。
+                if is_gameset && (240.0..=480.0).contains(&bx) && (895.0..=955.0).contains(&by) {
+                    with_lock(|_st, u, _c| { u.set_screen(ui::Screen::Settings); });
+                    crate::log::setprop("jq.popup_act", "sound");
+                    return 1;
+                }
                 match ui::settings_btn_hit(bx, by, is_gameset) {
                     None => {
                         with_lock(|st, u, _c| u.cancel_popup(st));

@@ -88,8 +88,8 @@ pub(crate) fn inv_check(before: &State, after: &State, who: &str, act: &str) {
 
     /// ★ 审计 A10：快照同时返回屏态（渲染按 ui.screen 分屏合成）
     pub fn board_snapshot() -> Option<(State, ui::Screen, evt::EventCounter, crate::asset::UiFx)> {
-        let (sound_on, btn_sound_on, volume, sel) = with_lock(|_st, u, _c|
-            (u.sound_on, u.btn_sound_on, u.volume, u.selected()));
+        let (sound_on, btn_sound_on, volume, sel, rules_page) = with_lock(|_st, u, _c|
+            (u.sound_on, u.btn_sound_on, u.volume, u.selected(), u.rules_page));
         let fx = crate::asset::UiFx {
             sel,
             // ★ ROUND_26 D1-01：单次打包读（unpack_fx），消除"新 cell 旧 ms"撕裂
@@ -113,6 +113,7 @@ pub(crate) fn inv_check(before: &State, after: &State, who: &str, act: &str) {
             sound_on,
             btn_sound_on,
             volume,
+            rules_page: rules_page.min(255) as u8,
         };
         // ★ 2026-12-09 复盘进度（datah_111 CurMov+Move）：顺序获取（不与上面的 with_lock 嵌套，
         //   同一 GAME Mutex 嵌套会死锁）。非复盘屏写哨兵 = 不绘制。

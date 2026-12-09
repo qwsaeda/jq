@@ -67,6 +67,7 @@ POPUP_KEY = {
     "popup_game": "对局棋盘",
     "popup_replay": "复盘",
     "popup_stats": "对局信息",
+    "popup_rules": "游戏规则",
 }
 # §1 屏幕表（每个 popup 屏幕级出处）+ §4 诚实边界（自绘无出处须登记）
 sec1 = mx.split("## 1.")[1].split("## 2.")[0] if "## 1." in mx and "## 2." in mx else ""

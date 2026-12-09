@@ -20,10 +20,12 @@ use crate::state::State;
 // ★ 重构（拆按钮命中判定域）：exit/settings/newgame/difficulty/ingame 按钮几何命中拆到
 //   btn_hit.rs（纯几何判定，无 UI 状态依赖）。glob re-export 保 ui::xxx API 不变。
 mod btn_hit;
+mod rules_text; // datah_079 规则正文排版（换行/分页，纯逻辑）
 // ★ UI_DESIGN_SDD §1.2 设计令牌集中定义（调色板/尺寸/间距单一真值，组件引用不写魔数）
 pub mod token;
 pub use btn_hit::{difficulty_hit, exit_btn_hit, ingame_hit, is_outside_panel, newgame_btn_hit, settings_btn_hit, slider_thumb_cx, slider_vol_from_x}; // 按钮命中 pub API
 pub use btn_hit::{EXIT_BTN_QUIT, EXIT_BTN_STAY, SETTINGS_PANEL}; // 按钮几何常量（jni 触摸 + 测试全路径调）
+pub use rules_text::{rules_lines, rules_page_count, rules_page_lines, rules_next_page}; // datah_079 正文排版
 
 // ---- 屏态（人机对战核心子集，对齐 C ui_menu.h 同名枚举）----
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -38,6 +40,7 @@ pub enum Screen {
     ExitConfirm, // 退出确认（退出/继续）
     Replay,    // 复盘回放（棋盘 + 底部控制条，规格 §7）
     Stats,     // 战况统计（☰ btn5：事件码计数可视化，规格 §11）
+    GameRules, // 游戏规则正文（datah_079：Title 游戏规则 + Rule 文本框 + 确定，分页）
 }
 
 /// UI 状态机（人机对战）
@@ -82,6 +85,8 @@ pub struct Ui {
     ///   同步回滚到此游标（否则棋盘回退但 replay 记录还在 → 再走 seq 重复、rewind 失配）。
     ///   usize::MAX = 哨兵（fuzztest 等不关心 replay 的调用方，undo 时不回滚 replay）。
     pub undo_rp_cursors: Vec<usize>,
+    /// ★ 2026-12-09 datah_079 规则正文分页游标（0-based；touch 在正文区点击翻页）。
+    pub rules_page: usize,
 }
 
 impl Ui {
@@ -103,6 +108,7 @@ impl Ui {
             pending_cell: None,
             undo_stack: Vec::new(),
             undo_rp_cursors: Vec::new(),
+            rules_page: 0,
         }
     }
 
@@ -154,7 +160,7 @@ impl Ui {
         let covering = matches!(self.screen,
             Screen::IngameMenu | Screen::Difficulty | Screen::NewGame |
             Screen::GameSet | Screen::Settings | Screen::ExitConfirm |
-            Screen::Replay | Screen::Stats);
+            Screen::Replay | Screen::Stats | Screen::GameRules);
         if !covering {
             self.screen_snap = self.screen; // 仅栈底记录原屏
         }

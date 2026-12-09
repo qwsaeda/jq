@@ -191,7 +191,8 @@ use jni::objects::JClass;
                     restore_live_and_reset_rp();
                 }
                 ui::Screen::IngameMenu | ui::Screen::Difficulty | ui::Screen::NewGame
-                | ui::Screen::GameSet | ui::Screen::Settings | ui::Screen::Stats => {
+                | ui::Screen::GameSet | ui::Screen::Settings | ui::Screen::Stats
+                | ui::Screen::GameRules => {
                     u.cancel_popup(st); // 回 screen_snap（上层屏），而非退出 app
                 }
                 ui::Screen::ExitConfirm => { u.exit_confirm(false); } // 再按一次 BACK=取消退出

@@ -146,6 +146,10 @@ cargo test 236 全绿 / clippy 0 警 / android release 0 错 / 14 JNI 符号 / `
   （board_snapshot 内**顺序**取 rp，不与 GAME Mutex 嵌套，防死锁）。判据
   `popup_replay_draws_progress_panel_from_datah111`（突变禁用→FAIL 实测）。
   datah_076 居中变体未用（诚实边界）。
+- **UI（游戏规则正文屏 datah_079）**：Title 游戏规则 + Rule 正文（原版规则原文分页）+ 确定；
+  入口 ☰「游戏规则」（旧版误开开关面板）。「功能设置」改为 4 开关面板；声音设置入口原版未知，
+  暂放该面板下方按钮（S5 自设计，已登记）。判据 `popup_rules_draws_title_text_and_ok_from_datah079` /
+  `popup_rules_paging_changes_body` / `rules_text_wraps_and_pages_without_loss`（换行不增删内容/分页不重不漏）。
 - **炸弹完后弹窗**：规则层审计=标准终局条件（吃光/困毙/70步/1000步和棋/扛旗），未发现早终 bug；
   "不可玩了"观感主因 = 覆盖层无字不可读（已修）。终局后有再来一局/复盘入口（触摸区已验证）。
 

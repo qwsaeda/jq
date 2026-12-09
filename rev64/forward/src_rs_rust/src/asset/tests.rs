@@ -255,7 +255,7 @@ mod ui_fx_tests {
                             mutual_from_cell: None, mutual_from_ms: 0,
                             capture_piece_cell: None, capture_piece_rank: 0, capture_piece_side: 0,
                             move_from_cell: None, move_to_cell: None, move_ms: 0,
-                            sound_on: true, btn_sound_on: true, volume: 100 };
+                            sound_on: true, btn_sound_on: true, volume: 100, rules_page: 0 };
             let anim = compose_with(fx);
             diff = base.iter().zip(anim.iter()).filter(|(a, b)| a != b).count() as u32;
             if diff > 100 { break; }
@@ -1398,5 +1398,73 @@ mod replay_progress_tests {
         let (r, g, b) = (rgba[i], rgba[i + 1], rgba[i + 2]);
         assert!(b > 150 && b as i32 - r as i32 > 60,
             "重叠区按钮必须画在面板之上：实测 ({},{},{})", r, g, b);
+    }
+}
+
+/// ★ 2026-12-09 datah_079 游戏规则正文屏判据。
+mod rules_popup_tests {
+    use crate::asset::*;
+    use crate::render::coord::ViewTransform;
+
+    fn render(flip: bool, page: u8) -> Vec<u8> {
+        crate::asset::set_ui_fx(crate::asset::UiFx { rules_page: page, ..Default::default() });
+        let (w, h) = (720usize, 1280usize);
+        let mut buf = CpuTarget::new(w, h);
+        let vt = ViewTransform::new(w as i32, h as i32);
+        popup_rules(&mut buf, w, h, &vt, flip);
+        buf.into_rgba()
+    }
+
+    #[test]
+    fn popup_rules_draws_title_text_and_ok_from_datah079() {
+        let _l = crate::asset::TEST_FX_LOCK.lock().unwrap();
+        let (w, _h) = (720usize, 1280usize);
+        let rgba = render(false, 0);
+        crate::asset::set_ui_fx(crate::asset::UiFx::default()); // 复位全局
+        // 标题黑字（Title color="black"）区 (195,375)-(580,415)
+        let mut black = 0;
+        for y in 375..415 {
+            for x in 195..580 {
+                let i = (y * w + x) * 4;
+                if rgba[i] < 60 && rgba[i + 1] < 60 && rgba[i + 2] < 60 { black += 1; }
+            }
+        }
+        assert!(black > 50, "标题「游戏规则」黑字必须绘制：实测 {}", black);
+        // 正文白字（原版字体，白+黑描边）区 (176..550, 452..880)
+        let mut white = 0;
+        for y in 452..880 {
+            for x in 176..550 {
+                let i = (y * w + x) * 4;
+                if rgba[i] > 240 && rgba[i + 1] > 240 && rgba[i + 2] > 240 { white += 1; }
+            }
+        }
+        assert!(white > 100, "规则正文白字必须绘制：实测 {}", white);
+        // 确定按钮蓝渐变 (270,900)-(450,960)
+        let mut blue = 0;
+        for y in 905..955 {
+            for x in 275..445 {
+                let i = (y * w + x) * 4;
+                let (r, b) = (rgba[i], rgba[i + 2]);
+                if b > 150 && b as i32 - r as i32 > 60 { blue += 1; }
+            }
+        }
+        assert!(blue > 500, "确定按钮（btn.cfg 蓝渐变）必须绘制：实测 {}", blue);
+    }
+
+    #[test]
+    fn popup_rules_paging_changes_body() {
+        let _l = crate::asset::TEST_FX_LOCK.lock().unwrap();
+        let (w, _h) = (720usize, 1280usize);
+        let p0 = render(false, 0);
+        let p1 = render(false, 1);
+        crate::asset::set_ui_fx(crate::asset::UiFx::default());
+        let mut diff = 0;
+        for y in 452..880 {
+            for x in 176..550 {
+                let i = (y * w + x) * 4;
+                if p0[i..i + 3] != p1[i..i + 3] { diff += 1; }
+            }
+        }
+        assert!(diff > 100, "翻页后正文必须变化（第 2 页内容不同）：实测差异像素 {}", diff);
     }
 }

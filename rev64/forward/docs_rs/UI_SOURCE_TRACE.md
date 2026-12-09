@@ -34,6 +34,7 @@
 | 退出确认 ExitConfirm | **datah_025** XML（450×220，Msg+Ok/Confirm/Cancel，visible 切换）（S1） | P1 |
 | 对局信息 Stats | **datah_050** XML（420×380，icon_info.png+Title"对局信息"+Info TransTextBox+复盘/删除/返回）（S1） | P1 |
 | 复盘 Replay | **datah_107** 控制条 XML（460×60@(10,705)，5 Button 84×60）+ **datah_111** 进度条（460×88@(10,635)：CurMov EditLabel + Move Slider）+ BackDlg 无底（S1） | P1 |
+| 游戏规则 GameRules | **datah_079** XML（440×615：Title 游戏规则 黑字 + Rule TransTextBox 30,80,410,515 = 规则原文分页 + Ok 确定）（S1）；正文 = `strings::ORIG_RULES_*`（spak_res 规则原文 GBK→UTF-8 逐字） | P1 |
 | 登录 Login | **datah_038** XML（432×285，icon_file.png+Title"登录"+用户名:/密码:+User/Password EditLabel+登录/注册/游客/返回）（S1） | P1（P1 登录弹窗对齐） |
 
 ## 2. 组件级出处（皮肤/控件）
@@ -110,6 +111,12 @@
 - 判据：`popup_replay_draws_control_bar_from_datah107`（控制条外零像素 + 5 按钮蓝渐变 + 5 标签白字；
   突变删渲染 → FAIL，已实测）。
 - 诚实边界：datah_095/260 的"取消托管"按钮（原版复盘态附加控件）未实现（复盘托管通道，见 UI_COMPARE）。
+- **★ 2026-12-09 声音设置入口（S5 正向自设计）**：`datah_012`（游戏设置）内无声音控件，原版
+  `datah_001` 声音设置的入口位置未知（☰ 菜单 datah_006 8 项里也没有）。为不丢失已有功能，
+  在游戏设置面板下方 (240,895)-(480,955) 加「声音设置」按钮（样式=原版 StyleSet Button 蓝渐变）。
+  这是**自设计元素**（S5），原版无对应控件；若将来发现原版入口，应改回原版位置。
+- **★ 2026-12-09 入口映射**：☰「游戏规则」→ datah_079 正文屏（标题逐字匹配）；
+  ☰「功能设置」→ datah_012 4 开关面板。旧版「游戏规则」打开的是开关面板，与菜单项名不符。
 - **2026-12-09 进度条（datah_111）**：`<Window style="Dialog" rect="10,635,w460,h88" image="popup.cfg">`
   + `CurMov` EditLabel(15,22,65,h45) + `Move` Slider(75,20,445,h48)。显式 image="popup.cfg" → 深色半透明
   面板（非模态外壳，无全屏 dim）。绘制：`draw_centered_text`（步数）+ `draw_slider`（滑轨）；

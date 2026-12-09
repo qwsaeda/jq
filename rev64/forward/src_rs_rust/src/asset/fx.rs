@@ -44,6 +44,8 @@ pub struct UiFx {
     pub move_from_cell: Option<usize>,
     pub move_to_cell: Option<usize>,
     pub move_ms: u64,
+    /// ★ 2026-12-09 datah_079 规则正文分页游标（Ui::rules_page 的渲染快照）。
+    pub rules_page: u8,
 }
 
 // 全局 UI 视觉反馈快照（渲染线程每帧从 jni::board_snapshot 设置，build_scene 读取）。
@@ -95,6 +97,8 @@ pub(crate) fn unpack_move(v: u64) -> (Option<usize>, Option<usize>, u64) {
 pub(crate) static FX_SOUND_ON:  std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
 pub(crate) static FX_BTN_SOUND_ON:  std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
 pub(crate) static FX_VOLUME:  std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(100);
+/// ★ 2026-12-09 datah_079 规则正文分页（渲染线程每帧从 UiFx.rules_page 设置）。
+pub(crate) static FX_RULES_PAGE:  std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 /// ★ 2026-12-09 复盘进度（datah_111 CurMov+Move）：(cur, count) 打包单原子；
 ///   0xFFFF_FFFF_FFFF_FFFF = 非复盘屏/无进度。渲染线程每帧从 jni 设置，popup_replay 读取。
 pub(crate) static FX_RP_PROGRESS:  std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0xFFFF_FFFF_FFFF_FFFF);
@@ -138,6 +142,7 @@ pub fn set_ui_fx(fx: UiFx) {
     FX_SOUND_ON.store(if fx.sound_on { 1 } else { 0 }, Relaxed);
     FX_BTN_SOUND_ON.store(if fx.btn_sound_on { 1 } else { 0 }, Relaxed);
     FX_VOLUME.store(fx.volume.min(100), Relaxed);
+    FX_RULES_PAGE.store(fx.rules_page, Relaxed);
 }
 
 /// ★ ROUND_52d 测试隔离锁：`set_ui_fx`/`publish_move_anim`/`clear_move_anim` 写**全局**
@@ -154,6 +159,7 @@ pub(crate) fn ui_sound_on() -> bool { FX_SOUND_ON.load(std::sync::atomic::Orderi
 pub(crate) fn ui_btn_sound_on() -> bool { FX_BTN_SOUND_ON.load(std::sync::atomic::Ordering::Relaxed) != 0 }
 #[inline]
 pub(crate) fn ui_volume() -> u8 { FX_VOLUME.load(std::sync::atomic::Ordering::Relaxed) }
+pub(crate) fn ui_rules_page() -> usize { FX_RULES_PAGE.load(std::sync::atomic::Ordering::Relaxed) as usize }
 #[inline]
 pub(crate) fn ui_sel() -> Option<usize> {
     let v = FX_SEL.load(std::sync::atomic::Ordering::Relaxed);

@@ -13,7 +13,7 @@
 //!   **保留**：全部有原版出处（S3 位图 / S2 cfg）的皮肤——按钮 BtnNormal
 //!   （datah_207/209）、开关（btn.cfg）、滑轨（datah_241/242/244）、☰ 图标位图
 //!   （imen_icons_atlas）、☰/↩ 图标（imen_hamburger_atlas）。
-use crate::asset::{DrawTarget, Tex, blit_9slice, base_rect, dlg_label, dlg_label_black, text_rows, draw_centered_text, popup_shell, PanelSkin};
+use crate::asset::{DrawTarget, Tex, blit_9slice, base_rect, dlg_label, dlg_label_black, text_rows, draw_centered_text, draw_centered_text_colored, draw_text_at, popup_shell, PanelSkin};
 use crate::render::coord::ViewTransform;
 // ★ 2026-12-07：EventCounter import 已删——popup_game/popup_stats 签名用全路径
 //   crate::evt::EventCounter（删除自绘数字/标签后不再需要此别名）。
@@ -121,6 +121,12 @@ pub(crate) fn popup_gameset<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &V
             // 确定/取消按钮文字（原版共用图集行 9=确定 / 10=取消）
             dlg_label(t, DLG::OK_012.0, DLG::OK_012.1, DLG::OK_012.2, 255.0, 816.0, 24.0, vt);
             dlg_label(t, DLG::CANCEL_012.0, DLG::CANCEL_012.1, DLG::CANCEL_012.2, 465.0, 816.0, 24.0, vt);
+            // ★ 2026-12-09 声音设置入口（S5 正向自设计，UI_SOURCE_TRACE §4.5 登记）：
+            //   datah_012 内无此控件、原版声音设置入口未知；为不丢失已有功能补在面板下方
+            //   (240,895)-(480,955)，样式 = 原版 StyleSet Button（btn.cfg 蓝渐变）。
+            let (sx, sy, sw, sh) = base_rect(vt, 240.0, 895.0, 240.0, 60.0);
+            blit_9slice(t, Tex::BtnNormal, sx, sy, sw, sh, 8, 16, 8, 16, [255, 255, 255, 255]);
+            draw_centered_text(t, "声音设置", sx, sy, sw, sh, 30);
     }
 
     /// [Settings] 弹窗覆盖层（从 build_scene 提函数，保绘制顺序，ROUND_重构）。
@@ -324,6 +330,31 @@ pub(crate) fn popup_replay<T: DrawTarget>(t: &mut T, vt: &ViewTransform) {
                 blit_9slice(t, Tex::BtnNormal, dx, dy, dw, dh, 8, 16, 8, 16, [255, 255, 255, 255]);
                 draw_centered_text(t, label, dx, dy, dw, dh, 30);
             }
+    }
+
+    /// [GameRules] 游戏规则正文（datah_079 原版真值）：
+    ///   `<Window style="Dialog" rect="c-220,c-275,c220,c340" center="false" modal="true">`
+    ///   → 440×615 面板（720 基准 140..580 / 365..980）；
+    ///   Title `游戏规则`（TransLabel color="black"）位于 55,10,440,50；
+    ///   Rule = TransTextBox 30,80,410,515（正文=原版规则原文，分页显示）；
+    ///   Ok Button 130,535,310,595（确定）。
+    ///   分页：点正文区翻下一页（页号 Ui::rules_page → 渲染快照 FX_RULES_PAGE）。
+    pub(crate) fn popup_rules<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &ViewTransform,
+                                             flip: bool) {
+            popup_shell(t, w, h, 140.0, 365.0, 440.0, 615.0, vt, PanelSkin::Dialog);
+            // 标题（原版 Title color="black" → 黑字，无描边）
+            let (tx, ty, tw, th) = base_rect(vt, 195.0, 375.0, 385.0, 40.0);
+            draw_centered_text_colored(t, "游戏规则", tx, ty, tw, th, 30, [0, 0, 0, 255]);
+            // 正文（分页；白字 + 黑描边，浅灰面板上可读）
+            let page = super::ui_rules_page();
+            for (i, line) in crate::ui::rules_page_lines(flip, page).iter().enumerate() {
+                draw_text_at(t, line, vt, 176.0, 452.0 + i as f32 * 28.0, 22,
+                             [255, 255, 255, 255], true);
+            }
+            // 确定按钮（StyleSet Button → btn.cfg 蓝渐变）
+            let (ox, oy, ow, oh) = base_rect(vt, 270.0, 900.0, 180.0, 60.0);
+            blit_9slice(t, Tex::BtnNormal, ox, oy, ow, oh, 8, 16, 8, 16, [255, 255, 255, 255]);
+            draw_centered_text(t, "确定", ox, oy, ow, oh, 30);
     }
 
     /// [Stats] 战况统计弹窗（从 build_scene 提函数，保序）。

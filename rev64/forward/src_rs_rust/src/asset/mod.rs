@@ -225,17 +225,43 @@ mod imp {
     ///   等比缩放到目标区高 ~55%，水平/垂直居中。
     pub(crate) fn draw_centered_text<T: DrawTarget>(t: &mut T, s: &str, x: usize, y: usize,
                                          w: usize, h: usize, size: usize) {
-        let Some((buf, bw, bh)) = super::text::render_string(s, size as u32, [255, 255, 255, 255]) else { return };
+        draw_centered_text_colored(t, s, x, y, w, h, size, [255, 255, 255, 255]);
+    }
+
+    /// 同上，可指定字色。黑描边只在浅色字（白字）时画——深色字（如 Dialog 标题黑字）
+    /// 在浅灰面板上本就清晰，加黑边只会糊。
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn draw_centered_text_colored<T: DrawTarget>(t: &mut T, s: &str, x: usize, y: usize,
+                                         w: usize, h: usize, size: usize, fg: [u8; 4]) {
+        let Some((buf, bw, bh)) = super::text::render_string(s, size as u32, fg) else { return };
         let dh = ((h as f32 * 0.55) as usize).max(1);
         let scale = dh as f32 / bh.max(1) as f32;
         let dw = ((bw as f32 * scale) as usize).max(1);
         let dx = x + w.saturating_sub(dw) / 2;
         let dy = y + h.saturating_sub(dh) / 2;
-        // 黑描边（先画偏移黑字形，同尺寸对齐）
-        if let Some((sbuf, sbw, sbh)) = super::text::render_string(s, size as u32, [0, 0, 0, 255]) {
-            t.blit_rgba(&sbuf, sbw, sbh, dx + 2, dy + 2, dw, dh);
+        // 黑描边（先画偏移黑字形，同尺寸对齐）——仅白字需要
+        if fg == [255, 255, 255, 255] {
+            if let Some((sbuf, sbw, sbh)) = super::text::render_string(s, size as u32, [0, 0, 0, 255]) {
+                t.blit_rgba(&sbuf, sbw, sbh, dx + 2, dy + 2, dw, dh);
+            }
         }
         t.blit_rgba(&buf, bw, bh, dx, dy, dw, dh);
+    }
+
+    /// ★ 2026-12-09 左对齐单行文字（规则正文行；原版字体运行时光栅化）。
+    ///   `(x,y)` = 左上角（720 基准 → view）；可选黑描边（浅灰面板上的白字）。
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn draw_text_at<T: DrawTarget>(t: &mut T, s: &str, vt: &ViewTransform,
+                                  x: f32, y: f32, size: usize, fg: [u8; 4], shadow: bool) {
+        if s.is_empty() { return; }
+        let (vx, vy) = vt.to_view(x, y);
+        let Some((buf, bw, bh)) = super::text::render_string(s, size as u32, fg) else { return };
+        if shadow {
+            if let Some((sbuf, sbw, sbh)) = super::text::render_string(s, size as u32, [0, 0, 0, 255]) {
+                t.blit_rgba(&sbuf, sbw, sbh, vx as usize + 2, vy as usize + 2, bw as usize, bh as usize);
+            }
+        }
+        t.blit_rgba(&buf, bw, bh, vx as usize, vy as usize, bw as usize, bh as usize);
     }
 
 
@@ -686,6 +712,10 @@ pub(crate) fn popup_shell<T: DrawTarget>(t: &mut T, w: usize, h: usize,
         //   采用截图实测 y 而非旧常量 (270,900)——后者与截图差 27px，判据已抓出。
         //   统一走 vt 一个变换（与 C rs_ui_scale 同源），真机 20:9 / 模拟器 9:16 都对齐。
         if screen == crate::ui::Screen::Game { popup_game(t, &vt, stats); }
+        // ★ 2026-12-09 游戏规则正文（datah_079）
+        if screen == crate::ui::Screen::GameRules {
+            popup_rules(t, w, h, &vt, board.map(|s| s.mode == crate::state::MODE_FLIP).unwrap_or(false));
+        }
     }
 
     pub fn compose_board_rgba(w: usize, h: usize,
@@ -701,7 +731,7 @@ pub(crate) fn popup_shell<T: DrawTarget>(t: &mut T, w: usize, h: usize,
 pub(crate) use atlas::texture_rgba;
 pub(crate) use atlas::CpuTarget; // CPU 合成器（桌面离线 UI 门禁用，不出 crate）
 pub(crate) use imp::{blit_9slice, base_rect,
-    popup_shell, dlg_label, dlg_label_black, text_rows, draw_centered_text, PanelSkin,
+    popup_shell, dlg_label, dlg_label_black, text_rows, draw_centered_text, draw_centered_text_colored, draw_text_at, PanelSkin,
 }; // 绘制原语（popups.rs 跨域用）
 pub use imp::build_scene; // 临时截图工具用（用完删，恢复 pub(crate)）
 pub use imp::compose_board_rgba;

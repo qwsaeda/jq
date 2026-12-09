@@ -326,3 +326,26 @@ mod slider_wiring_tests {
         assert!(touch.contains("slider_vol_from_x"), "触摸必须走同一映射的反函数");
     }
 }
+
+#[cfg(test)]
+mod rules_text_tests {
+    /// ★ 2026-12-09 datah_079 规则正文排版：换行不得增删字符；分页不重不漏；下一页循环。
+    #[test]
+    fn rules_text_wraps_and_pages_without_loss() {
+        use crate::strings::{ORIG_RULES_FLIP, ORIG_RULES_LAY};
+        let norm = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+        for (flip, src) in [(false, ORIG_RULES_LAY), (true, ORIG_RULES_FLIP)] {
+            let lines = crate::ui::rules_lines(flip);
+            let joined: String = lines.concat();
+            assert_eq!(norm(&joined), norm(src), "换行/分页不得增删原文内容");
+            let pages = crate::ui::rules_page_count(flip);
+            assert!(pages >= 1);
+            let mut got = 0;
+            for p in 0..pages {
+                got += crate::ui::rules_page_lines(flip, p).len();
+            }
+            assert_eq!(got, lines.len(), "分页必须覆盖全部行，不重不漏");
+            assert_eq!(crate::ui::rules_next_page(flip, pages - 1), 0, "末页下一页回绕到首页");
+        }
+    }
+}
