@@ -66,7 +66,7 @@
 |---|---|---|---|---|---|
 | A1 | 公路线一步 | 明/暗「公路线上只能走一步」 | `board::is_road_step` → `rules::can_move` | `rprobe::a1_worker_mid_to_bottom` / `rprobe::e1_worker_same_seg` / `non_engineer_slide_empty` | ✓ |
 | A2 | 铁路直走不转弯 | 明/暗「铁路线上只能直走」 | `rail_path_straight` | `non_engineer_no_turn` / `rprobe::e1_worker_same_seg` / `rprobe::e2_worker_routes_around_camp` | ✓ |
-| A3 | 工兵铁路任意 | 明/暗「工兵可在铁路线上任意行走」 | `rail_path_engineer_path`（BFS） | `rprobe::e2_worker_routes_around_camp` / `engineer_slide_capture_mine` / `engineer_slide_capture_flag` / `move_anim` 判据 | ✓ |
+| A3 | 工兵铁路任意 | 明/暗「工兵可在铁路线上任意行走」 | `rail_path_engineer_path`（BFS） | `rprobe::e2_worker_routes_around_camp` / `engineer_slide_capture_mine` / `engineer_slide_capture_flag` / `move_path_engineer_follows_rail_not_straight_line` | ✓ |
 | A4 | 行营安全岛 | 明/暗「敌方不能吃行营中棋子」 | `can_move` is_camp 拒吃 | `rprobe::a3_worker_into_camp` / `camp_piece_can_leave_and_eat_adjacent` / `camp_to_camp_move_allowed` | ✓ |
 | A5 | 大本营 | 明「军旗必须放那/进入不能再移动」；暗「大本营地雷军旗可以吃」 | `can_move` is_base + 390 分支 | `rprobe::a4_into_base_empty` / `base_gate_does_not_peek_hidden_rank` / `base_entered_freezes_initial_piece_moves` / `layout_restrictions_follow_original_text` | ✓ |
 | B1 | 炸弹不第一行 | 明「炸弹不能放在第一行」 | `rules::validate_layout` | `layout_restrictions_follow_original_text`（炸弹第一行→拒） | ✓ |
@@ -92,6 +92,22 @@
 > ✓=实现符合原文（第一手依据验证通过）；⚠=差异/裁决（见 §2/§3）；★=实现与原文语义需解耦。
 
 ---
+
+## 1.1 机器生成的符合性证据（可复现）
+
+条款表的"✓"不是声称，而是**实际运行结果**：
+
+```bash
+python3 rev64/tools/rules_conformance_report.py   # 生成 BUSINESS_RULES_CONFORMANCE.md
+```
+
+脚本流程：解析本表 §1 → 用 `cargo test -- --list` 校验每个引用的测试名**真实存在**（防悬空名）
+→ 实际跑一遍 `cargo test` → 逐条输出 PASS/FAIL/无判据。当前结果：**24/24 条款有判据且全 PASS、
+0 悬空、0 无判据**。任何条款改坏 → 报告 FAIL，退出码非 0。
+
+证据链：规则原文（`spak_res/data_junqi_rulelay.txt`/`data_junqi_ruleflip.txt`）
+→ 条款映射（本表）→ 规格矩阵（`SPEC_RULES.md`，`spec_trace_check.py` 校验）
+→ 实测（`BUSINESS_RULES_CONFORMANCE.md`）。
 
 ## 2. 核对发现的差异清单
 
