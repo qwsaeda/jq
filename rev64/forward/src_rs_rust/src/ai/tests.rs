@@ -720,3 +720,80 @@
         st.cells[35] = Cell { rank: Rank(8), side: SIDE_RED, revealed: true };
         assert!(!discipline_veto(&st, SIDE_BLUE, 30, 35), "同级互杀不否决");
     }
+
+    // ★ 2026-12-09（AI_RULES_ALIGNMENT_SDD AL-1/AL-2，用户"送大子去死…让大子出行营送死"）：
+    //   大子空移落点危险审计。场景：蓝师长(3)@(5,0) 铁路行；红军长(2)已翻明@(5,4) 同一铁路行。
+    //   师长沿铁路滑到 (5,1)/(5,2)/(5,3) = 下一步被军长铁路滑行白吃（大子送死）；
+    //   安全替代 = (4,0)/(6,0) 竖线（军长不能转弯追）。
+    //   障碍（己方雷@(2,0)/(4,1) 行营、（8,0) 敌雷）压短竖线滑行，使横线危险滑行成为唯一最长选项
+    //   （(4,1) 是行营 +60 奖励会掩盖判据，故封住）。
+    fn big_piece_hang_position() -> crate::state::State {
+        let mut st = crate::state::State::new();
+        st.mode = MODE_LAY;
+        st.cfg = [1, 1, 1, 1, 0]; // 明棋：任意子可扛旗
+        st.turn = SIDE_BLUE;
+        st.cells[25] = Cell { rank: Rank(3), side: SIDE_BLUE, revealed: true }; // 师长 @(5,0)
+        st.cells[29] = Cell { rank: Rank(2), side: SIDE_RED, revealed: true };  // 军长 @(5,4)
+        st.cells[10] = Cell { rank: crate::state::RANK_MINE, side: SIDE_BLUE, revealed: true }; // @(2,0)
+        st.cells[21] = Cell { rank: crate::state::RANK_MINE, side: SIDE_BLUE, revealed: true }; // @(4,1) 封行营
+        st.cells[40] = Cell { rank: crate::state::RANK_MINE, side: SIDE_RED, revealed: true };  // @(8,0)
+        st.cells[52] = Cell { rank: crate::state::RANK_FLAG, side: SIDE_BLUE, revealed: true };
+        st.cells[5]  = Cell { rank: crate::state::RANK_FLAG, side: SIDE_RED, revealed: true };
+        st
+    }
+
+    #[test]
+    fn destination_risk_detects_rail_slide_hang() {
+        let st = big_piece_hang_position();
+        // 沿铁路滑到 26/27/28 → 军长下一步可滑行白吃 → 风险 = 师长材料 220
+        for to in [26usize, 27, 28] {
+            assert_eq!(destination_risk(&st, 25, to, SIDE_BLUE), 220,
+                "师长滑到 {} 应被精确判为被军长铁路滑行威胁（旧一步相邻判据看不见）", to);
+        }
+        // 竖线 (4,0) → 军长不能转弯追 → 安全
+        assert_eq!(destination_risk(&st, 25, 20, SIDE_BLUE), 0, "(4,0) 应为安全落点");
+    }
+
+    #[test]
+    fn small_piece_hang_not_penalized() {
+        // 炮灰语义（设计参数）：排长(8) 滑到同一危险区不罚（材料 70 < HANG_MIN_MATERIAL）
+        let mut st = big_piece_hang_position();
+        st.cells[25] = Cell { rank: Rank(8), side: SIDE_BLUE, revealed: true };
+        assert_eq!(destination_risk(&st, 25, 27, SIDE_BLUE), 0, "小子作炮灰，不罚");
+    }
+
+    #[test]
+    fn greedy_avoids_hanging_big_piece() {
+        let st = big_piece_hang_position();
+        let mv = ai_pick(&st, 1).expect("必须有合法着法");
+        assert!(!(mv.from == 25 && matches!(mv.to, 26..=28)),
+            "贪心不得把师长滑到军长铁路射程内（送大子）：实际 {:?}", mv);
+    }
+
+    #[test]
+    fn search_avoids_hanging_big_piece() {
+        // 搜索（level3=深度4）自身应看见反吃；本判据锁定该性质（防未来剪枝回归）。
+        let st = big_piece_hang_position();
+        let mv = ai_pick(&st, 3).expect("深搜必须有合法着法");
+        assert!(!(mv.from == 25 && matches!(mv.to, 26..=28)),
+            "搜索不得把师长滑到军长铁路射程内（送大子）：实际 {:?}", mv);
+    }
+
+    #[test]
+    fn piece_threatener_sees_rail_slide() {
+        // AL-1：师长(3)@(5,0) 被 军长(2)@(5,4) 铁路滑行威胁（旧版只看一步相邻 → None）
+        let st = big_piece_hang_position();
+        assert_eq!(piece_threatener(&st, 25, SIDE_BLUE), Some(29),
+            "军长沿铁路滑行可吃师长 → 必须判为威胁（大子保护的前提）");
+        // 小子（材料 < HANG_MIN_MATERIAL）不走铁路精确扫描，但**一步相邻**威胁仍必须可见。
+        let mut st2 = big_piece_hang_position();
+        st2.cells[25] = Cell { rank: Rank(8), side: SIDE_BLUE, revealed: true }; // 排长
+        st2.cells[29] = Cell::empty();
+        st2.cells[26] = Cell { rank: Rank(2), side: SIDE_RED, revealed: true };  // 军长相邻 @(5,1)
+        assert_eq!(piece_threatener(&st2, 25, SIDE_BLUE), Some(26), "一步相邻仍可见");
+        // 反例：无威胁（敌子移到不同行列且不可一步达）
+        let mut st3 = big_piece_hang_position();
+        st3.cells[29] = Cell::empty();
+        st3.cells[57] = Cell { rank: Rank(2), side: SIDE_RED, revealed: true }; // (11,2)
+        assert_eq!(piece_threatener(&st3, 25, SIDE_BLUE), None, "远处不可达 → 无威胁");
+    }

@@ -8,7 +8,7 @@ use crate::state::{rank_of, Cell, MODE_FLIP, MODE_LAY, Rank, RANK_BOMB, RANK_EMP
 use crate::rules;
 use super::Move;
 use super::{rank_norm, flip_pos_value}; // mod.rs 残项（贪心块未搬走，保 mod.rs）
-use super::evaluate::{enemy_flag_pos, CAMP_BONUS, CAMP_BONUS_BOMB}; // 评估域
+use super::evaluate::{enemy_flag_pos, destination_risk, CAMP_BONUS, CAMP_BONUS_BOMB}; // 评估域
 use super::search::{search_pick, MATE}; // 搜索域
 pub(crate) fn flip_info_bonus(st: &State, cell: usize) -> i32 {
     let me = st.turn;
@@ -201,6 +201,12 @@ pub fn ai_pick(st: &State, level: u8) -> Option<Move> {
             // ★ 2026-11-26 AI 智力改进：对真实吃子做落点安全/交换评估（防"挂子"）。
             //   空移/暗子目标/非吃子 → exchange_adjust 原分返回，不改变基线。
             let mut sc = exchange_adjust(st, i, t, me, sc0);
+            // ★ 2026-12-09（AI_RULES_ALIGNMENT_SDD AL-2，用户"大子出行营送死"）：**空移**落点
+            //   危险审计。exchange_adjust 只评估吃子落点；空移完全不评估 → 大子离开安全岛
+            //   进入敌铁路滑行射程被距离奖励拉过去送死。精确 can_move_any 判可达。
+            if d.rank == RANK_EMPTY {
+                sc -= destination_risk(st, i, t, me);
+            }
             // ★ ROUND_45（用户"有行营不占"实锤）：目标格=安全岛（行营/大本营）→ 加行营奖励。
             //   旧版贪心路径（level1）完全没有行营奖励 → level1 永不进行营（诊断实测：
             //   师长@(2,0) 相邻空行营，level1 选(2,0)->(5,0) 不占）。行营是安全岛（原文

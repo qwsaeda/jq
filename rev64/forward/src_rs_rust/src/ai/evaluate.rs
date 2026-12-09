@@ -252,12 +252,105 @@ pub(crate) fn piece_threatener(st: &State, idx: usize, me: crate::state::Side) -
             return Some(ai);
         }
     }
+    // ★ 2026-12-09（AI_RULES_ALIGNMENT_SDD AL-1，用户"让大子出行营送死"）：**铁路滑行威胁**。
+    //   规则依据：A-铁路（铁路滑行吃子 = 规则内合法吃子，can_move_any 是唯一真值）。
+    //   旧实现只看一步相邻 → 铁路滑行（军棋最常见吃子方式）不可见 → 大子离开安全岛进入
+    //   滑行射程不罚。只对高价值子（材料 ≥ HANG_MIN_MATERIAL）做精确可达，控制热路径成本：
+    //   沿 4 直线找第一个挡线子，是敌已翻子才调一次 can_move_any。
+    if material(my_rank.0 as i32) >= HANG_MIN_MATERIAL {
+        for (dr, dc) in [(0i32, 1i32), (0, -1), (1, 0), (-1, 0)] {
+            let (mut rr, mut cc) = (mr + dr, mc + dc);
+            while rr >= 0 && rr < crate::board::BOARD_ROWS as i32
+                && cc >= 0 && cc < crate::board::BOARD_COLS as i32 {
+                let ai = crate::board::cell_index(rr as usize, cc as usize);
+                let a = &st.cells[ai];
+                if !a.is_empty() {
+                    if a.revealed && a.side == opp {
+                        let a_rank = rank_of(a);
+                        if rank_can_eat(a_rank, my_rank) && !rank_can_eat(my_rank, a_rank)
+                            && crate::rules::can_move_any(st, ai, idx) {
+                            return Some(ai);
+                        }
+                    }
+                    break; // 第一个挡线子之后不可直达
+                }
+                rr += dr;
+                cc += dc;
+            }
+        }
+    }
     None
 }
 
 /// ★ ROUND_51：`piece_threatener` 的 bool 包装（R4 占营门控 / 快速检查用）。
 pub(crate) fn piece_threatened(st: &State, idx: usize, me: crate::state::Side) -> bool {
     piece_threatener(st, idx, me).is_some()
+}
+
+/// ★ 2026-12-09（AI_RULES_ALIGNMENT_SDD AL-1/AL-2）：**大子**门槛（材料分界）。
+///   原文未定义"大子"（只有位阶表），此为**设计参数**：取团长及以上（材料 ≥ 160）。
+///   用途：① 威胁判定的铁路精确扫描只对高价值子做（热路径成本）；② 落点危险审计只罚大子
+///   （小子可作炮灰）。
+pub(crate) const HANG_MIN_MATERIAL: i32 = 160;
+
+/// ★ 2026-12-09（AL-2，用户"大子出行营送死"实锤）：**落点危险审计**（精确规则可达）。
+///
+/// 规则依据：D-位阶 + A-铁路（敌子若下一步能合法吃我落点子，按位阶我必被吃）。
+/// `exchange_adjust` 只评估吃子落点；空移（最常见）完全不评估 → 大子被"走远"奖励拉进
+///   敌铁路滑行射程。本函数：
+///   ① `rules::try_move` 真值走一遍（规则单一真值，不重复实现走法）；
+///   ② 对敌**已翻明**子逐个 `rules::can_move_any`（含铁路滑行/行营斜线）精确判可达；
+///   ③ 敌能吃我、而我不能反吃（能吃=交换，交搜索权衡）→ 记材料损失。
+/// 不透视：未翻暗子跳过（与 `ai_score` 暗目标恒 2 同口径）。
+/// 返回正分 = 应扣的损失量纲（0 = 安全）。
+pub(crate) fn destination_risk(st: &State, from: usize, to: usize, me: crate::state::Side) -> i32 {
+    if from >= N_CELLS || to >= N_CELLS {
+        return 0;
+    }
+    let mut child = st.clone();
+    if crate::rules::try_move(&mut child, from, to).is_err() {
+        return 0;
+    }
+    if child.stage != crate::state::Stage::Play {
+        return 0; // 终局着法（扛旗等）不罚
+    }
+    let piece = &child.cells[to];
+    if piece.is_empty() {
+        return 0; // 同归于尽/落点已定
+    }
+    let my_rank = rank_of(piece).0 as i32;
+    if my_rank == RANK_FLAG.0 as i32 || my_rank == RANK_MINE.0 as i32
+        || my_rank == RANK_BOMB.0 as i32
+    {
+        return 0; // 炸弹被碰=同归（使命完成）；雷/旗不可动
+    }
+    let mat = material(my_rank);
+    if mat < HANG_MIN_MATERIAL {
+        return 0; // 小子可作炮灰（设计参数）
+    }
+    let opp = me.opposite();
+    let mut worst = 0;
+    for o in 0..N_CELLS {
+        let oc = &child.cells[o];
+        if oc.is_empty() || oc.side != opp || !oc.revealed {
+            continue;
+        }
+        let or_ = rank_of(oc).0 as i32;
+        if or_ == RANK_FLAG.0 as i32 || or_ == RANK_MINE.0 as i32 {
+            continue;
+        }
+        if !rank_can_eat(Rank(or_ as u8), Rank(my_rank as u8)) {
+            continue;
+        }
+        if rank_can_eat(Rank(my_rank as u8), Rank(or_ as u8)) {
+            continue; // 可反吃 → 交换，交搜索权衡
+        }
+        if !crate::rules::can_move_any(&child, o, to) {
+            continue;
+        }
+        worst = worst.max(mat);
+    }
+    worst
 }
 
 /// ★ ROUND_51b：`fi` 处我子（side `me`）是否存在**净得正**的相邻吃子候选（ai_score>30，
