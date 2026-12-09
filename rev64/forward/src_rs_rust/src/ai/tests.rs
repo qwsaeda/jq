@@ -833,3 +833,32 @@
                 "level{}：两子同被威胁时必须先救军长（材料 260）而不是连长（100）：着法 {:?} 后军长@{} 仍被司令威胁", lvl, mv, j);
         }
     }
+
+    // ★ 2026-12-09「AI 不透视暗子」证据实验：把所有暗子的 (rank, side) 整体轮换，
+    //   AI 选着必须不变（否则说明决策依赖了暗子真实内容）。
+    fn permute_all_hidden(st: &mut crate::state::State) {
+        let hid: Vec<usize> = (0..60)
+            .filter(|&i| !st.cells[i].is_empty() && !st.cells[i].revealed)
+            .collect();
+        if hid.len() < 2 { return; }
+        let contents: Vec<(crate::state::Rank, crate::state::Side)> =
+            hid.iter().map(|&i| (st.cells[i].rank, st.cells[i].side)).collect();
+        for (k, &i) in hid.iter().enumerate() {
+            let (r, sd) = contents[(k + 1) % hid.len()]; // 整体轮换一位
+            st.cells[i].rank = r;
+            st.cells[i].side = sd;
+        }
+    }
+
+    #[test]
+    fn ai_pick_ignores_hidden_identity() {
+        for seed in [5u64, 9, 13, 21] {
+            for lvl in [1u8, 3] {
+                let a = crate::state::State::random_flip_layout(seed);
+                let mut b = a.clone();
+                permute_all_hidden(&mut b);
+                assert_eq!(ai_pick(&a, lvl), ai_pick(&b, lvl),
+                    "seed {} level {}: AI 选着依赖了暗子真实内容（透视）", seed, lvl);
+            }
+        }
+    }
