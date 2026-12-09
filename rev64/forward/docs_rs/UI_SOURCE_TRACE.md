@@ -33,7 +33,7 @@
 | 声音设置 Settings | **datah_001** XML（450×390，icon_config.png+Title"声音设置"+静音模式:/按键声音:/音量:+Sound/BtnSound/Volume(Slider)+Ok/Cancel）（S1） | P1 + P5 |
 | 退出确认 ExitConfirm | **datah_025** XML（450×220，Msg+Ok/Confirm/Cancel，visible 切换）（S1） | P1 |
 | 对局信息 Stats | **datah_050** XML（420×380，icon_info.png+Title"对局信息"+Info TransTextBox+复盘/删除/返回）（S1） | P1 |
-| 复盘 Replay | datah_XXX 回放条（自绘，诚实边界见 §4.4） | — |
+| 复盘 Replay | **datah_107** 控制条 XML（460×60@(10,705)，5 Button 84×60）+ BackDlg 无底（S1） | P1 |
 | 登录 Login | **datah_038** XML（432×285，icon_file.png+Title"登录"+用户名:/密码:+User/Password EditLabel+登录/注册/游客/返回）（S1） | P1（P1 登录弹窗对齐） |
 
 ## 2. 组件级出处（皮肤/控件）
@@ -98,11 +98,18 @@
   有原版出处；`draw_number`（7 段自绘）**仍删除**；Info 数值框背景块（INFO_BOX_BG 半透明深色自绘）**仍删除**（无原版出处）。
 - 防回流判据：`text_rendered_from_original_font_not_selfbaked`（禁 draw_number/INFO_BOX_BG 回流）。
 
-### 4.4 复盘回放控制条 —— ★ 已删除
-- 原出处状态：无对应 datah XML 独立弹窗（回放条为对局态内置控件，纯自绘）。
-- **删除内容**：`popup_replay` 函数体清空（条底 REPLAY_STRIP_BG + 5 色块全部移除），仅保留 DrawTarget 签名兼容。
-- 防回流判据：`popup_replay_draws_nothing`（渲染后 buf 全 0）+ 静态令牌检查。
-- 突变验证：加回控制条 fill → **FAIL**（实测）。
+### 4.4 复盘回放控制条 —— ★ 2026-12-09 已从 datah_107 恢复
+- **原出处（第一手）**：`datah_107` = `<Window style="BackDlg" rect="10,705,w460,h60" image="">`
+  + 5 个 `style="Button"`：菜单(0,0,84,60)/回退(94,…)/前进(188)/跳转(282)/返回(376)，
+  text 即按钮字。即绝对 x=10/104/198/292/386，y=705-765（720 基准）。
+  `BackDlg` = StyleSet `<Style name="BackDlg" style="Dialog" image="">` → 无面板底；
+  按钮 = StyleSet `Button` 默认 `image="btn.cfg"` 蓝渐变。
+- **历史**：2026-12-07 曾以"无对应 datah XML"为由删除（当时误判；实际 datah_107 存在，
+  且 `jni/touch.rs` 的命中区一直按它实现 → 用户点的是看不见的按钮）。2026-12-09 恢复渲染。
+- 实现：`popup_replay`（5×`blit_9slice(BtnNormal)` + `draw_centered_text` 原版字体标签）。
+- 判据：`popup_replay_draws_control_bar_from_datah107`（控制条外零像素 + 5 按钮蓝渐变 + 5 标签白字；
+  突变删渲染 → FAIL，已实测）。
+- 诚实边界：datah_095/260 的"取消托管"按钮（原版复盘态附加控件）未实现（复盘托管通道，见 UI_COMPARE）。
 
 ### 4.5 弹窗面板皮肤**二分类**（`PanelSkin`）—— ★ 2026-12-08 按军棋.apk 资源重建（`sound.png` 证据已作废）
 - **★ 作废声明**：旧版"唯一证据 = `sound.png`"已作废——`sound.png` 系**正向自渲染冒充原版**（棋子=小绿块+圆环，与真原版 `orig_game_real.png` 大绿块+橙条不符）。基于它的全部"面板深炭灰半透明"结论**撤销**。
@@ -191,7 +198,7 @@
 | `ingame_menu_icon_geometry_self_consistent` | ☰ 图标几何自洽（列/行/尺寸递增与面板覆盖） | 改列中心/尺寸→FAIL |
 | `ingamemenu_keeps_original_icon_bitmaps` | ★ 防**过度**删除：☰ 原版图标位图必须在 | 删图标位图→FAIL |
 | `popup_shell_draws_dark_panel` | ★ 弹窗面板深炭灰主体已恢复（popup.cfg data_114 + orig_ingame_menu α0.786；旧 sound.png 依据已作废） | 删深炭灰填充→FAIL |
-| `popup_replay_draws_nothing` | ★ 防回流：复盘控制条已删（渲染零像素） | 加回控制条→FAIL（实测） |
+| `popup_replay_draws_control_bar_from_datah107` | 复盘控制条按 datah_107 渲染（5 蓝按钮 + 5 标签，控制条外零像素） | 删渲染→FAIL（实测） |
 | `text_rendered_from_original_font_not_selfbaked` | ★ 防回流：文字已恢复但数据源必须=原版字体 data_029（禁自烘焙 PNG 回流）；draw_number（7 段）/自绘令牌仍禁 | 删文字调用/引用自烘焙 PNG→FAIL（实测） |
 | `ingamemenu_has_original_panel_background` | ★ ☰ 深色面板底已恢复（orig_ingame_menu 实锤） | 删 t.dim→FAIL |
 

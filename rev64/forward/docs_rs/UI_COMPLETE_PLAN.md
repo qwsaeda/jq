@@ -64,7 +64,7 @@
 | 6 | GameSet 游戏设置 | `datah_012` | 面板 + Title + 4 规则开关（和棋/大本营/吃地雷/吃军旗）+ 确定/取消 | ✅ |
 | 7 | Settings 声音设置 | `datah_001` | 面板 + Title"声音设置" + 静音/按键声音开关 + 音量滑轨 + 确定/取消 | ✅ |
 | 8 | ExitConfirm 退出确认 | `datah_025` | 面板 + 问句 + 确定/取消 | ✅ |
-| 9 | Replay 复盘 | datah_XXX 回放条（无独立弹窗） | 棋盘（历史局面，无当前局动画反馈）；回放控制条**已删** | ✅（无控制条） |
+| 9 | Replay 复盘 | datah_107 控制条 | 棋盘（历史局面，无当前局动画反馈）；控制条 5 按钮（菜单/回退/前进/跳转/返回）蓝渐变+原版字体 | ✅ |
 | 10 | Stats 战况统计 | `datah_050` | 面板 + Title"对局信息" + 蓝方/红方/步数/回合标签+数值 + 复盘/删除/返回 | ✅ |
 | 11 | Login 登录 | `datah_038`（诚实边界，**无 Screen 变体**） | 非顶层屏态；datah_038 XML 对齐 + 游客=本地单机唯一真路径；无渲染实现（诚实边界） | ✅（边界） |
 
@@ -187,7 +187,7 @@
 | 元素 | 几何 | 出处 | 渲染 |
 |---|---|---|---|
 | 棋盘历史局面 | 与 Game 同棋盘+棋子（`board`） | datah_187/183 | 画（**无当前局动画反馈**：MOVE_ANIM/FX/selected 抑制，判据 `replay_screen_suppresses_anim_feedback`） |
-| 回放控制条 | ~~`REPLAY_STRIP_BG` + 5 色块~~ **已删** | 无原版出处（无独立 datah XML） | 不画（`popup_replay_draws_nothing`） |
+| 回放控制条 | 5×Button 84×60 + 标签（菜单/回退/前进/跳转/返回） | **datah_107**（BackDlg image="" 无底）+ StyleSet Button | `popup_replay` 蓝渐变 9patch + 原版字体 |
 
 ### 4.10 Stats 战况统计（`popup_stats`）
 
@@ -271,7 +271,7 @@
 | `text_rasterizer_tests`（5 条） | 原版字体尺寸/中文光栅化/图集行布局/7 图集有像素/行号契约 | 改字号/行号→FAIL |
 | `popup_shell_draws_dark_panel` | popup.cfg 弹窗（☰菜单/难度）深炭灰半透明主体已恢复（popup.cfg data_114 + orig_ingame_menu 颜色代数 α0.786） | 删深炭灰填充/改不透明→FAIL |
 | `popup_shell_draws_dialog_light_panel` | dlg.cfg Dialog 弹窗（settings/gameset/newgame/exit/stats）浅灰渐变主体（StyleSet Dialog→dlg.cfg→dlg.png 237→184） | 改深色/米色→FAIL |
-| `popup_replay_draws_nothing` | 复盘控制条已删（无原版出处） | 加回控制条→FAIL |
+| `popup_replay_draws_control_bar_from_datah107` | 复盘控制条按 datah_107 渲染（5 按钮 + 标签） | 删渲染→FAIL |
 | `replay_screen_suppresses_anim_feedback` | Replay 屏抑制当前局动画 | 删抑制→FAIL |
 | `ingamemenu_keeps_original_icon_bitmaps` | ☰ 图标位图必须保留（防过度删除） | 删图标→FAIL |
 | `ingamemenu_has_original_panel_background` | ☰ 深色面板底已恢复（orig_ingame_menu 实锤） | 删 t.dim→FAIL |
@@ -291,7 +291,7 @@
 |---|---|---|
 | 弹窗面板浅灰渐变主体 | **已启用**（StyleSet Dialog→dlg.cfg→dlg.png（datah_216）体渐变 237→184，2026-12-08 深夜终审；旧"深炭灰"系已作废 sound.png 推断） | UI_SOURCE_TRACE §4.5 |
 | Info 数值框背景（INFO_BOX_BG） | **已删**（自绘半透明深色） | §4.3 |
-| 复盘回放控制条 | **已删**（无独立 datah XML） | §4.4 |
+| 复盘回放控制条 | **已按 datah_107 恢复**（2026-12-09） | §4.4 |
 | ☰ 菜单深色面板底 | **已恢复**（orig_ingame_menu 截图实锤 + P2 采样，2026-12-08） | §4.6 |
 | draw_number（7 段数字） | **已删**（无原版出处；数值改用原版字体） | §4.3 |
 | icon_config.png 弹窗图标 | 不画（原版 0×0 控件不渲染，44 处全 0×0 实锤） | §4.1 |

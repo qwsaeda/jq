@@ -13,7 +13,7 @@
 //!   **保留**：全部有原版出处（S3 位图 / S2 cfg）的皮肤——按钮 BtnNormal
 //!   （datah_207/209）、开关（btn.cfg）、滑轨（datah_241/242/244）、☰ 图标位图
 //!   （imen_icons_atlas）、☰/↩ 图标（imen_hamburger_atlas）。
-use crate::asset::{DrawTarget, Tex, blit_9slice, base_rect, dlg_label, dlg_label_black, text_rows, popup_shell, PanelSkin};
+use crate::asset::{DrawTarget, Tex, blit_9slice, base_rect, dlg_label, dlg_label_black, text_rows, draw_centered_text, popup_shell, PanelSkin};
 use crate::render::coord::ViewTransform;
 // ★ 2026-12-07：EventCounter import 已删——popup_game/popup_stats 签名用全路径
 //   crate::evt::EventCounter（删除自绘数字/标签后不再需要此别名）。
@@ -285,15 +285,21 @@ pub(crate) fn popup_game<T: DrawTarget>(t: &mut T, vt: &ViewTransform, stats: Op
     }
 
     /// [Replay] 复盘覆盖层（从 build_scene 提函数，保序）。
-    ///   ★ 2026-12-07 用户"你自己画的UI全删除"：回放控制条为**无出处自绘**
-    ///   （无对应 datah XML 独立弹窗），已移除——复盘现在仅显示走子动画语义（无控制条）。
-pub(crate) fn popup_replay<T: DrawTarget>(t: &mut T, vt: &ViewTransform,
-                                  board: Option<&crate::state::State>) {
-            // t 借而不 move（`&*t`）：保留 DrawTarget 参数签名兼容，且让判据的"回流突变"
-            // （把控制条 fill 加回来）能编译——否则 `let _ = (t,..)` move 会让回流突变编译失败，
-            // 判据失去可杀伤性（判据 popup_replay_draws_nothing）。
-            let _t = &*t;
-            let _ = (_t, vt, board);
+    ///   ★ 2026-12-09 复盘控制条恢复（datah_107 原版真值）：
+    ///   `<Window style="BackDlg" rect="10,705,w460,h60">` + 5 个 `style="Button"`：
+    ///   菜单(0,0,w84,60)/回退(94,0)/前进(188,0)/跳转(282,0)/返回(376,0)，
+    ///   即绝对 x=10/104/198/292/386，y=705-765（720 基准）——与 jni/touch.rs 的命中区一致
+    ///   （此前触摸逻辑在、渲染被删 → 用户点的是看不见的按钮）。
+    ///   BackDlg = `style="Dialog" image=""` → 无面板底；按钮走 StyleSet Button（btn.cfg 蓝渐变）；
+    ///   文字=原版字体运行时光栅化（白字黑描边）。
+pub(crate) fn popup_replay<T: DrawTarget>(t: &mut T, vt: &ViewTransform) {
+            const LABELS: [&str; 5] = ["菜单", "回退", "前进", "跳转", "返回"];
+            for (k, &label) in LABELS.iter().enumerate() {
+                let x0 = 10.0 + k as f32 * 94.0;
+                let (dx, dy, dw, dh) = base_rect(vt, x0, 705.0, 84.0, 60.0);
+                blit_9slice(t, Tex::BtnNormal, dx, dy, dw, dh, 8, 16, 8, 16, [255, 255, 255, 255]);
+                draw_centered_text(t, label, dx, dy, dw, dh, 30);
+            }
     }
 
     /// [Stats] 战况统计弹窗（从 build_scene 提函数，保序）。

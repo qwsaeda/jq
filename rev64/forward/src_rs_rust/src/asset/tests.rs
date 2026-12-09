@@ -1171,18 +1171,43 @@ mod self_drawn_ui_removed_tests {
         assert!(light_hit, "dlg.cfg Dialog 面板必须渲染浅灰渐变（237→184）；突变改深色/米色 → FAIL");
     }
 
-    /// ② 复盘回放控制条（无对应 datah XML，纯自绘）已移除——popup_replay 不得写任何像素。
-    ///   突变：加回控制条底色/色块 → buf 非全 0 → FAIL。
+    /// ② 复盘控制条按 **datah_107 原版真值**渲染：5 个 Button（84×60 @ x=10/104/198/292/386,
+    ///   y=705-765）蓝渐变 + 原版字体标签（菜单/回退/前进/跳转/返回）。BackDlg image="" → 无面板底。
+    ///   突变：删渲染 → 按钮区无像素 → FAIL；画到控制条外（面板底回流）→ FAIL。
     #[test]
-    fn popup_replay_draws_nothing() {
+    fn popup_replay_draws_control_bar_from_datah107() {
         let _l = crate::asset::TEST_FX_LOCK.lock().unwrap();
         let (w, h) = (720usize, 1280usize);
         let mut buf = CpuTarget::new(w, h);
         let vt = ViewTransform::new(w as i32, h as i32);
-        popup_replay(&mut buf, &vt, None);
+        popup_replay(&mut buf, &vt);
         let rgba = buf.into_rgba();
-        let written = rgba.iter().any(|&b| b != 0);
-        assert!(!written, "复盘回放控制条应已删除（突变加回 → 渲染出像素）");
+        // ① 控制条区域之外不得有像素（无面板底/无其他自绘）
+        for y in 0..1280usize {
+            for x in 0..720usize {
+                if (705..765).contains(&y) && (10..470).contains(&x) { continue; }
+                let i = (y * w + x) * 4;
+                assert!(rgba[i + 3] == 0, "控制条区域外不得绘制像素：({},{})", x, y);
+            }
+        }
+        // ② 5 个按钮：中心偏上取蓝渐变（文字在中部，避字）
+        for k in 0..5usize {
+            let cx = 10 + k * 94 + 42;
+            let cy = 705 + 10;
+            let i = (cy * w + cx) * 4;
+            let (r, g, b, a) = (rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]);
+            assert!(a > 200 && b > 150 && b as i32 - r as i32 > 60,
+                "按钮 {} 应为 btn.cfg 蓝渐变：实测 ({},{},{},{})", k, r, g, b, a);
+            // ③ 文字：按钮中部区域应有近白像素
+            let mut white = 0;
+            for y in 720..760usize {
+                for x in (10 + k * 94)..(10 + k * 94 + 84) {
+                    let i = (y * w + x) * 4;
+                    if rgba[i] > 235 && rgba[i + 1] > 235 && rgba[i + 2] > 235 { white += 1; }
+                }
+            }
+            assert!(white > 10, "按钮 {} 必须有原版字体标签：白字像素={}", k, white);
+        }
     }
 
     /// ③ 文字渲染【已恢复】——但必须从**原版字体**运行时光栅化，禁止自烘焙 PNG 回流。

@@ -220,10 +220,10 @@ mod imp {
         }
     }
 
-    /// ★ 2026-12-09 终局覆盖层居中文字（原版字体 data_029 运行时光栅化）：
-    ///   白字 + 黑描边（+2,+2），在彩色色带上可读。`size` = 字号（像素高，720 基准）。
-    ///   等比缩放到色带高 ~55%，水平/垂直居中。
-    fn draw_centered_text<T: DrawTarget>(t: &mut T, s: &str, x: usize, y: usize,
+    /// ★ 2026-12-09 终局/控件居中文字（原版字体 data_029 运行时光栅化）：
+    ///   白字 + 黑描边（+2,+2），在彩色底/按钮上可读。`size` = 字号（像素高，720 基准）。
+    ///   等比缩放到目标区高 ~55%，水平/垂直居中。
+    pub(crate) fn draw_centered_text<T: DrawTarget>(t: &mut T, s: &str, x: usize, y: usize,
                                          w: usize, h: usize, size: usize) {
         let Some((buf, bw, bh)) = super::text::render_string(s, size as u32, [255, 255, 255, 255]) else { return };
         let dh = ((h as f32 * 0.55) as usize).max(1);
@@ -647,11 +647,12 @@ pub(crate) fn popup_shell<T: DrawTarget>(t: &mut T, w: usize, h: usize,
         if screen == crate::ui::Screen::NewGame { popup_newgame(t, w, h, &vt); }
         // 人机难度弹窗 datah_041
         if screen == crate::ui::Screen::Difficulty { popup_difficulty(t, w, h, &vt); }
-        // ★ 复盘控制条 datah_107 真值：
-        //   面板 460×60@(10,705)；5 按钮各 84×60 x=10/104/198/292/386 y=705-765；
-        //   5 色 菜单灰(115,115,140)/回退橙(217,102,51)/前进绿(51,166,89)/跳转紫(115,77,191)/返回蓝(51,115,230)。
-        //   旧实现条底[40,45,55]+5按钮全橙[230,128,38]是自创，本轮改真值。
-        if screen == crate::ui::Screen::Replay { popup_replay(t, &vt, board); }
+        // ★ 复盘控制条 datah_107 原版真值（popup_replay 内实现）：
+        //   `<Window style="BackDlg" rect="10,705,w460,h60">` + 5 个 style="Button"
+        //   （菜单/回退/前进/跳转/返回）各 84×60，x=10/104/198/292/386，y=705-765；
+        //   BackDlg = Dialog image="" → 无面板底；按钮走 StyleSet Button（btn.cfg 蓝渐变）。
+        //   （旧注释的"5 色"口径无第一手依据，已删除。）
+        if screen == crate::ui::Screen::Replay { popup_replay(t, &vt); }
         // 终局覆盖（rs_draw_overlay 真值）
         if let Some(st) = board {
             if st.stage == crate::state::Stage::Over {
@@ -700,7 +701,7 @@ pub(crate) fn popup_shell<T: DrawTarget>(t: &mut T, w: usize, h: usize,
 pub(crate) use atlas::texture_rgba;
 pub(crate) use atlas::CpuTarget; // CPU 合成器（桌面离线 UI 门禁用，不出 crate）
 pub(crate) use imp::{blit_9slice, base_rect,
-    popup_shell, dlg_label, dlg_label_black, text_rows, PanelSkin,
+    popup_shell, dlg_label, dlg_label_black, text_rows, draw_centered_text, PanelSkin,
 }; // 绘制原语（popups.rs 跨域用）
 pub use imp::build_scene; // 临时截图工具用（用完删，恢复 pub(crate)）
 pub use imp::compose_board_rgba;
