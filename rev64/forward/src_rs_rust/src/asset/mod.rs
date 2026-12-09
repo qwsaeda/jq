@@ -284,8 +284,9 @@ pub(crate) enum PanelSkin {
 /// 弹窗外壳（全屏模态遮罩 + 面板底）。★ 2026-12-08 用户"要原版的"+原版=军棋.apk：
 /// 面板皮肤按 [`PanelSkin`] 二分类，**依据全部来自解包业务资源**（spak_res）：
 ///
-///     - `Dialog` = `dlg.cfg`（datah_215 → dlg.png，浅灰渐变 237→184 + 灰边 105 + 深色底边 10）
-///     - `Dark`   = `popup.cfg`（data_114 → popup.png,8,8,16,16；真原版 ☰ 菜单颜色代数 α0.786）
+/// - `Dialog` = `dlg.cfg`（datah_215 → dlg.png，浅灰渐变 237→184 + 灰边 105 + 深色底边 10）
+/// - `Dark`   = `popup.cfg`（data_114 → popup.png,8,8,16,16；真原版 ☰ 菜单颜色代数 α0.786）
+///
 /// 历史：2026-12-08 曾把所有弹窗统一为深色半透明，依据仅为已作废的自渲染 `sound.png`；
 /// 现按 datah XML 的 `style=`/`image=` 属性区分（Title `color="black"` 须浅色面板）。
 /// ☰ 菜单（popup.cfg，深色）走 popup_ingamemenu 的 t.dim，不在此。
