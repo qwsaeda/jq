@@ -385,3 +385,77 @@ mod ingame_menu_scale_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod completeness_tests {
+    //! ★ 2026-12-10 用户标准：「老版是完整的，你是显示不全的」→ 元素完整性可执行判据。
+    //!   每条：子控件 ⊆ 面板、面板 ⊆ 屏幕(720×1280)、同级控件互不重叠。
+    //!   突变（控件越界/重叠/面板出屏）→ FAIL。
+    use crate::ui::*;
+
+    fn inside(child: (i32, i32, i32, i32), panel: Rect) -> bool {
+        child.0 >= panel.x && child.1 >= panel.y
+            && child.2 <= panel.x + panel.w && child.3 <= panel.y + panel.h
+    }
+    fn on_screen(x0: i32, y0: i32, x1: i32, y1: i32) -> bool {
+        x0 >= 0 && y0 >= 0 && x1 <= 720 && y1 <= 1280
+    }
+    fn no_overlap(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) -> bool {
+        a.2 <= b.0 || b.2 <= a.0 || a.3 <= b.1 || b.3 <= a.1
+    }
+    fn panel_ok(p: Rect, name: &str) {
+        assert!(on_screen(p.x, p.y, p.x + p.w, p.y + p.h), "{} 面板必须完整在屏幕内", name);
+    }
+    fn children_ok(btn: &[(i32, i32, i32, i32)], p: Rect, name: &str) {
+        for (i, &b) in btn.iter().enumerate() {
+            assert!(inside(b, p), "{} 控件{} {:?} 越出面板 {:?}", name, i, b, p);
+        }
+        for i in 0..btn.len() {
+            for j in i + 1..btn.len() {
+                assert!(no_overlap(btn[i], btn[j]), "{} 控件 {} 与 {} 重叠", name, i, j);
+            }
+        }
+    }
+
+    #[test]
+    fn all_popup_controls_fit_their_panels() {
+        panel_ok(SETTINGS_PANEL, "GameSet");
+        children_ok(&GAMESET_BTNS_ORIG, SETTINGS_PANEL, "GameSet");
+        panel_ok(SETTINGS_PANEL_ORIG, "Settings");
+        children_ok(&SETTINGS_BTNS_ORIG, SETTINGS_PANEL_ORIG, "Settings");
+        panel_ok(DIFFICULTY_PANEL, "Difficulty");
+        children_ok(&DIFF_BTNS_ORIG, DIFFICULTY_PANEL, "Difficulty");
+        // NewGame 面板 (135,482,450,315)
+        let ng = Rect { x: 135, y: 482, w: 450, h: 315 };
+        panel_ok(ng, "NewGame");
+        children_ok(&NEWGAME_BTNS_ORIG, ng, "NewGame");
+        // ExitConfirm 面板 (135,530,450,220)
+        let ex = Rect { x: 135, y: 530, w: 450, h: 220 };
+        panel_ok(ex, "ExitConfirm");
+        assert!(inside((EXIT_BTN_QUIT.x, EXIT_BTN_QUIT.y, EXIT_BTN_QUIT.x + EXIT_BTN_QUIT.w, EXIT_BTN_QUIT.y + EXIT_BTN_QUIT.h), ex));
+        assert!(inside((EXIT_BTN_STAY.x, EXIT_BTN_STAY.y, EXIT_BTN_STAY.x + EXIT_BTN_STAY.w, EXIT_BTN_STAY.y + EXIT_BTN_STAY.h), ex));
+        // ☰ 菜单：8 按钮 ⊆ 面板且互不重叠
+        let inm = Rect { x: crate::ui::token::ingame_menu::PANEL_RECT_720.0 as i32,
+                         y: crate::ui::token::ingame_menu::PANEL_RECT_720.1 as i32,
+                         w: crate::ui::token::ingame_menu::PANEL_RECT_720.2 as i32,
+                         h: crate::ui::token::ingame_menu::PANEL_RECT_720.3 as i32 };
+        panel_ok(inm, "IngameMenu");
+        children_ok(&INGAME_BTNS, inm, "IngameMenu");
+    }
+
+    #[test]
+    fn all_menu_buttons_on_screen_without_overlap() {
+        let all = [MENU_BTN_HUMAN, MENU_BTN_TWOPLAYER, MENU_BTN_NET, MENU_BTN_LOCAL,
+                   MENU_BTN_FOUR, MENU_BTN_HOUSE, MENU_BTN_SOUND];
+        for (i, r) in all.iter().enumerate() {
+            assert!(on_screen(r.x, r.y, r.x + r.w, r.y + r.h), "主菜单按钮 {} 必须完整在屏幕内", i);
+        }
+        for i in 0..all.len() {
+            for j in i + 1..all.len() {
+                let (a, b) = (all[i], all[j]);
+                assert!(no_overlap((a.x, a.y, a.x + a.w, a.y + a.h), (b.x, b.y, b.x + b.w, b.y + b.h)),
+                    "主菜单按钮 {} 与 {} 重叠", i, j);
+            }
+        }
+    }
+}
