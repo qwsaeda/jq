@@ -349,3 +349,39 @@ mod rules_text_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod ingame_menu_scale_tests {
+    /// ★ 2026-12-09 datah_006 近似对齐锁定：☰ 菜单 8 按钮 ≈ 原版 XML 以面板中心为原点 ×1.5。
+    ///   datah_006：面板 450×285 居中，IconBtn 105×135 @ x=15/120/225/330，y=25/150。
+    ///   **实测口径**（不粉饰）：面板 672×424@(24,424) vs XML×1.5 = 675×427.5@(22.5,426.25)
+    ///   （Δ≤1.5px）；按钮 x 中心逐个偏差 1.25/7.75/8.25/9.75px（手工按截图摆放，非严格等比）；
+    ///   行中心比纯模型高 ~21px（按截图实测）。故 x 容差 10、y 容差 25 = 锁定"近似"，非精确。
+    ///   突变：任一按钮挪出容差 → FAIL。
+    #[test]
+    fn ingame_menu_matches_datah006_scaled_by_1_5() {
+        let s = 1.5f32;
+        let panel_cx = 360.0f32; // 720 基准屏幕中心
+        let panel_cy = 640.0f32;
+        // XML 面板居中于屏幕：原点 (135, 497.5)
+        let (px, py) = ((720.0 - 450.0) / 2.0, (1280.0 - 285.0) / 2.0);
+        for row in 0..2usize {
+            for col in 0..4usize {
+                let k = row * 4 + col;
+                let xml_cx = px + 15.0 + 105.0 * col as f32 + 105.0 / 2.0;
+                // datah_006 行起点 y=25 / 150（行高 135，两行重叠 10px，按 XML 原值）
+                let xml_cy = py + if row == 0 { 25.0 } else { 150.0 } + 135.0 / 2.0;
+                let want_cx = panel_cx + (xml_cx - panel_cx) * s;
+                let want_cy = panel_cy + (xml_cy - panel_cy) * s;
+                let (x0, y0, x1, y1) = crate::ui::INGAME_BTNS[k];
+                let got_cx = (x0 + x1) as f32 / 2.0;
+                let got_cy = (y0 + y1) as f32 / 2.0;
+                assert!((got_cx - want_cx).abs() <= 10.0,
+                    "按钮 {} x 中心 {} 应≈ datah_006×1.5 = {}（±10 实测容差）", k, got_cx, want_cx);
+                // 行中心：截图实测行位比纯模型高 ~21px（布局按实测），容差放宽到 25
+                assert!((got_cy - want_cy).abs() <= 25.0,
+                    "按钮 {} y 中心 {} 应≈ datah_006×1.5 = {}（±25 实测容差）", k, got_cy, want_cy);
+            }
+        }
+    }
+}
