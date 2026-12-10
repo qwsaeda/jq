@@ -68,7 +68,6 @@ pub enum Tex {
     BtnNormal,   // datah_207 蓝渐变圆角按钮 9-patch (24×64)
     BtnPressed,  // datah_208 蓝渐变按下态 9-patch (24×64)
     BtnGray,     // datah_209 灰色圆角按钮 9-patch (24×64)
-    PopupPanel,  // popup.png 原版弹窗面板 9-patch (320×80)（★ 2026-12-08 实锤：popup.png 实为彩色按钮，非面板）
     /// ★ 原版 Dialog 面板皮肤本体 = datah_216 (dlg.png 24×67，datah_215 `dlg.png,8,55,16,59`)
     DlgPanel,
     BtnColor2,   // btn_color2.png 4 块渐变圆角彩色按钮 (244×61, 每块61×61)

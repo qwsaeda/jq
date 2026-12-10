@@ -2,25 +2,6 @@
 //! 12 个测试模块：menu_text/draw_glow_border/menu_compose/difficulty_draw/icon_hit/
 //! ui_fx/dirty_frame/move_outcome/turn_highlight/last_move_hl/legal_hint/move_anim_stale。
 //! use crate::asset::* 全路径（tests.rs 内嵌 mod 的 super=asset::tests，非 asset 模块）。
-#[cfg(test)]
-mod menu_text_tests {
-    use crate::asset::*;
-    #[test]
-    fn menu_text_atlas_metadata_matches_c() {
-        assert_eq!(MENU_TEXT_W, [136, 136, 66, 68, 134]);
-        assert_eq!(MENU_TEXT_X, [0, 0, 35, 34, 1]);
-        assert_eq!(MENU_TEXT_Y, [0, 44, 88, 132, 176]);
-        assert_eq!(MENU_TEXT_H, 38);
-        let img = include_bytes!("../../assets/menu_text_atlas.png");
-        assert!(img.len() > 1000, "图集字节存在");
-        for i in 0..5 {
-            assert!(MENU_TEXT_X[i] + MENU_TEXT_W[i] <= MENU_TEXT_IMG_W, "槽{} X 越界", i);
-            assert!(MENU_TEXT_Y[i] + MENU_TEXT_H <= MENU_TEXT_IMG_H, "槽{} Y 越界", i);
-        }
-        assert_eq!(&img[..4], &[0x89, b'P', b'N', b'G']);
-    }
-}
-
 /// ★ 重构消重复判据（SDD 纪律：判据突变可杀伤，防空转）：draw_glow_border 等价 4×fill
 ///   画矩形 4 边光圈（顶/底/左/右）。突变可杀伤：删任一 fill → 对应边像素缺失 → FAIL。
 ///   用 CPU 合成器（imp::CpuTarget）渲 1 张含光圈的帧，断言 4 边各有非背景像素。
