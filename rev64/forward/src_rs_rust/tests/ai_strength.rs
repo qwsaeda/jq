@@ -209,3 +209,40 @@ fn strength_and_bomb_discipline_30() {
     assert_eq!(bomb_eat, bomb_eat_strong,
         "炸弹纪律回归：炸弹吃了弱子 {} 次（吃子 {} 中仅 {} 强子）", bomb_eat - bomb_eat_strong, bomb_eat, bomb_eat_strong);
 }
+
+/// ★ 2026-12-10 OPT-5（AI_OPTIMIZATION_SDD）：难度分档必须真实有效——
+///   level4（depth5，4× 预算）对 level3（depth4）应不落下风（胜 ≥ 负）。
+///   #[ignore] 手动跑：cargo test --release --test ai_strength -- --ignored --nocapture
+///   诚实边界：30 局噪声大 + 70 步和棋结构性；本样本给的是"不是假的"下界证据，不是精确保。
+#[test]
+#[ignore]
+fn level4_not_weaker_than_level3_30() {
+    let mut wins = 0i32;   // level4 方（蓝）胜
+    let mut losses = 0i32; // level3 方（红）胜
+    let mut draws = 0i32;
+    for seed in 0..30u64 {
+        let mut st = junqi_rs::state::State::random_flip_layout(seed);
+        st.cfg = [1, 1, 1, 1, 1];
+        st.turn = SIDE_BLUE;
+        st.stage = Stage::Play;
+        st.winner = Winner::None;
+        let mut guard = 0;
+        while st.stage == Stage::Play && guard < 300 {
+            guard += 1;
+            let lvl = if st.turn == SIDE_BLUE { 4 } else { 3 };
+            let Some(mv) = ai_pick(&st, lvl) else { break };
+            if mv.is_flip {
+                if rules::flip(&mut st, mv.from).is_none() { break; }
+            } else if rules::try_move(&mut st, mv.from, mv.to).is_err() {
+                break;
+            }
+        }
+        match st.winner {
+            Winner::Blue => wins += 1,
+            Winner::Red => losses += 1,
+            _ => draws += 1,
+        }
+    }
+    println!("LVL4_VS_LVL3 胜{} 负{} 和{}", wins, losses, draws);
+    assert!(wins >= losses, "level4 不得弱于 level3：胜{} 负{} 和{}", wins, losses, draws);
+}

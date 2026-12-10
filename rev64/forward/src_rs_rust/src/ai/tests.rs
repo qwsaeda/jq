@@ -909,7 +909,6 @@
                 let mv = match ai_pick(&st, 3) { Some(m) => m, None => break };
                 // 枚举当前合法着分类
                 let mut has_camp = false;
-                let mut has_collision = false;
                 for i in 0..60usize {
                     let c = &st.cells[i];
                     if c.is_empty() || c.side != me || !c.revealed { continue; }
@@ -917,7 +916,6 @@
                         if !crate::rules::can_move(&st, i, tt) { continue; }
                         let d = &st.cells[tt];
                         if d.is_empty() && crate::board::is_camp((tt/5) as i32, (tt%5) as i32) { has_camp = true; }
-                        if !d.is_empty() && d.revealed && crate::state::rank_of(d) == crate::state::rank_of(c) && c.rank.0 < 11 { has_collision = true; }
                     }
                 }
                 samples += 1;
@@ -945,4 +943,17 @@
             }
         }
         println!("PROBE 样本={} 有营可进={} 选同级撞={} 有营却撞={}", samples, camp_avail, chose_collision, camp_and_collision);
+    }
+
+    // ★ 2026-12-10 OPT-5 诊断：各难度在稠密中局下的实际完成深度（时间阀 400ms）。
+    #[test]
+    #[ignore]
+    fn probe_depth_per_level() {
+        for lvl in [2u8, 3, 4] {
+            let st = crate::ai::dense_probe_position();
+            let t0 = std::time::Instant::now();
+            let _ = ai_pick(&st, lvl);
+            println!("LEVEL {} depth={} nodes={} ms={}", lvl,
+                crate::ai::diag_depth(), crate::ai::diag_nodes(), t0.elapsed().as_millis());
+        }
     }
