@@ -127,6 +127,8 @@ pub(crate) fn inv_check(before: &State, after: &State, who: &str, act: &str) {
             }
         });
         crate::asset::set_replay_progress(rp_cur, rp_cnt);
+        let (ll, ls) = with_lock(|_st, u, _c| (u.layout_list.clone(), u.layout_sel));
+        crate::asset::set_layout_snap(ll, ls);
         with_lock(|st, u, c| Some((
             // 布阵屏：渲染布阵态（己方半场可编辑），而非对局局面。
             if u.screen == ui::Screen::Setup { u.setup.to_state() } else { st.clone() },

@@ -74,6 +74,16 @@ impl Setup {
         lay
     }
 
+    /// 原版 30 字节布局 → 己方半场（`to_layout30` 的逆）。
+    pub fn from_layout30(lay: &[u8; 30]) -> Self {
+        let mut cells = [0u8; HALF_CELLS];
+        for (i, &v) in lay.iter().enumerate() {
+            let (lrow, lcol) = (i / 5, i % 5);
+            cells[(5 - lrow) * 5 + lcol] = v;
+        }
+        Self { cells, selected: None }
+    }
+
     /// 开局 State（明棋四人？否：两人对战，蓝先手；cfg 同 `make_default_layout`）。
     pub fn to_state(&self) -> State {
         let mut st = crate::gametest::init_from_layout_30(&self.to_layout30(), crate::state::MODE_LAY);
@@ -109,6 +119,22 @@ pub fn rank_name(v: u8) -> &'static str {
         6 => "营长", 7 => "连长", 8 => "排长", 9 => "工兵", 10 => "炸弹",
         11 => "地雷", 12 => "军旗", _ => "空",
     }
+}
+
+/// 布局目录（磁盘边界：与存档同 files/ 根，见 jni/inner_fns.rs 的路径约定）。
+pub fn layouts_dir(files_dir: &std::path::Path) -> std::path::PathBuf {
+    files_dir.join("layouts")
+}
+
+/// 下一个自动布局名（现有名称中取最小未用编号："布局1"、"布局2"…）。
+pub fn next_layout_name(existing: &[String]) -> String {
+    for n in 1..=9999u32 {
+        let cand = format!("布局{}", n);
+        if !existing.iter().any(|x| x == &cand) {
+            return cand;
+        }
+    }
+    "布局".to_string()
 }
 
 #[cfg(test)]
@@ -175,6 +201,14 @@ mod tests {
         assert_eq!(s.validate(), Some(crate::strings::QI_ERROR), "军旗不在大本营必须拒");
         s.reset();
         assert_eq!(s.validate(), None);
+    }
+
+    #[test]
+    fn auto_layout_name_picks_smallest_free() {
+        assert_eq!(next_layout_name(&[]), "布局1");
+        assert_eq!(next_layout_name(&["布局1".to_string()]), "布局2");
+        assert_eq!(next_layout_name(&["布局1".to_string(), "布局3".to_string()]), "布局2");
+        assert_eq!(next_layout_name(&["自定义".to_string()]), "布局1");
     }
 
     #[test]

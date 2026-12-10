@@ -6,6 +6,12 @@ use crate::jni::fx::*;
 use crate::jni::helpers::{jq_show_dialog, render_size};
 use crate::{evt, ui};
 use jni::objects::JClass;
+
+/// ★ 2026-12-10 布局存档目录（与存档同 files/ 根，见 inner_fns 的路径约定）。
+fn layouts_store() -> crate::save::LayoutStore {
+    crate::save::LayoutStore::new(crate::setup::layouts_dir(std::path::Path::new(
+        "/data/user/0/com.qwsaeda.junqirs/files")))
+}
     #[allow(non_snake_case)] // 名称镜像 JNI 导出符号 Java_com_qwsaeda_App_OnTouch
     pub(crate) fn Java_com_qwsaeda_App_OnTouch_inner(
         env: *mut jni::sys::JNIEnv,
@@ -106,6 +112,68 @@ use jni::objects::JClass;
                 crate::log::setprop("jq.diff_cancel", "1");
                 return 1;
             }
+            ui::Screen::Layout => {
+                // ★ 2026-12-10 datah_020：面板 400×535 居中 @(160,372.5)
+                //   列表 (180,447)-(540,812) 行高 32；按钮 y827-887：
+                //   保存(175-260)/载入(270-355，占原「改名」槽)/删除(365-450)/关闭(460-545)。
+                let (bx, by) = (x * crate::render::coord::VIRTUAL_720, y * crate::render::coord::VIRTUAL_720);
+                let store = layouts_store();
+                if (447.0..=812.0).contains(&by) && (180.0..=540.0).contains(&bx) {
+                    with_lock(|_st, u, _c| {
+                        let row = ((by - 447.0) / 32.0) as usize;
+                        if row < u.layout_list.len() { u.layout_sel = Some(row); }
+                    });
+                    return 1;
+                }
+                if (827.0..=887.0).contains(&by) {
+                    let act = if (175.0..=260.0).contains(&bx) { 0 }
+                        else if (270.0..=355.0).contains(&bx) { 1 }
+                        else if (365.0..=450.0).contains(&bx) { 2 }
+                        else if (460.0..=545.0).contains(&bx) { 3 } else { 9 };
+                    match act {
+                        0 => { // 保存：覆盖选中，否则自动新名
+                            let (name, lay) = with_lock(|_st, u, _c| (
+                                u.layout_sel.and_then(|i| u.layout_list.get(i).cloned())
+                                    .unwrap_or_else(|| crate::setup::next_layout_name(&u.layout_list)),
+                                u.setup.to_layout30()));
+                            let ok = store.save(&name, &lay).is_ok();
+                            crate::log::setprop("jq.layout_act", if ok { "save" } else { "save_fail" });
+                        }
+                        1 => { // 载入：选中 → 布阵
+                            let sel = with_lock(|_st, u, _c| u.layout_sel.and_then(|i| u.layout_list.get(i).cloned()));
+                            if let Some(name) = sel {
+                                if let Ok(lay) = store.load(&name) {
+                                    with_lock(|st, u, _c| { u.setup = crate::setup::Setup::from_layout30(&lay); u.cancel_popup(st); });
+                                    crate::log::setprop("jq.layout_act", "load");
+                                    return 1;
+                                }
+                            }
+                            crate::log::setprop("jq.layout_act", "load_fail");
+                        }
+                        2 => { // 删除
+                            let sel = with_lock(|_st, u, _c| u.layout_sel.and_then(|i| u.layout_list.get(i).cloned()));
+                            if let Some(name) = sel {
+                                let ok = store.delete(&name).is_ok();
+                                crate::log::setprop("jq.layout_act", if ok { "delete" } else { "delete_fail" });
+                            }
+                        }
+                        3 => { // 关闭
+                            with_lock(|st, u, _c| u.cancel_popup(st));
+                            crate::log::setprop("jq.layout_act", "close");
+                            return 1;
+                        }
+                        _ => {}
+                    }
+                    // 刷新列表
+                    let list = store.list();
+                    with_lock(|_st, u, _c| {
+                        u.layout_list = list;
+                        if u.layout_sel.map(|i| i >= u.layout_list.len()).unwrap_or(false) { u.layout_sel = None; }
+                    });
+                    return 1;
+                }
+                return 1;
+            }
             ui::Screen::Setup => {
                 // ★ 2026-12-10 datah_101：按钮条 460×60@(10,705)，4 Button 84×60
                 //   x=10/104/198/292/386。本轮实现 出征(1)/取消(2)/返回(3)；布局(0) 未实现。
@@ -137,6 +205,16 @@ use jni::objects::JClass;
                         }
                         2 => { with_lock(|_st, u, _c| u.setup.reset()); crate::log::setprop("jq.setup_act", "reset"); }
                         3 => { with_lock(|st, u, _c| u.cancel_popup(st)); crate::log::setprop("jq.setup_act", "back"); }
+                        0 => { // 布局 → datah_020 布局管理
+                            let list = layouts_store().list();
+                            with_lock(|st, u, _c| {
+                                u.begin_popup(st);
+                                u.layout_list = list;
+                                u.layout_sel = None;
+                                u.set_screen(ui::Screen::Layout);
+                            });
+                            crate::log::setprop("jq.setup_act", "layout");
+                        }
                         _ => { crate::log::setprop("jq.setup_act", "unimpl"); }
                     }
                     return 1;

@@ -34,6 +34,7 @@
 | 退出确认 ExitConfirm | **datah_025** XML（450×220，Msg+Ok/Confirm/Cancel，visible 切换）（S1） | P1 |
 | 对局信息 Stats | **datah_050** XML（420×380，icon_info.png+Title"对局信息"+Info TransTextBox+复盘/删除/返回）（S1） | P1 |
 | 复盘 Replay | **datah_107** 控制条 XML（460×60@(10,705)，5 Button 84×60）+ **datah_111** 进度条（460×88@(10,635)：CurMov EditLabel + Move Slider）+ BackDlg 无底（S1） | P1 |
+| 布局管理 Layout | **datah_020** XML（400×535：Title 保存布局 + ListBox 360×440 + 保存/改名/删除/关闭 85×60）→ 本轮实现 保存/载入/删除/关闭（改名槽改载入，需输入框）；布局库 = `save::layouts`（每布局 `<名>.lay` 30 字节原版格式）（S1） | P1 |
 | 布阵 Setup | **datah_101** 布局条 XML（BackDlg 无底，Button 84×60 @ x=10/104/198/292/386, y=705：布局/出征/取消/返回）（S1）；棋盘 = datax 棋盘图（S3）；棋子 = datax_177 图集（S3） | P1 |
 | 游戏规则 GameRules | **datah_079** XML（440×615：Title 游戏规则 黑字 + Rule TransTextBox 30,80,410,515 = 规则原文分页 + Ok 确定）（S1）；正文 = `strings::ORIG_RULES_*`（spak_res 规则原文 GBK→UTF-8 逐字） | P1 |
 | 登录 Login | **datah_038** XML（432×285，icon_file.png+Title"登录"+用户名:/密码:+User/Password EditLabel+登录/注册/游客/返回）（S1） | P1（P1 登录弹窗对齐） |

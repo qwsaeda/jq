@@ -335,14 +335,48 @@ pub(crate) fn popup_replay<T: DrawTarget>(t: &mut T, vt: &ViewTransform) {
     /// [Setup] 布阵编辑按钮条（datah_101 原版真值）：
     ///   `<Window style="BackDlg" rect="10,705,w460,h60" image="">` + 4 Button 84×60：
     ///   布局(0,0)/出征(94,0)/取消(188,0)/返回(376,0) → 绝对 x=10/104/198/292/386，y=705-765。
-    ///   本轮实现 出征/取消/返回；「布局」按钮依赖布局管理对话框（datah_017/020）接线，
-    ///   未实现故不画（不留假按钮；缺口登记于 UI_COMPARE）。
+    ///   4 按钮全实现：布局 → datah_020 布局管理；出征/取消/返回见 touch。
     pub(crate) fn popup_setup_bar<T: DrawTarget>(t: &mut T, vt: &ViewTransform) {
-            // 注意原版 x 值：出征 94 / 取消 188 / 返回 **376**（不是 282，中间有间隙）。
-            for (x0, label) in [(94.0f32, "出征"), (188.0, "取消"), (376.0, "返回")] {
+            // 注意原版 x 值：布局 0 / 出征 94 / 取消 188 / 返回 **376**（不是 282，中间有间隙）。
+            for (x0, label) in [(0.0f32, "布局"), (94.0, "出征"), (188.0, "取消"), (376.0, "返回")] {
                 let (dx, dy, dw, dh) = base_rect(vt, 10.0 + x0, 705.0, 84.0, 60.0);
                 blit_9slice(t, Tex::BtnNormal, dx, dy, dw, dh, 8, 16, 8, 16, [255, 255, 255, 255]);
                 draw_centered_text(t, label, dx, dy, dw, dh, 30);
+            }
+    }
+
+    /// [Layout] 布局管理（datah_020 原版真值）：
+    ///   `<Window style="Dialog" rect="0,0,400,535" center="true" modal="true">`（dlg.cfg 浅灰）
+    ///   + Title 保存布局（TransLabel black）+ ListBox (20,75,380,440)
+    ///   + 保存(15,455,100,515)/改名(110,455,195,515)/删除(205,455,290,515)/关闭(300,455,385,515)。
+    ///
+    ///   本轮实现：列表 + 保存/载入/删除/关闭。
+    ///   「改名」需文本输入框（原版此 XML 无输入控件）→ 该槽位改为「载入」，如实登记于 UI_COMPARE。
+    pub(crate) fn popup_layout<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &ViewTransform) {
+            let (px, py) = (160.0f32, 372.5f32); // (720-400)/2, (1280-535)/2
+            popup_shell(t, w, h, px, py, 400.0, 535.0, vt, PanelSkin::Dialog);
+            // 标题（黑字）
+            let (tx, ty, tw, th) = base_rect(vt, px + 55.0, py + 10.0, 390.0, 40.0);
+            draw_centered_text_colored(t, "保存布局", tx, ty, tw, th, 30, [0, 0, 0, 255]);
+            // 列表（LayoutStore 快照）：行高 32，最多 13 行；选中行高亮
+            let (lx, ly) = (px + 20.0, py + 75.0);
+            let (ll, sel) = super::layout_snap();
+            const ROW_H: usize = 32;
+            let max_rows = (440 / ROW_H).min(ll.len());
+            for (i, name) in ll.iter().take(max_rows).enumerate() {
+                let (rx, ry, rw, rh) = base_rect(vt, lx, ly + (i * ROW_H) as f32, 360.0, ROW_H as f32);
+                if sel == Some(i) {
+                    // 选中行高亮（设计决定：ListBox 选中样式未在 XML 定义，用半透明蓝）
+                    t.fill(rx, ry, rw, rh, [120, 180, 255, 170]);
+                }
+                draw_text_at(t, name, vt, lx + 8.0, ly + 4.0 + (i * ROW_H) as f32, 22,
+                             [255, 255, 255, 255], true);
+            }
+            // 4 按钮：保存/载入/删除/关闭（载入占用原「改名」槽位）
+            for (x0, label) in [(15.0f32, "保存"), (110.0, "载入"), (205.0, "删除"), (300.0, "关闭")] {
+                let (dx, dy, dw, dh) = base_rect(vt, px + x0, py + 455.0, 85.0, 60.0);
+                blit_9slice(t, Tex::BtnNormal, dx, dy, dw, dh, 8, 16, 8, 16, [255, 255, 255, 255]);
+                draw_centered_text(t, label, dx, dy, dw, dh, 28);
             }
     }
 

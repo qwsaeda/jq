@@ -42,6 +42,7 @@ pub enum Screen {
     Stats,     // 战况统计（☰ btn5：事件码计数可视化，规格 §11）
     GameRules, // 游戏规则正文（datah_079：Title 游戏规则 + Rule 文本框 + 确定，分页）
     Setup,     // 布阵编辑（datah_101/262 布局条：布局/出征/取消/返回；明棋开局前）
+    Layout,    // 布局管理（datah_020 保存布局：列表 + 保存/载入/删除/关闭）
 }
 
 /// UI 状态机（人机对战）
@@ -90,6 +91,9 @@ pub struct Ui {
     pub rules_page: usize,
     /// ★ 2026-12-10 布阵编辑态（datah_101 布局屏；明棋开局前调整己方半场）。
     pub setup: crate::setup::Setup,
+    /// ★ 2026-12-10 布局管理列表快照（datah_020；LayoutStore 的展示副本）。
+    pub layout_list: Vec<String>,
+    pub layout_sel: Option<usize>,
 }
 
 impl Ui {
@@ -113,6 +117,8 @@ impl Ui {
             undo_rp_cursors: Vec::new(),
             rules_page: 0,
             setup: crate::setup::Setup::default(),
+            layout_list: Vec::new(),
+            layout_sel: None,
         }
     }
 
@@ -164,7 +170,7 @@ impl Ui {
         let covering = matches!(self.screen,
             Screen::IngameMenu | Screen::Difficulty | Screen::NewGame |
             Screen::GameSet | Screen::Settings | Screen::ExitConfirm |
-            Screen::Replay | Screen::Stats | Screen::GameRules | Screen::Setup);
+            Screen::Replay | Screen::Stats | Screen::GameRules | Screen::Setup | Screen::Layout);
         if !covering {
             self.screen_snap = self.screen; // 仅栈底记录原屏
         }

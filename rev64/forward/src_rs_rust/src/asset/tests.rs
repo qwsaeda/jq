@@ -1482,8 +1482,8 @@ mod setup_bar_tests {
         let vt = ViewTransform::new(w as i32, h as i32);
         popup_setup_bar(&mut buf, &vt);
         let rgba = buf.into_rgba();
-        // 出征(104-188)/取消(198-282)/返回(386-470) 三按钮蓝渐变；布局槽(10-94) 本轮不画
-        for (k, x0) in [(1usize, 104usize), (2, 198), (3, 386)] {
+        // 布局(10-94)/出征(104-188)/取消(198-282)/返回(386-470) 四按钮蓝渐变
+        for (k, x0) in [(0usize, 10usize), (1, 104), (2, 198), (3, 386)] {
             let mut blue = 0;
             for y in 710..760usize {
                 for x in x0..x0 + 84 {
@@ -1494,14 +1494,45 @@ mod setup_bar_tests {
             }
             assert!(blue > 500, "按钮 {}（x={}）应为蓝渐变：实测 {}", k, x0, blue);
         }
-        // 布局槽必须为空（未实现的按钮不画 = 不留假按钮）
-        let mut any = 0;
-        for y in 710..760usize {
-            for x in 10..94usize {
+
+    }
+}
+
+/// ★ 2026-12-10 datah_020 布局管理对话框判据。
+mod layout_popup_tests {
+    use crate::asset::*;
+    use crate::render::coord::ViewTransform;
+
+    #[test]
+    fn popup_layout_draws_list_selection_and_buttons() {
+        let _l = crate::asset::TEST_FX_LOCK.lock().unwrap();
+        crate::asset::set_layout_snap(vec!["布局1".to_string(), "布局2".to_string()], Some(0));
+        let (w, h) = (720usize, 1280usize);
+        let mut buf = CpuTarget::new(w, h);
+        let vt = ViewTransform::new(w as i32, h as i32);
+        popup_layout(&mut buf, w, h, &vt);
+        crate::asset::set_layout_snap(Vec::new(), None); // 复位全局
+        let rgba = buf.into_rgba();
+        // 标题「保存布局」黑字 (215..605, 382..422)
+        let mut black = 0;
+        for y in 382..422usize { for x in 215..605usize {
+            let i = (y * w + x) * 4;
+            if rgba[i] < 60 && rgba[i + 1] < 60 && rgba[i + 2] < 60 { black += 1; }
+        }}
+        assert!(black > 50, "标题必须绘制：{}", black);
+        // 选中行高亮 (180..540, 447..479)：偏蓝（取行右端避开文字字形）
+        let i = (460 * w + 510) * 4;
+        let (r, b) = (rgba[i], rgba[i + 2]);
+        assert!(b as i32 > r as i32 + 30, "选中行须有高亮（蓝系）：({},{})", r, b);
+        // 4 按钮 y827-887：蓝渐变
+        for x0 in [175usize, 270, 365, 460] {
+            let mut blue = 0;
+            for y in 832..882usize { for x in x0..x0 + 85 {
                 let i = (y * w + x) * 4;
-                if rgba[i + 3] != 0 { any += 1; }
-            }
+                let (r, b) = (rgba[i], rgba[i + 2]);
+                if b > 150 && b as i32 - r as i32 > 60 { blue += 1; }
+            }}
+            assert!(blue > 500, "按钮 x={} 应为蓝渐变：{}", x0, blue);
         }
-        assert_eq!(any, 0, "未实现的「布局」按钮不得绘制（防假按钮）");
     }
 }

@@ -160,6 +160,18 @@ pub(crate) fn ui_btn_sound_on() -> bool { FX_BTN_SOUND_ON.load(std::sync::atomic
 #[inline]
 pub(crate) fn ui_volume() -> u8 { FX_VOLUME.load(std::sync::atomic::Ordering::Relaxed) }
 pub(crate) fn ui_rules_page() -> usize { FX_RULES_PAGE.load(std::sync::atomic::Ordering::Relaxed) as usize }
+/// ★ 2026-12-10 布局管理列表快照（datah_020）：名称列表 + 选中行。
+///   列表是动态字符串，不走 atomic；渲染线程每帧从 Ui 拷贝（Mutex 短持有）。
+pub(crate) static LAYOUT_SNAP: std::sync::Mutex<(Vec<String>, Option<usize>)> =
+    std::sync::Mutex::new((Vec::new(), None));
+pub fn set_layout_snap(list: Vec<String>, sel: Option<usize>) {
+    if let Ok(mut g) = LAYOUT_SNAP.lock() {
+        *g = (list, sel);
+    }
+}
+pub(crate) fn layout_snap() -> (Vec<String>, Option<usize>) {
+    LAYOUT_SNAP.lock().map(|g| g.clone()).unwrap_or_default()
+}
 #[inline]
 pub(crate) fn ui_sel() -> Option<usize> {
     let v = FX_SEL.load(std::sync::atomic::Ordering::Relaxed);
