@@ -27,9 +27,15 @@ pub const MENU_TEXT_IMG_H: u32 = 214;
 /// 主菜单按钮矩形（720×1280 基准，原版真值）
 /// 人机对战范围砍联网/联机/四国（SPEC_HUMAN_PLAY），只画 2 个有效按钮（与触摸命中 ui.rs 一致），
 /// 避免画了点不动的"假按钮"。
+// ★ 2026-12-10：改为直接从 ui 常量派生（单一真值）——旧手写副本在 ui 实测值更新后漂移，
+//   被判据 menu_btns_match_touch_hit 抓住。
 pub const MENU_BTNS: [(f32, f32, f32, f32); 2] = [
-    (201.6, 867.2, 516.0, 943.2),  // 人机（对齐 ui.rs MENU_BTN_HUMAN）
-    (201.6, 981.6, 516.0, 1057.6), // 两人（对齐 MENU_BTN_TWOPLAYER）
+    (crate::ui::MENU_BTN_HUMAN.x as f32, crate::ui::MENU_BTN_HUMAN.y as f32,
+     (crate::ui::MENU_BTN_HUMAN.x + crate::ui::MENU_BTN_HUMAN.w) as f32,
+     (crate::ui::MENU_BTN_HUMAN.y + crate::ui::MENU_BTN_HUMAN.h) as f32),
+    (crate::ui::MENU_BTN_TWOPLAYER.x as f32, crate::ui::MENU_BTN_TWOPLAYER.y as f32,
+     (crate::ui::MENU_BTN_TWOPLAYER.x + crate::ui::MENU_BTN_TWOPLAYER.w) as f32,
+     (crate::ui::MENU_BTN_TWOPLAYER.y + crate::ui::MENU_BTN_TWOPLAYER.h) as f32),
 ];
 pub const MENU_BASE_W: f32 = 720.0;
 pub const MENU_BASE_H: f32 = 1280.0;
