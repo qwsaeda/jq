@@ -1543,3 +1543,50 @@ mod layout_popup_tests {
         }
     }
 }
+
+/// ★ 2026-12-10 元素完整性（文字宽度）：文字不得超出其按钮/面板。
+mod text_fit_tests {
+    use crate::ui::token::{dlg_rows as DLG, ingame_menu as INM};
+
+    /// ☰ 菜单 8 项标签：按真实图集尺寸算绘制宽，必须落在自己的触摸区内且同排不重叠。
+    #[test]
+    fn ingame_menu_labels_fit_their_buttons() {
+        let target_h = 30.4f32;
+        let mut boxes: Vec<(f32, f32, usize)> = Vec::new(); // (x0, x1, row)
+        for (i, &(_row, wpx, hpx)) in DLG::INGAME_MENU_8.iter().enumerate() {
+            let dw = wpx as f32 * (target_h / hpx as f32);
+            let cx = INM::TEXT_CX_720[i];
+            let (x0, x1) = (cx - dw * 0.5, cx + dw * 0.5);
+            let (bx0, by0, bx1, _by1) = crate::ui::INGAME_BTNS[i];
+            assert!(x0 >= bx0 as f32 - 1.0 && x1 <= bx1 as f32 + 1.0,
+                "菜单项 {} 标签 ({:.1}..{:.1}) 超出按钮 ({}..{})", i, x0, x1, bx0, bx1);
+            boxes.push((x0, x1, by0 as usize / 100));
+        }
+        for a in 0..boxes.len() {
+            for b in a + 1..boxes.len() {
+                if boxes[a].2 != boxes[b].2 { continue; } // 不同排不比
+                let (a0, a1, _) = boxes[a];
+                let (b0, b1, _) = boxes[b];
+                assert!(a1 <= b0 || b1 <= a0, "菜单项 {} 与 {} 标签重叠", a, b);
+            }
+        }
+    }
+
+    /// 规则正文：最宽行（17 全角字 @ font 22）必须放得进正文框（440 面板内 380 宽）。
+    #[test]
+    fn rules_longest_line_fits_text_box() {
+        let line: String = std::iter::repeat_n('棋', crate::ui::RULES_CHARS_PER_LINE).collect();
+        let (_, w, _) = crate::asset::text::render_string(&line, 22, [255, 255, 255, 255])
+            .expect("字体可光栅化");
+        assert!(w as f32 <= 380.0, "最宽规则行 {}px 超出正文框 380px", w);
+    }
+
+    /// 确定/取消 图集标签：76px 原宽按 24 高缩放后必须放进 180px 宽按钮。
+    #[test]
+    fn ok_cancel_labels_fit_buttons() {
+        for (name, (_row, wpx, hpx)) in [("确定", DLG::OK_012), ("取消", DLG::CANCEL_012)] {
+            let dw = wpx as f32 * (24.0 / hpx as f32);
+            assert!(dw <= 180.0, "{} 标签宽 {:.0}px 超出 180px 按钮", name, dw);
+        }
+    }
+}

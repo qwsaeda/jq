@@ -25,7 +25,7 @@ mod rules_text; // datah_079 规则正文排版（换行/分页，纯逻辑）
 pub mod token;
 pub use btn_hit::{difficulty_hit, exit_btn_hit, ingame_hit, is_outside_panel, newgame_btn_hit, settings_btn_hit, slider_thumb_cx, slider_vol_from_x}; // 按钮命中 pub API
 pub use btn_hit::{EXIT_BTN_QUIT, EXIT_BTN_STAY, SETTINGS_PANEL}; // 按钮几何常量（jni 触摸 + 测试全路径调）
-pub use rules_text::{rules_lines, rules_page_count, rules_page_lines, rules_next_page}; // datah_079 正文排版
+pub use rules_text::{rules_lines, rules_page_count, rules_page_lines, rules_next_page, RULES_CHARS_PER_LINE, RULES_LINES_PER_PAGE}; // datah_079 正文排版
 
 // ---- 屏态（人机对战核心子集，对齐 C ui_menu.h 同名枚举）----
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

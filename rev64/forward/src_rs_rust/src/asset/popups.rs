@@ -191,7 +191,8 @@ pub(crate) fn popup_ingamemenu<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt:
             // ★ 用户 2026-11-24：☰菜单 8 项文字用原版共用图集（运行时原版字体光栅化）。
             //   每项字形宽高按原版实测；中心 y 逐项实测（TEXT_CY_720）。
             for i in 0..8usize {
-                let cx = INM::ICON_CX_720[i];
+                // ★ 2026-12-10：文字中心用实测值（≠ 图标中心，见 TEXT_CX_720 注释）
+                let cx = INM::TEXT_CX_720[i];
                 let cy = INM::TEXT_CY_720[i];
                 let (atlas_row, wpx, hpx) = DLG::INGAME_MENU_8[i];
                 dlg_label(t, atlas_row, wpx, hpx, cx, cy, 30.4, vt);
