@@ -310,6 +310,10 @@ print(len(cols))
     adb_ensure
     adb -s "$DEV" shell "input tap $(tap 438 659)" >/dev/null 2>&1
     wait_prop jq.difficulty 1_0 && log "PASS 切明棋（难度=1_0）" || { log "FAIL 切明棋失败"; fail=1; }
+    # ★ 2026-12-10 明棋现在先进入布阵屏（datah_101）：点「出征」(720基准 146,735 → view ×1.25)
+    adb_ensure
+    adb -s "$DEV" shell "setprop jq.setup_act NONE; input tap $(tap 182 919)" >/dev/null 2>&1
+    wait_prop jq.setup_act ready || { log "FAIL 布阵出征未响应"; fail=1; }
     # 走子：蓝 6→11（tap 两下）
     adb_ensure
     adb_ensure
