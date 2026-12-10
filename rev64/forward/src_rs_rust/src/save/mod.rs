@@ -12,8 +12,10 @@ use crate::state::{
 };
 
 // ★ 重构（拆 Replay/序列化域）：replay.rs（Replay 复盘）+ serialize.rs（State 序列化）。
+mod layouts;
 mod replay;
 mod serialize;
+pub use layouts::LayoutStore; // pub API（布局存档库）
 pub use replay::Replay; // pub API（复盘）
 pub use serialize::{deserialize_state, serialize_state}; // pub API（存档）
 // ★ 2026-12-07：cargo fix 删顶层 use 后 save/tests.rs（use crate::save::*）
