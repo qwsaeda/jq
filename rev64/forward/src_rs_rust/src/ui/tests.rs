@@ -239,9 +239,15 @@ mod settings_btn_tests {
             assert_eq!(settings_btn_hit(cx, cy, false), Some(want), "声音设置原版按钮{} 中心命中", i);
         }
         // 防复发：GameSet 确定 y=793 与 Settings 确定 y=780 是不同真值，不能混用
-        assert_eq!(settings_btn_hit(255.0, 823.0, true), Some(4), "GameSet 确定 y=823");
-        assert_eq!(settings_btn_hit(255.0, 780.0, false), Some(4), "Settings 确定 y=780");
-        assert_eq!(settings_btn_hit(255.0, 823.0, false), None, "Settings 确定不在 GameSet y");
+        // 防复发：两弹窗「确定」位置不同（GameSet 在 XML 385, Settings 在 305），不可混用
+        let (gx, gy) = (((GAMESET_BTNS_ORIG[4].0 + GAMESET_BTNS_ORIG[4].2) / 2) as f32,
+                        ((GAMESET_BTNS_ORIG[4].1 + GAMESET_BTNS_ORIG[4].3) / 2) as f32);
+        let (sx, sy) = (((SETTINGS_BTNS_ORIG[3].0 + SETTINGS_BTNS_ORIG[3].2) / 2) as f32,
+                        ((SETTINGS_BTNS_ORIG[3].1 + SETTINGS_BTNS_ORIG[3].3) / 2) as f32);
+        assert_eq!(settings_btn_hit(gx, gy, true), Some(4), "GameSet 确定中心");
+        assert_eq!(settings_btn_hit(sx, sy, false), Some(4), "Settings 确定中心");
+        assert_eq!(settings_btn_hit(gx, gy, false), None, "Settings 下 GameSet 确定中心不命中");
+        assert_eq!(settings_btn_hit(sx, sy, true), None, "GameSet 下 Settings 确定中心不命中");
     }
 }
 

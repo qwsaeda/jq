@@ -966,18 +966,20 @@ mod popup_toggle_slider_tests {
         let vt = ViewTransform::new(w as i32, h as i32);
         popup_settings(&mut buf, w, h, &vt);
         let rgba = buf.into_rgba();
-        // Volume 滑轨 SETTINGS_BTNS_ORIG[2] = 255,677-562,725（307×48，720 基准），中心 y=701。
-        // ① 轨道左段（x 270..340，避开滑块）应见蓝（datah_241 蓝胶囊）
+        // Volume 滑轨 SETTINGS_BTNS_ORIG[2]（从常量派生，布局基准修正后自动跟随）。
+        // ① 轨道左段（左缘 +10..+80，避开滑块）应见蓝（datah_241 蓝胶囊）
+        let (vx0, vy0, vx1, vy1) = crate::ui::SETTINGS_BTNS_ORIG[2];
+        let vcy = ((vy0 + vy1) / 2) as usize;
         let mut shaft_hit = false;
-        for x in 270..340usize {
-            let i = (701 * w + x) * 4;
+        for x in (vx0 as usize + 10)..(vx0 as usize + 80) {
+            let i = (vcy * w + x) * 4;
             if is_blue_btn(&rgba[i..i + 4]) { shaft_hit = true; break; }
         }
         assert!(shaft_hit, "音量轨道应=原版蓝胶囊（datah_241 / slider.cfg），突变改回平坦灰 → 不命中");
         // ② 白圆滑块（datah_244，202,202,202）：volume=100 → 中心 clamp 到 562-24=538，范围 514..562
         let mut thumb_hit = false;
-        for y in 683..719usize {
-            for x in 514..562usize {
+        for y in (vcy - 19)..(vcy + 19) {
+            for x in (vx1 as usize - 49)..(vx1 as usize) {
                 let i = (y * w + x) * 4;
                 let (r, g, b) = (rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32);
                 if r.abs_diff(g) <= 12 && g.abs_diff(b) <= 12 && (170..235).contains(&r) {
@@ -1002,10 +1004,11 @@ mod popup_toggle_slider_tests {
         let vt = ViewTransform::new(w as i32, h as i32);
         popup_settings(&mut buf, w, h, &vt);
         let rgba = buf.into_rgba();
-        // SETTINGS_BTNS_ORIG[4] = 取消 375,750-555,810；中心 (465,780)。取左缘内侧 (400,780)。
+        // SETTINGS_BTNS_ORIG[4] = 取消。采样点从常量派生（左 1/5、垂直居中，避开居中白字）。
         // ★ 2026-12-08 用户"取消按钮是灰的 说明你不对"实锤：datah_001 Ok/Cancel 均 style="Button"
         //   且无自定义 image → StyleSet Button 默认 image="btn.cfg" **蓝色**，取消=蓝渐变。
-        let i = (780 * w + 400) * 4;
+        let (x0, y0, x1, y1) = crate::ui::SETTINGS_BTNS_ORIG[4];
+        let i = ((((y0 + y1) / 2) as usize * w) + (x0 + (x1 - x0) / 5) as usize) * 4;
         let px = &rgba[i..i + 4];
         assert!(is_blue_btn(px),
             "settings 取消按钮应为蓝渐变（datah_001 style=Button 无覆盖 image → btn.cfg 蓝），实测 {:?}（突变改回 BtnGray 灰 → FAIL）",
@@ -1043,10 +1046,12 @@ mod popup_toggle_slider_tests {
         let rgba = buf.into_rgba();
         // ★ 2026-12-08 重新读 datah_012：4 项 Draw/Command/BingLei/BingQi **全 style="Button"**
         //   （非开关 Toggle），皮肤统一 = BtnNormal 蓝渐变；开/关仅状态字区分。
-        //   4 项中心 y = 513/588/663/738，取左缘内侧 x=400（按钮 345-554 @720）。
-        let centers = [513usize, 588, 663, 738];
-        for (i, &cy) in centers.iter().enumerate() {
-            let cx = 400usize;
+        //   4 项中心从 GAMESET_BTNS_ORIG 派生（单一真值；布局基准修正后不再手抄坐标）。
+        for (i, _) in (0..4).enumerate() {
+            let (x0, y0, x1, y1) = crate::ui::GAMESET_BTNS_ORIG[i];
+            // 采样点避开居中状态字（「开/关」白字会被当非蓝）：取按钮左 1/5、垂直居中。
+            let cx = (x0 + (x1 - x0) / 5) as usize;
+            let cy = ((y0 + y1) / 2) as usize;
             let pi = (cy * w + cx) * 4;
             let px = &rgba[pi..pi + 4];
             assert!(is_blue_btn(px),

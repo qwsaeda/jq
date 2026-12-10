@@ -109,18 +109,27 @@ pub(crate) fn popup_gameset<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &V
             //   ★ 2026-12-08 浅灰面板（dlg.cfg）上：Title color="black" → 染黑；标签 color="white"
             //     → 白字 + 黑描边（TransLabel 惯例，白字浅灰上可读）。
             //   标题（黑，无描边）
-            text_rows(t, Tex::GameSetText, &[(0usize, 360.0f32, 433.0f32, 200.0f32, 46.0f32)],
+            // ★ 2026-12-10 文字位置全部从 XML ×1.5 几何派生（不再手抄坐标）：
+            //   标题 XML 55,10-440,50；标签 XML 30,90-155,120（每行 +75）；确定/取消 = 按钮中心。
+            let ox = p.x as f32;
+            let oy = p.y as f32;
+            text_rows(t, Tex::GameSetText,
+                      &[(0usize, ox + 82.5, oy + 15.0, 660.0, 60.0)],
                       vt, None, [0, 0, 0, 255], false);
-            // 4 冒号标签（白 + 黑描边）
+            // 4 冒号标签（白 + 黑描边，右缘 = XML 155×1.5 = ox+232.5，行中心 = (90+120)/2×1.5）
             let mut label_rows = Vec::new();
             for r in 0..4usize {
-                let y = 490.0 + r as f32 * 75.0;
-                label_rows.push((r + 1, 235.0, y + 23.0, 140.0, 46.0)); // 冒号标签（右缘对齐 290）
+                let cy = oy + (105.0 + r as f32 * 75.0) * 1.5;
+                label_rows.push((r + 1, ox + 82.5, cy - 30.0, 210.0, 60.0));
             }
             text_rows(t, Tex::GameSetText, &label_rows, vt, None, [255, 255, 255, 255], true);
-            // 确定/取消按钮文字（原版共用图集行 9=确定 / 10=取消）
-            dlg_label(t, DLG::OK_012.0, DLG::OK_012.1, DLG::OK_012.2, 255.0, 816.0, 24.0, vt);
-            dlg_label(t, DLG::CANCEL_012.0, DLG::CANCEL_012.1, DLG::CANCEL_012.2, 465.0, 816.0, 24.0, vt);
+            // 确定/取消按钮文字（原版共用图集行 9=确定 / 10=取消），居中于按钮
+            let ok = crate::ui::GAMESET_BTNS_ORIG[4];
+            let ca = crate::ui::GAMESET_BTNS_ORIG[5];
+            dlg_label(t, DLG::OK_012.0, DLG::OK_012.1, DLG::OK_012.2,
+                      (ok.0 + ok.2) as f32 / 2.0, (ok.1 + ok.3) as f32 / 2.0, 30.0, vt);
+            dlg_label(t, DLG::CANCEL_012.0, DLG::CANCEL_012.1, DLG::CANCEL_012.2,
+                      (ca.0 + ca.2) as f32 / 2.0, (ca.1 + ca.3) as f32 / 2.0, 30.0, vt);
             // ★ 2026-12-10 声音设置入口（S5 自设计，UI_SOURCE_TRACE §4.5）：datah_012 无此控件、
             //   原版入口未知。放在弹窗内、面板下方 (240,895)-(480,955)（不占主菜单原版画面）。
             let (sx, sy, sw, sh) = base_rect(vt, 240.0, 895.0, 240.0, 60.0);
@@ -158,17 +167,26 @@ pub(crate) fn popup_settings<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &
             // ★ 2026-12-08 浅灰面板（dlg.cfg）上：Title color="black" → 染黑；标签 color="white"
             //   → 白字 + 黑描边（TransLabel 惯例，白字浅灰上可读）。
             // 标题（黑，无描边）
+            // ★ 2026-12-10 文字位置从 XML ×1.5 几何派生（480 基准；不再手抄坐标）：
+            //   标题 XML 55,10-440,50；标签 XML 40,90 / 40,165 / 40,240（高 30，左对齐）；
+            //   确定/取消 = 按钮中心（XML Button 无自定义对齐 → 引擎居中）。
+            let ox = p.x as f32;
+            let oy = p.y as f32;
             text_rows(t, Tex::SoundText, &[
-                (0usize, 382.0f32, 475.0f32, 152.0f32, 29.0f32), // 标题
+                (0usize, ox + 82.5, oy + 15.0, 660.0, 60.0), // 标题
             ], vt, Some(40), [0, 0, 0, 255], false);
-            // 3 冒号标签（白 + 黑描边）
+            // 3 冒号标签（白 + 黑描边），左缘 XML 40×1.5，行中心 (90+30/2) 等 ×1.5
             text_rows(t, Tex::SoundText, &[
-                (1, 237.0, 550.0, 119.0, 22.0), // 静音模式:（左对齐 x≈178@720）
-                (2, 237.0, 625.0, 119.0, 22.0), // 按键声音:
-                (3, 233.0, 700.0, 110.0, 22.0),  // 音量:
+                (1, ox + 60.0, oy + 90.0 * 1.5, 210.0, 45.0), // 静音模式:
+                (2, ox + 60.0, oy + 165.0 * 1.5, 210.0, 45.0), // 按键声音:
+                (3, ox + 60.0, oy + 240.0 * 1.5, 172.5, 45.0),  // 音量:
             ], vt, Some(40), [255, 255, 255, 255], true); // 行距 40（sound 图集 4 行）
-            dlg_label(t, DLG::OK_001.0, DLG::OK_001.1, DLG::OK_001.2, 220.0, 780.0, 24.0, vt); // Ok 中心（★ sound.png 实测文字中心 (220,779)，原版引擎左偏按钮中心 35px，非居中）
-            dlg_label(t, DLG::CANCEL_001.0, DLG::CANCEL_001.1, DLG::CANCEL_001.2, 430.0, 780.0, 24.0, vt); // Cancel 中心（实测 (430,779)）
+            let ok = crate::ui::SETTINGS_BTNS_ORIG[3];
+            let ca = crate::ui::SETTINGS_BTNS_ORIG[4];
+            dlg_label(t, DLG::OK_001.0, DLG::OK_001.1, DLG::OK_001.2,
+                      (ok.0 + ok.2) as f32 / 2.0, (ok.1 + ok.3) as f32 / 2.0, 30.0, vt);
+            dlg_label(t, DLG::CANCEL_001.0, DLG::CANCEL_001.1, DLG::CANCEL_001.2,
+                      (ca.0 + ca.2) as f32 / 2.0, (ca.1 + ca.3) as f32 / 2.0, 30.0, vt);
     }
 
     /// [IngameMenu] 弹窗覆盖层（从 build_scene 提函数，保绘制顺序，ROUND_重构）。
