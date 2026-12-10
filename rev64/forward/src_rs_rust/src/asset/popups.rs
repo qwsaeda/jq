@@ -184,24 +184,23 @@ pub(crate) fn popup_ingamemenu<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt:
             //   保留：8 个 ☰ 图标位图（imen_icons_atlas 原版）。
             if let Some(&(_, iw, ih)) = super::atlas::texture_rgba(Tex::ImenIcons) {
                 let cw = iw / 4; let ch = ih / 2;
-                for row in 0..2usize {
-                    for (col, &cx) in INM::ICON_COLS_720.iter().enumerate() {
-                        let cy = INM::ICON_ROWS_720[row];
-                        let (dx, dy, dw, dh) = base_rect(vt, cx - INM::ICON_DRAW_W*0.5, cy, INM::ICON_DRAW_W, INM::ICON_DRAW_H);
-                        t.blit(Tex::ImenIcons, col as u32 * cw, row as u32 * ch, cw, ch, dx, dy, dw, dh,
-                               [255,255,255,255]);
-                    }
+                // ★ 2026-12-10：逐项实测位置（ICON_CX_720 / ICON_TOP_720），不再是两行整齐网格。
+                for i in 0..8usize {
+                    let (row, col) = (i / 4, i % 4);
+                    let cx = INM::ICON_CX_720[i];
+                    let cy = INM::ICON_TOP_720[i];
+                    let (dx, dy, dw, dh) = base_rect(vt, cx - INM::ICON_DRAW_W*0.5, cy, INM::ICON_DRAW_W, INM::ICON_DRAW_H);
+                    t.blit(Tex::ImenIcons, col as u32 * cw, row as u32 * ch, cw, ch, dx, dy, dw, dh,
+                           [255,255,255,255]);
                 }
             }
             // ★ 用户 2026-11-24：☰菜单 8 项文字用原版共用图集（运行时原版字体光栅化）。
-            //   每项字形宽高按原版实测（菜单项有长有短：重新开始151px / 悔棋75px …）。
-            for row in 0..2usize {
-                for (col, &cx) in INM::ICON_COLS_720.iter().enumerate() {
-                    let i = row * 4 + col;
-                    let cy = INM::TEXT_ROWS_720[row];
-                    let (atlas_row, wpx, hpx) = DLG::INGAME_MENU_8[i];
-                    dlg_label(t, atlas_row, wpx, hpx, cx, cy, 30.4, vt);
-                }
+            //   每项字形宽高按原版实测；中心 y 逐项实测（TEXT_CY_720）。
+            for i in 0..8usize {
+                let cx = INM::ICON_CX_720[i];
+                let cy = INM::TEXT_CY_720[i];
+                let (atlas_row, wpx, hpx) = DLG::INGAME_MENU_8[i];
+                dlg_label(t, atlas_row, wpx, hpx, cx, cy, 30.4, vt);
             }
     }
 

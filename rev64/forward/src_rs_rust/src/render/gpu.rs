@@ -560,7 +560,7 @@ impl GpuRenderer {
 ///   asset.rs 增加 Tex 变体时，此处必须同补（编译期靠 exhaustiveness 无法保证，靠注释纪律 + 测试）。
 const ALL_TEX: &[Tex] = &[
     Tex::White, Tex::BoardBg, Tex::MenuBg, Tex::MenuBig, Tex::MenuSmall, Tex::House,
-    Tex::PieceFront, Tex::PieceBack, Tex::ImenIcons, Tex::ImenText, Tex::ImenHamburger,
+    Tex::PieceFront, Tex::PieceBack, Tex::ImenIcons, Tex::ImenHamburger,
     Tex::DiffText, Tex::GameSetText, Tex::NewGameText, Tex::ExitText, Tex::SoundText,
     Tex::GameInfoText,
     // ★ 原版共用弹窗文字图集（datah_001 五控件 Sound/BtnSound/Volume/确定/取消）

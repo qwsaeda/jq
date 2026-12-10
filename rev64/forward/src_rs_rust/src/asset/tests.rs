@@ -1087,19 +1087,26 @@ mod popup_design_tokens_tests {
         // UI_DESIGN_SDD §2.3：☰ 图标切片规范（列/行中心、尺寸、面板覆盖、文字在图标下）。
         // 突变（改错列中心/尺寸）→ 图标偏移/出面板 → 本判据 FAIL。
         use crate::ui::token::ingame_menu as INM;
-        // 列中心严格递增（4 列）
-        assert!(INM::ICON_COLS_720[0] < INM::ICON_COLS_720[1]
-            && INM::ICON_COLS_720[1] < INM::ICON_COLS_720[2]
-            && INM::ICON_COLS_720[2] < INM::ICON_COLS_720[3],
-            "☰ 4 列图标中心应严格递增");
+        // ★ 2026-12-10：逐项实测位置（orig_ingame_menu.png 模板匹配 差=0.00）。
+        // 行内 x 递增（每 4 项一行）
+        for row in 0..2usize {
+            for col in 0..3usize {
+                let (a, b) = (row*4+col, row*4+col+1);
+                assert!(INM::ICON_CX_720[a] < INM::ICON_CX_720[b], "☰ 行{} 第{}列 x 应递增", row, col);
+            }
+        }
         // 面板水平覆盖全部图标（含半宽）
         let (px, _, pw, _) = INM::PANEL_RECT_720;
-        assert!(INM::ICON_COLS_720[0] - INM::ICON_DRAW_W * 0.5 >= px - 1.0);
-        assert!(INM::ICON_COLS_720[3] + INM::ICON_DRAW_W * 0.5 <= px + pw + 1.0);
-        // 行中心递增 + 文字行在对应图标下方
-        assert!(INM::ICON_ROWS_720[0] < INM::ICON_ROWS_720[1]);
-        assert!(INM::TEXT_ROWS_720[0] > INM::ICON_ROWS_720[0]);
-        assert!(INM::TEXT_ROWS_720[1] > INM::ICON_ROWS_720[1]);
+        for i in 0..8usize {
+            assert!(INM::ICON_CX_720[i] - INM::ICON_DRAW_W * 0.5 >= px - 1.0, "图标{} 左缘应≥面板", i);
+            assert!(INM::ICON_CX_720[i] + INM::ICON_DRAW_W * 0.5 <= px + pw + 1.0, "图标{} 右缘应≤面板", i);
+        }
+        // 下排整体在上排之下 + 文字在图标下方（同一项）
+        for i in 0..4usize {
+            assert!(INM::ICON_TOP_720[4+i] > INM::ICON_TOP_720[i] + INM::ICON_DRAW_H, "下排应在下");
+            assert!(INM::TEXT_CY_720[i] > INM::ICON_TOP_720[i] + INM::ICON_DRAW_H * 0.9, "文字{} 应在图标下方", i);
+            assert!(INM::TEXT_CY_720[4+i] > INM::ICON_TOP_720[4+i] + INM::ICON_DRAW_H * 0.9, "文字{} 应在图标下方", 4+i);
+        }
         // 绘制尺寸正
         assert!(INM::ICON_DRAW_W > 0.0 && INM::ICON_DRAW_H > 0.0);
     }
