@@ -862,3 +862,87 @@
             }
         }
     }
+
+    // ★ 2026-12-10（用户"不先占营、能进营不进、去和同级的撞子"）：确定性探针。
+    //   蓝军长(2)@(5,2)：可斜线进行营(4,1)【安全岛，原文 rulelay/ruleflip】，
+    //   也可撞红同级军长(2)@(5,3)【同级互杀，双方消失】。
+    //   期望：进营（安全岛条款）不得输给同级互杀。
+    fn camp_vs_same_rank_position() -> crate::state::State {
+        let mut st = crate::state::State::new();
+        st.mode = MODE_LAY;
+        st.cfg = [1, 1, 1, 1, 0];
+        st.turn = SIDE_BLUE;
+        st.cells[27] = Cell { rank: Rank(2), side: SIDE_BLUE, revealed: true }; // 军长 @(5,2)
+        st.cells[28] = Cell { rank: Rank(2), side: SIDE_RED, revealed: true };  // 同级军长 @(5,3)
+        st.cells[52] = Cell { rank: crate::state::RANK_FLAG, side: SIDE_BLUE, revealed: true };
+        st.cells[5]  = Cell { rank: crate::state::RANK_FLAG, side: SIDE_RED, revealed: true };
+        st
+    }
+
+    #[test]
+    fn probe_camp_vs_same_rank() {
+        let st = camp_vs_same_rank_position();
+        for lvl in [1u8, 3u8] {
+            println!("level{} pick = {:?}", lvl, ai_pick(&st, lvl));
+        }
+        // 进营(21) 是否在同级撞(28) 之上
+    }
+
+    // ★ 2026-12-10（用户"不先占营、能进营不进、去和同级的撞子"）：行为采样诊断。
+    //   #[ignore] 手动跑：cargo test --lib probe_camp_vs_collision_stats -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn probe_camp_vs_collision_stats() {
+        let mut camp_avail = 0i64;      // 存在"进空行营"合法着
+        let mut chose_collision = 0i64; // 选了同级撞子
+        let mut camp_and_collision = 0i64; // 两者同时存在却选撞子
+        let mut samples = 0i64;
+        for seed in 0..4u64 {
+            let mut st = crate::gametest::make_default_layout();
+            st.cfg = [1, 1, 1, 1, 0];
+            st.turn = SIDE_BLUE;
+            let _ = seed; // 固定布局，多轮同局；采样只看频率
+            let mut guard = 0;
+            while st.stage == crate::state::Stage::Play && guard < 120 {
+                guard += 1;
+                let me = st.turn;
+                let mv = match ai_pick(&st, 3) { Some(m) => m, None => break };
+                // 枚举当前合法着分类
+                let mut has_camp = false;
+                let mut has_collision = false;
+                for i in 0..60usize {
+                    let c = &st.cells[i];
+                    if c.is_empty() || c.side != me || !c.revealed { continue; }
+                    for tt in 0..60usize {
+                        if !crate::rules::can_move(&st, i, tt) { continue; }
+                        let d = &st.cells[tt];
+                        if d.is_empty() && crate::board::is_camp((tt/5) as i32, (tt%5) as i32) { has_camp = true; }
+                        if !d.is_empty() && d.revealed && crate::state::rank_of(d) == crate::state::rank_of(c) && c.rank.0 < 11 { has_collision = true; }
+                    }
+                }
+                samples += 1;
+                if has_camp { camp_avail += 1; }
+                let is_collision = !mv.is_flip && !st.cells[mv.to].is_empty()
+                    && crate::state::rank_of(&st.cells[mv.to]) == crate::state::rank_of(&st.cells[mv.from]);
+                if is_collision { chose_collision += 1; }
+                if has_camp && is_collision && !crate::board::is_camp((mv.to/5) as i32, (mv.to%5) as i32) {
+                    camp_and_collision += 1;
+                    // 明细：我的子/敌子位阶、我方子是否被威胁、敌子是否威胁我方其他子
+                    let my_r = crate::state::rank_of(&st.cells[mv.from]).0;
+                    let en_r = crate::state::rank_of(&st.cells[mv.to]).0;
+                    let mine_threatened = piece_threatened(&st, mv.from, me);
+                    // 撞掉敌子后，该敌子原本威胁的我方子数
+                    let mut saved = 0;
+                    for i in 0..60usize {
+                        if !st.cells[i].is_empty() && st.cells[i].side == me && i != mv.from
+                            && piece_threatener(&st, i, me) == Some(mv.to) { saved += 1; }
+                    }
+                    println!("CASE seed{} 我子rank{}@{} 撞 敌rank{}@{} | 我被威胁={} 该敌威胁我方{}子",
+                        seed, my_r, mv.from, en_r, mv.to, mine_threatened, saved);
+                }
+                if mv.is_flip { if crate::rules::flip(&mut st, mv.from).is_none() { break; } }
+                else if crate::rules::try_move(&mut st, mv.from, mv.to).is_err() { break; }
+            }
+        }
+        println!("PROBE 样本={} 有营可进={} 选同级撞={} 有营却撞={}", samples, camp_avail, chose_collision, camp_and_collision);
+    }
