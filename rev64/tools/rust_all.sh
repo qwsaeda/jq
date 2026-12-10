@@ -391,8 +391,25 @@ print(len(cols))
     if [ "$LC_RC" -ne 0 ] || [ -z "$LC" ]; then
         log "FAIL logcat 取日志失败（rc=$LC_RC/空输出）——禁止当 0 Fatal 假绿"; fail=1
     else
-        F=$(printf '%s\n' "$LC" | grep -c 'Fatal signal\|Surface has already been released\|No pending exception')
-        [ "$F" = 0 ] && log "PASS 无 Fatal" || { log "FAIL Fatal=$F"; fail=1; }
+        # ★ 2026-12-10 判据误报修复：旧版统计 logcat 里**任意** Fatal signal，
+        #   把系统服务崩溃（audioserver/HIDL 在模拟器上常见）算成本 app 失败。
+        #   本判据的意图（见文件头）= 本 app 稳定；故只统计归属本 app 的行：
+        #   ① pid 匹配本 app 进程；② 行内含 com.qwsaeda / libjunqi；
+        #   ③ Surface/exception 类（通常是本 app 渲染线程）。
+        #   被排除的系统崩溃**打印出来**（不静默）。
+        APP_PID=$(adb -s "$DEV" shell pidof com.qwsaeda.junqirs 2>/dev/null | tr -d '\r' | awk '{print $1}')
+        FATAL_ALL=$(printf '%s\n' "$LC" | grep -E 'Fatal signal|Surface has already been released|No pending exception')
+        F=$(printf '%s\n' "$FATAL_ALL" \
+            | grep -E "(pid ${APP_PID:-__none__})|com\.qwsaeda|libjunqi|Surface has already been released|No pending exception" \
+            | grep -vc '^$' || true)
+        EXCLUDED=$(printf '%s\n' "$FATAL_ALL" \
+            | grep -Ev "(pid ${APP_PID:-__none__})|com\.qwsaeda|libjunqi|Surface has already been released|No pending exception" \
+            | grep -vc '^$' || true)
+        if [ "${EXCLUDED:-0}" -gt 0 ]; then
+            log "NOTE 排除 ${EXCLUDED} 条非本 app 的 Fatal（系统服务崩溃，非本 app）："
+            printf '%s\n' "$FATAL_ALL" | grep -Ev "(pid ${APP_PID:-__none__})|com\.qwsaeda|libjunqi|Surface" | head -3 | sed 's/^/      /'
+        fi
+        [ "$F" = 0 ] && log "PASS 无 Fatal（本 app，pid=${APP_PID:-?}）" || { log "FAIL Fatal=$F（本 app）"; fail=1; }
     fi
     # ===== 真机（DEV=DEV_REAL）：无属性判据路线（对齐 real_device.sh realjudge）=====
     #   Android 17 拒绝 native 写 jq.*，全程不碰 getprop/wait_prop：
