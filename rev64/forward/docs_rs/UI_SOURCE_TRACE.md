@@ -50,7 +50,7 @@
 | 设置项状态字"开/关" | **★ 2026-12-08 已恢复**：字形 = 原版字体 `data_029`（运行时光栅化）+ 字串 = 原版 datah_012 `text=`（开/关）；**皮肤 = 原版 Button 蓝渐变**（datah_001 `Sound`/`BtnSound`、datah_012 `Draw`/`Command`/`BingLei`/`BingQi` **全 `style="Button"` 非开关**，StyleSet Button 默认 `image="btn.cfg"`） | P4（`text_rendered_from_original_font_not_selfbaked`）+ P2（蓝渐变 (33,130,203)） |
 | 音量滑轨 | **slider.cfg** = `datah_240`（`slider_shaft.png,16,0,32,48`）+ `datah_243`（`slider_thumb.png,0,0,48,48`）；纹理 **datah_241**(蓝胶囊)/**datah_242**(灰胶囊)/**datah_244**(白圆)（**S3**，2026-12-07 溯源接入） | **★ 2026-12-08 回退为真纹理渲染**：轨道 = `datah_241` 蓝胶囊（alpha 遮罩 36×16 横条，两端留 6px 圆头、中段横向 9patch 拉伸）+ 滑块 = `datah_244` 不透明白圆 (202,202,202)（`datah_243` `0,0,48,48` 不拉伸，中心 clamp 轨道内） |
 | 小按钮 sbtn | **sbtn.cfg** = `datah_228`（`sbtn.png,8,19,16,20`）+ `datah_229/233`（sbtn1/sbtn2） | P3 |
-| ☰ 菜单 8 图标 | 原版 `imen_icons_atlas.png`（datax 图标组，S3）；图标文字 = 原版图集行 13-20（S4） | P4（ingame_menu 几何自洽判据） |
+| ☰ 菜单 8 图标 | **派生**：`imen_icons_atlas.png` 系 orig_ingame_menu.png 截图裁剪（S3 派生，非原版资源——原版资源在 pak 清单/res 中均无，见 §4.6）；图标文字 = 图集行 13-20（S4） | P4（ingame_menu 几何自洽判据） |
 | 对局信息数值框 | Info TransTextBox（datah_050 rect 30,75,390,285）；**★ 2026-12-08 数值用原版字体 data_029 光栅化**（替代 7 段自绘，有原版出处）；3 按钮皮肤（datah_207）**保留** | P1（布局 rect）+ P4（`text_rendered_from_original_font_not_selfbaked` 禁自烘焙回流） |
 | 弹窗标题/标签文字 | **★ 2026-12-08 已恢复**：字形 = 原版字体 `data_029`（运行时 ab_glyph 光栅化，S4）+ 字串 = 原版 datah XML `text=`（S1）；**替代自烘焙图集**（零自造中间产物） | P4（`text_rendered_from_original_font_not_selfbaked` 禁自烘焙 PNG 回流 + text 单测中文光栅化） |
 | 对话框 9patch | **popup.cfg** = `data_114`（`popup.png,8,8,16,16`，datah_006/041 用） | P3 |
@@ -100,6 +100,20 @@
 - **★ 2026-12-08**：数值（蓝方/红方/步数/回合）改用**原版字体 data_029 光栅化**渲染（`render_string`→`blit_rgba`），
   有原版出处；`draw_number`（7 段自绘）**仍删除**；Info 数值框背景块（INFO_BOX_BG 半透明深色自绘）**仍删除**（无原版出处）。
 - 防回流判据：`text_rendered_from_original_font_not_selfbaked`（禁 draw_number/INFO_BOX_BG 回流）。
+
+### 4.6 资产出处审计（2026-12-10，像素级对原版 884 条解包清单）
+
+用户指正「这个图集肯定不原版」→ 复核方法：把 `assets/` 每个 PNG 与 pak 清单内全部 PNG 做**像素级**全等比对
+（字节指纹不可靠：PNG 重编码会改字节不改像素）。
+
+结果：PNG 26 个中仅 8 个与原版资源像素全等。**派生/重制**：board_bg / difficulty_text_atlas /
+dlg_d001_text / exit_text_atlas / forward_text_atlas / gameinfo_text_atlas / gameset_text_atlas /
+icon_house / imen_hamburger_atlas / imen_icons_atlas / imen_text_atlas / menu_bg / menu_btn_big /
+menu_btn_small / menu_text_atlas / newgame_text_atlas / popup_panel / sound_text_atlas。
+
+其中文字图集是"原版文字 + 原版字体"的运行时合成产物（合法但非原版文件）；图标图集是截图裁剪。
+**原版菜单图标在正向合法依据中不可得**（pak 清单无、APK res/ 只有启动图标；应在 32 位 so 内，按纯正向纪律不提取）。
+派生图仍保留使用（现有最佳），但文档不得再称其为原版。
 
 ### 4.4 复盘回放控制条 —— ★ 2026-12-09 已从 datah_107 恢复
 - **原出处（第一手）**：`datah_107` = `<Window style="BackDlg" rect="10,705,w460,h60" image="">`
@@ -193,7 +207,7 @@
 ### 4.6 ☰ 菜单深色面板底 —— ★ 2026-12-08 已恢复（原版出处实锤）
 - **★ 2026-12-08 决定性溯源**：`orig_ingame_menu.png` 原版截图实锤——☰ 菜单有**深色半透明面板底**（datah_006 `<Window style="Dialog" rect="0,0,450,285" image="popup.cfg" modal="true">`）；P2 采样：面板内 (22,31,0)/边框 (105,105,105)（棋盘透出微光=半透明）。
 - **恢复内容**：`popup_ingamemenu` 的 `t.dim(PANEL_RECT_720, 55, 255)`（≈0.78 压暗=深色半透明）——**有原版出处**（P5 截图 + P2 采样），非"无出处自绘"。
-- 2026-12-07 曾误删，2026-12-08 按"我要的是原版出处"恢复。8 个 ☰ 图标位图（imen_icons_atlas 原版）始终保留。
+- 2026-12-07 曾误删，2026-12-08 按"我要的是原版出处"恢复。8 个 ☰ 图标位图始终保留，但 **imen_icons_atlas 是截图裁剪的派生图**（2026-12-10 实锤：不在原版 pak 清单，模板匹配只命中它自己）。
 - 防回流判据：`ingamemenu_has_original_panel_background`（**必须**有半透明黑面板 quad；突变删 t.dim → FAIL）。
 
 ### 4.7 保留清单（有原版出处，不许删）
@@ -202,7 +216,7 @@
 | 按钮（确定/取消/设置项，全蓝） | btn.cfg→datah_207（S3）；StyleSet Button 默认 `image="btn.cfg"`，XML 未覆盖 | cancel=蓝判据（`ui_color_check` 10 项含取消=蓝） |
 | 设置项皮肤（datah_001/012 全 style=Button） | btn.cfg datah_207（★ 2026-12-08 重新读 datah XML：非开关 Toggle，蓝渐变） | `settings_toggle_skin_reflects_state` / `gameset_toggle_reflects_cfg_state` |
 | 音量滑轨（蓝胶囊轨道+白圆滑块） | datah_241（slider.cfg=datah_240）+ datah_244（slider_thumb.cfg=datah_243） | `slider_uses_original_textures` |
-| ☰ 8 图标 + ☰/↩ 图标 | imen_icons_atlas / imen_hamburger_atlas（S3） | `ingamemenu_keeps_original_icon_bitmaps` |
+| ☰ 8 图标 + ☰/↩ 图标 | imen_icons_atlas / imen_hamburger_atlas（S3 **派生**，截图裁剪） | `ingamemenu_keeps_original_icon_bitmaps` |
 | 主菜单（背景/按钮/房子） | datax_294 / menu_btn_big / menu_btn_small / icon_house（S3） | `menu_compose_tests` |
 
 ## 5. 判据清单（出处溯源的"证明"侧，突变可杀伤）

@@ -820,7 +820,7 @@ jq.setentry/OnEvent soundset 触发），渲染精确但非 ☰ 常规可达，�
 | 字体字形（全部 UI 文字） | 自烘焙图集（data_font_all.ttf 非 APK 内资源）；仅 XML 文本内容有出处，字形无出处 | `dlg_label`/`dlg_label_tex`/`text_rows` 三函数整体移除 + popups.rs 全部文字调用清零 |
 | ☰ 菜单深色面板底 | `t.dim` 半透明黑自绘 | 移除（☰ 图标位图保留） |
 
-**保留清单**（有原版出处，不许删）：按钮 datah_207/209/208、开关 btn.cfg(datah_205)+datah_207/209、滑轨 datah_241/242/244、☰ 8 图标 imen_icons_atlas、☰/↩ 图标 imen_hamburger_atlas、主菜单 datax_294 + 按钮/房子位图。
+**保留清单**（不许删）：按钮 datah_207/209/208、开关 btn.cfg(datah_205)+datah_207/209、滑轨 datah_241/242/244、☰ 8 图标 imen_icons_atlas（派生图，2026-12-10 审计）、☰/↩ 图标 imen_hamburger_atlas、主菜单 datax_294 + 按钮/房子位图。
 
 **删除后 UI 效果**：弹窗无背景（透明，叠在棋盘上）、无文字（标题/标签/按钮文字/☰ 菜单文字全不画）、对局信息无数值、复盘无控制条。仅剩**原版位图皮肤**（按钮/开关/滑轨/图标）。
 
