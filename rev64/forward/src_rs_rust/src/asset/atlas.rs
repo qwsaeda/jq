@@ -14,8 +14,7 @@ use std::io::Cursor;
     static MENU_SMALL_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
     static HOUSE_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
     static IMEN_ICONS_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
-    static IMEN_TEXT_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
-    static IMEN_HAMBURGER_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
+        static IMEN_HAMBURGER_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
     static DIFF_TEXT_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
     static GAMESET_TEXT_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
     static NEWGAME_TEXT_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
@@ -43,7 +42,6 @@ use std::io::Cursor;
             Tex::House => &HOUSE_CACHE,
             Tex::PieceFront | Tex::PieceBack => &ATLAS_CACHE,
             Tex::ImenIcons => &IMEN_ICONS_CACHE,
-            Tex::ImenText => &IMEN_TEXT_CACHE,
             Tex::ImenHamburger => &IMEN_HAMBURGER_CACHE,
             Tex::DiffText => &DIFF_TEXT_CACHE,
             Tex::GameSetText => &GAMESET_TEXT_CACHE,
@@ -73,8 +71,6 @@ use std::io::Cursor;
             Tex::ImenIcons => || decode_png(include_bytes!("../../assets/imen_icons_atlas.png")),
             // ★ 2026-12-08 用户"我要的是原版出处"：文字图集改为【运行时从原版字体 data_029 光栅化】
             //   （替代自烘焙 PNG）。原版字体 data_font_all.ttf 逐字节 = pak 资源 data_029（实锤），
-            //   字形/字串全部原版出处。ImenText 未使用（☰ 菜单文字走 DlgBatchText），保留原 PNG。
-            Tex::ImenText => || decode_png(include_bytes!("../../assets/imen_text_atlas.png")),
             Tex::ImenHamburger => || decode_png(include_bytes!("../../assets/imen_hamburger_atlas.png")),
             Tex::DiffText => || Some(super::text::TextAtlasKind::Difficulty.rasterize()),
             Tex::GameSetText => || Some(super::text::TextAtlasKind::GameSet.rasterize()),

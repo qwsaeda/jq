@@ -53,7 +53,6 @@ pub enum Tex {
     /// 棋子背面图集（上传时按方块 + 去底部 3px 分隔预处理）
     PieceBack,
     ImenIcons,
-    ImenText,
     ImenHamburger, // 对局态 ☰ 三横线 + ↩ 返回箭头真图标（imen_hamburger_atlas 128×64）
     DiffText,
     GameSetText,
