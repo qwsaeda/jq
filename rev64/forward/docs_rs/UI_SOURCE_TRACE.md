@@ -24,7 +24,7 @@
 
 | 正向屏（Screen） | 出处 | 证明 |
 |---|---|---|
-| 主菜单 Menu | 原版 `menu_bg.png`(datax_294)/`menu_btn_big.png`/`menu_btn_small.png`/`icon_house.png`（S3 位图，UI_AUTONOMOUS_DESIGN §1 定案） | P5 设备截图对齐 + P4 触摸命中判据 |
+| 主菜单 Menu | 原版 `menu_bg.png`(datax_181)/`menu_btn_big.png`/`menu_btn_small.png`/`icon_house.png`（S3 位图，UI_AUTONOMOUS_DESIGN §1 定案） | P5 设备截图对齐 + P4 触摸命中判据 |
 | 对局棋盘 Game | 原版棋盘 `datah_187`(480×490)/`datax_187`(720×736)/`datah_188`(737×751)、棋子 `datah_183`(212×280)（S3） | P5 出屏 + P4 走子/翻棋判据 |
 | ☰ 菜单 IngameMenu | **datah_006** XML（450×285，8 IconBtn：重新开始/悔棋/电脑变着/游戏规则/功能设置/战况统计/软件信息/退出程序，icon=new/regret/change/rule/config/stat/about/exit.png）（S1） | P1 解码全文 + P5 截图 |
 | 新局 NewGame | **datah_062** XML（450×315，icon_file.png+Title"新局"+玩法:/明暗棋:+Lay/Show+Ok/Cancel）（S1） | P1 + P5 截图（`dev_ng_final_c.png` 各行独立） |
