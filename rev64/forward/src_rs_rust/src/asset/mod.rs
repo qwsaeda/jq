@@ -274,6 +274,7 @@ mod imp {
     ///   5 个按钮全画回（自主设计下用验证过的资源，命中逻辑在 jni.rs 已存在）。
     fn build_menu<T: DrawTarget>(t: &mut T, w: usize, h: usize) {
         let vt = ViewTransform::new(w as i32, h as i32);
+        let _ = &vt; // 删除非原版元素后本函数不再使用
         // ① 背景：士兵美术铺满画布（美术资源自适应，不参与基准几何；铺满不留黑边）
         if let Some(&(_, bw, bh)) = super::atlas::texture_rgba(Tex::MenuBg) {
             t.blit(Tex::MenuBg, 0, 0, bw, bh, 0, 0, w, h, [255,255,255,255]);

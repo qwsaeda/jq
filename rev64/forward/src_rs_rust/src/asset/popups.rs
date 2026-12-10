@@ -284,7 +284,7 @@ pub(crate) fn popup_exitconfirm<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt
 
     /// [Game] 对局 UI（☰/↩ 图标 + stats 角标，从 build_scene 提函数，保序）。
 pub(crate) fn popup_game<T: DrawTarget>(t: &mut T, vt: &ViewTransform, stats: Option<&crate::evt::EventCounter>) {
-            let _ = stats; // ★ 2026-12-10 用户选 2：☰/↩ 非原版图标已删除。
+            let _ = (t, vt, stats); // ★ 2026-12-10 用户选 2：☰/↩ 非原版图标已删除。
     }
 
     /// [Replay] 复盘覆盖层（从 build_scene 提函数，保序）。
