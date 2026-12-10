@@ -712,6 +712,8 @@ pub(crate) fn popup_shell<T: DrawTarget>(t: &mut T, w: usize, h: usize,
         //   采用截图实测 y 而非旧常量 (270,900)——后者与截图差 27px，判据已抓出。
         //   统一走 vt 一个变换（与 C rs_ui_scale 同源），真机 20:9 / 模拟器 9:16 都对齐。
         if screen == crate::ui::Screen::Game { popup_game(t, &vt, stats); }
+        // ★ 2026-12-10 布阵编辑条（datah_101）：棋盘棋子由 board 分支绘制，此处只画按钮条
+        if screen == crate::ui::Screen::Setup { popup_setup_bar(t, &vt); }
         // ★ 2026-12-09 游戏规则正文（datah_079）
         if screen == crate::ui::Screen::GameRules {
             popup_rules(t, w, h, &vt, board.map(|s| s.mode == crate::state::MODE_FLIP).unwrap_or(false));

@@ -15,6 +15,7 @@ pub mod state;
 pub mod rules;
 pub mod ai;
 pub mod save;
+pub mod setup;
 pub mod ui;
 pub mod evt;
 pub mod jni;

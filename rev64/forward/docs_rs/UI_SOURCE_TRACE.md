@@ -34,6 +34,7 @@
 | 退出确认 ExitConfirm | **datah_025** XML（450×220，Msg+Ok/Confirm/Cancel，visible 切换）（S1） | P1 |
 | 对局信息 Stats | **datah_050** XML（420×380，icon_info.png+Title"对局信息"+Info TransTextBox+复盘/删除/返回）（S1） | P1 |
 | 复盘 Replay | **datah_107** 控制条 XML（460×60@(10,705)，5 Button 84×60）+ **datah_111** 进度条（460×88@(10,635)：CurMov EditLabel + Move Slider）+ BackDlg 无底（S1） | P1 |
+| 布阵 Setup | **datah_101** 布局条 XML（BackDlg 无底，Button 84×60 @ x=10/104/198/292/386, y=705：布局/出征/取消/返回）（S1）；棋盘 = datax 棋盘图（S3）；棋子 = datax_177 图集（S3） | P1 |
 | 游戏规则 GameRules | **datah_079** XML（440×615：Title 游戏规则 黑字 + Rule TransTextBox 30,80,410,515 = 规则原文分页 + Ok 确定）（S1）；正文 = `strings::ORIG_RULES_*`（spak_res 规则原文 GBK→UTF-8 逐字） | P1 |
 | 登录 Login | **datah_038** XML（432×285，icon_file.png+Title"登录"+用户名:/密码:+User/Password EditLabel+登录/注册/游客/返回）（S1） | P1（P1 登录弹窗对齐） |
 
@@ -115,6 +116,10 @@
   `datah_001` 声音设置的入口位置未知（☰ 菜单 datah_006 8 项里也没有）。为不丢失已有功能，
   在游戏设置面板下方 (240,895)-(480,955) 加「声音设置」按钮（样式=原版 StyleSet Button 蓝渐变）。
   这是**自设计元素**（S5），原版无对应控件；若将来发现原版入口，应改回原版位置。
+- **★ 2026-12-10 布阵屏（datah_101）**：明棋新局「确定」后进入（先布阵再出征），己方半场 30 格
+  点两格交换/移动，校验复用 `rules::validate_layout`（原文三条限制唯一真值）。
+  「布局」按钮依赖布局管理对话框（datah_017/020）接线，**未实现故不绘制**（不留假按钮）；
+  LayoutStore（保存/载入/改名/删除）数据层已就绪（`save::layouts`）。
 - **★ 2026-12-09 入口映射**：☰「游戏规则」→ datah_079 正文屏（标题逐字匹配）；
   ☰「功能设置」→ datah_012 4 开关面板。旧版「游戏规则」打开的是开关面板，与菜单项名不符。
 - **2026-12-09 进度条（datah_111）**：`<Window style="Dialog" rect="10,635,w460,h88" image="popup.cfg">`

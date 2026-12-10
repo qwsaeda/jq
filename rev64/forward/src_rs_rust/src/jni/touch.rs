@@ -106,6 +106,49 @@ use jni::objects::JClass;
                 crate::log::setprop("jq.diff_cancel", "1");
                 return 1;
             }
+            ui::Screen::Setup => {
+                // ★ 2026-12-10 datah_101：按钮条 460×60@(10,705)，4 Button 84×60
+                //   x=10/104/198/292/386。本轮实现 出征(1)/取消(2)/返回(3)；布局(0) 未实现。
+                //   棋盘格：点两格 = 交换（与 ui::setup::Setup::tap 同义，选中态经 FX_SEL 高亮）。
+                let (bx, by) = (x * crate::render::coord::VIRTUAL_720, y * crate::render::coord::VIRTUAL_720);
+                if (705.0..=765.0).contains(&by) && bx >= 10.0 && bx <= 470.0 {
+                    // 原版 x：出征 104-188 / 取消 198-282 / 返回 386-470（布局 10-94 未实现）
+                    let btn = if (104.0..=188.0).contains(&bx) { 1 }
+                        else if (198.0..=282.0).contains(&bx) { 2 }
+                        else if (386.0..=470.0).contains(&bx) { 3 }
+                        else { 0 };
+                    match btn {
+                        1 => { // 出征：校验通过才开局
+                            let started = with_lock(|st, u, c| {
+                                if u.setup.validate().is_some() {
+                                    return false;
+                                }
+                                *st = u.setup.to_state();
+                                u.newgame_confirm(st);
+                                *c = evt::EventCounter::new();
+                                true
+                            });
+                            if started {
+                                reset_replay();
+                                crate::log::setprop("jq.setup_act", "ready");
+                            } else {
+                                crate::log::setprop("jq.setup_act", "invalid");
+                            }
+                        }
+                        2 => { with_lock(|_st, u, _c| u.setup.reset()); crate::log::setprop("jq.setup_act", "reset"); }
+                        3 => { with_lock(|st, u, _c| u.cancel_popup(st)); crate::log::setprop("jq.setup_act", "back"); }
+                        _ => { crate::log::setprop("jq.setup_act", "unimpl"); }
+                    }
+                    return 1;
+                }
+                if let Some(cell) = crate::render::coord::cell_from_base(bx, by) {
+                    if cell / 5 <= 5 { // 己方半场（State rows 0-5 = 蓝方）
+                        with_lock(|_st, u, _c| { u.setup.tap(cell); });
+                    }
+                    return 1;
+                }
+                return 0;
+            }
             ui::Screen::NewGame => {
                 // ★ 原版 datah_062 真值按钮：0=确定 1=取消 2=明棋 3=暗棋（画=点同源）
                 //   MotionEvent view 900×1600 → 720×1280 基准（与绘制 sx/sy 同源）
@@ -119,19 +162,28 @@ use jni::objects::JClass;
                         with_lock(|st, _u, _c| { st.mode = 1; });
                         crate::log::setprop("jq.ingame_act", "newgame_mode1");
                     }
-                    Some(0) => { // 确定 → 开局
-                        with_lock(|st, u, c| {
+                    Some(0) => { // 确定 → 开局（明棋先布阵 datah_101；暗棋随机直接开局）
+                        let to_setup = with_lock(|st, u, c| {
                             let mode = st.mode;
-                            u.difficulty_select(u.level, mode, st);
-                            u.vs_ai = false;
-                            // ★ ROUND_52d：新局统计清零——difficulty_select 内 reset_for_new_game
-                            //   清 undo/选中/缓冲/MOVE_ANIM，但 cnt（EventCounter）在 Game 内，
-                            //   ui 层拿不到；此处 with_lock 第三参 c 直接清零（新局=统计从零计）。
-                            *c = evt::EventCounter::new();
+                            if mode == 0 {
+                                // ★ 2026-12-10 明棋：进入布阵编辑（己方半场可调），出征后再开局。
+                                u.begin_popup(st);
+                                u.setup = crate::setup::Setup::default_layout();
+                                u.set_screen(ui::Screen::Setup);
+                                false
+                            } else {
+                                u.difficulty_select(u.level, mode, st);
+                                u.vs_ai = false;
+                                // ★ ROUND_52d：新局统计清零（见历史注释）
+                                *c = evt::EventCounter::new();
+                                true
+                            }
                         });
-                        with_lock(|_st, u, _c| u.set_selected(None)); // ★ P1: 新局清残留选中
-                        reset_replay(); // ★ F2 新局重建复盘记录器
-                        crate::log::setprop("jq.ingame_act", "newgame_confirm");
+                        if to_setup {
+                            with_lock(|_st, u, _c| u.set_selected(None));
+                            reset_replay();
+                        }
+                        crate::log::setprop("jq.ingame_act", if to_setup { "newgame_confirm" } else { "setup_enter" });
                     }
                     Some(1) | None => { // 取消 / 面板外 → 恢复 mode 快照
                         with_lock(|st, u, _c| u.cancel_popup(st));

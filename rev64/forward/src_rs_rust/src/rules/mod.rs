@@ -26,7 +26,7 @@ mod action;
 pub use action::{can_flip, can_select_for_touch, flip, on_draw, on_stalemate, side_has_normal, side_stalemated, try_move}; // pub API
  // 内部（测试 + 跨模块）
 #[allow(unused_imports)]
-pub use legality::{can_move, can_move_any, death_detail}; // pub API（外部调）
+pub use legality::{can_move, can_move_any, death_detail, validate_layout}; // pub API（外部调）
  // 内部（try_move/测试调）
 #[allow(unused_imports)]
 pub use rail::move_path; // pub API（外部 junqi_rs::rules::move_path 调）
@@ -37,7 +37,7 @@ pub use rail::move_path; // pub API（外部 junqi_rs::rules::move_path 调）
 #[cfg(test)]
 pub(crate) use action::stalemate_after;
 #[cfg(test)]
-pub(crate) use legality::{move_legal, validate_layout};
+pub(crate) use legality::move_legal; // validate_layout 已 pub（setup 用）
 
 /// 走子失败原因（Rust 规范化：用有语义的 Error enum 替代 `Result<Ev, ()>`）。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

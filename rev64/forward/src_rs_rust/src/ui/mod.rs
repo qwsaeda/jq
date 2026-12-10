@@ -41,6 +41,7 @@ pub enum Screen {
     Replay,    // 复盘回放（棋盘 + 底部控制条，规格 §7）
     Stats,     // 战况统计（☰ btn5：事件码计数可视化，规格 §11）
     GameRules, // 游戏规则正文（datah_079：Title 游戏规则 + Rule 文本框 + 确定，分页）
+    Setup,     // 布阵编辑（datah_101/262 布局条：布局/出征/取消/返回；明棋开局前）
 }
 
 /// UI 状态机（人机对战）
@@ -87,6 +88,8 @@ pub struct Ui {
     pub undo_rp_cursors: Vec<usize>,
     /// ★ 2026-12-09 datah_079 规则正文分页游标（0-based；touch 在正文区点击翻页）。
     pub rules_page: usize,
+    /// ★ 2026-12-10 布阵编辑态（datah_101 布局屏；明棋开局前调整己方半场）。
+    pub setup: crate::setup::Setup,
 }
 
 impl Ui {
@@ -109,6 +112,7 @@ impl Ui {
             undo_stack: Vec::new(),
             undo_rp_cursors: Vec::new(),
             rules_page: 0,
+            setup: crate::setup::Setup::default(),
         }
     }
 
@@ -160,7 +164,7 @@ impl Ui {
         let covering = matches!(self.screen,
             Screen::IngameMenu | Screen::Difficulty | Screen::NewGame |
             Screen::GameSet | Screen::Settings | Screen::ExitConfirm |
-            Screen::Replay | Screen::Stats | Screen::GameRules);
+            Screen::Replay | Screen::Stats | Screen::GameRules | Screen::Setup);
         if !covering {
             self.screen_snap = self.screen; // 仅栈底记录原屏
         }

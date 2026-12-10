@@ -150,6 +150,12 @@ cargo test 236 全绿 / clippy 0 警 / android release 0 错 / 14 JNI 符号 / `
   入口 ☰「游戏规则」（旧版误开开关面板）。「功能设置」改为 4 开关面板；声音设置入口原版未知，
   暂放该面板下方按钮（S5 自设计，已登记）。判据 `popup_rules_draws_title_text_and_ok_from_datah079` /
   `popup_rules_paging_changes_body` / `rules_text_wraps_and_pages_without_loss`（换行不增删内容/分页不重不漏）。
+- **UI（布阵编辑屏 datah_101，2026-12-10）**：明棋新局确定后进入布阵（己方半场点两格交换/移动），
+  出征=校验（复用 `rules::validate_layout`）通过才开局；取消=恢复默认；返回=回上一屏。
+  布局条按钮原版 x=10/104/198/292/**386**（返回不在 282，中间有间隙，实测 XML 抓出的坐标错误）。
+  「布局」按钮未实现不绘制（防假按钮）；LayoutStore 数据层已就绪待接线。
+  判据：`setup::tests` 4 条（25 枚/标准构成/交换守恒/镜像 round-trip/校验拒非法）+
+  `setup_bar_draws_datah101_buttons`（含"布局槽必须为空"断言）。
 - **炸弹完后弹窗**：规则层审计=标准终局条件（吃光/困毙/70步/1000步和棋/扛旗），未发现早终 bug；
   "不可玩了"观感主因 = 覆盖层无字不可读（已修）。终局后有再来一局/复盘入口（触摸区已验证）。
 

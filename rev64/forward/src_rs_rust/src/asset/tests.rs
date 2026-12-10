@@ -1468,3 +1468,40 @@ mod rules_popup_tests {
         assert!(diff > 100, "翻页后正文必须变化（第 2 页内容不同）：实测差异像素 {}", diff);
     }
 }
+
+/// ★ 2026-12-10 datah_101 布阵按钮条判据。
+mod setup_bar_tests {
+    use crate::asset::*;
+    use crate::render::coord::ViewTransform;
+
+    #[test]
+    fn setup_bar_draws_datah101_buttons() {
+        let _l = crate::asset::TEST_FX_LOCK.lock().unwrap();
+        let (w, h) = (720usize, 1280usize);
+        let mut buf = CpuTarget::new(w, h);
+        let vt = ViewTransform::new(w as i32, h as i32);
+        popup_setup_bar(&mut buf, &vt);
+        let rgba = buf.into_rgba();
+        // 出征(104-188)/取消(198-282)/返回(386-470) 三按钮蓝渐变；布局槽(10-94) 本轮不画
+        for (k, x0) in [(1usize, 104usize), (2, 198), (3, 386)] {
+            let mut blue = 0;
+            for y in 710..760usize {
+                for x in x0..x0 + 84 {
+                    let i = (y * w + x) * 4;
+                    let (r, b) = (rgba[i], rgba[i + 2]);
+                    if b > 150 && b as i32 - r as i32 > 60 { blue += 1; }
+                }
+            }
+            assert!(blue > 500, "按钮 {}（x={}）应为蓝渐变：实测 {}", k, x0, blue);
+        }
+        // 布局槽必须为空（未实现的按钮不画 = 不留假按钮）
+        let mut any = 0;
+        for y in 710..760usize {
+            for x in 10..94usize {
+                let i = (y * w + x) * 4;
+                if rgba[i + 3] != 0 { any += 1; }
+            }
+        }
+        assert_eq!(any, 0, "未实现的「布局」按钮不得绘制（防假按钮）");
+    }
+}

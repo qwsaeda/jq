@@ -332,6 +332,20 @@ pub(crate) fn popup_replay<T: DrawTarget>(t: &mut T, vt: &ViewTransform) {
             }
     }
 
+    /// [Setup] 布阵编辑按钮条（datah_101 原版真值）：
+    ///   `<Window style="BackDlg" rect="10,705,w460,h60" image="">` + 4 Button 84×60：
+    ///   布局(0,0)/出征(94,0)/取消(188,0)/返回(376,0) → 绝对 x=10/104/198/292/386，y=705-765。
+    ///   本轮实现 出征/取消/返回；「布局」按钮依赖布局管理对话框（datah_017/020）接线，
+    ///   未实现故不画（不留假按钮；缺口登记于 UI_COMPARE）。
+    pub(crate) fn popup_setup_bar<T: DrawTarget>(t: &mut T, vt: &ViewTransform) {
+            // 注意原版 x 值：出征 94 / 取消 188 / 返回 **376**（不是 282，中间有间隙）。
+            for (x0, label) in [(94.0f32, "出征"), (188.0, "取消"), (376.0, "返回")] {
+                let (dx, dy, dw, dh) = base_rect(vt, 10.0 + x0, 705.0, 84.0, 60.0);
+                blit_9slice(t, Tex::BtnNormal, dx, dy, dw, dh, 8, 16, 8, 16, [255, 255, 255, 255]);
+                draw_centered_text(t, label, dx, dy, dw, dh, 30);
+            }
+    }
+
     /// [GameRules] 游戏规则正文（datah_079 原版真值）：
     ///   `<Window style="Dialog" rect="c-220,c-275,c220,c340" center="false" modal="true">`
     ///   → 440×615 面板（720 基准 140..580 / 365..980）；
