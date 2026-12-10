@@ -76,6 +76,16 @@ def text_black_count(im, x0, y0, x1, y1):
                 n += 1
     return n
 
+def bright_white_count(im, x0, y0, x1, y1):
+    """全采样（步长 1）纯白像素计数：字形抗锯齿边缘阈值敏感，状态字可见性判据须全采样。"""
+    n = 0
+    for y in range(y0, y1):
+        for x in range(x0, x1):
+            r, g, b = im.getpixel((x, y))
+            if r >= 250 and g >= 250 and b >= 250:
+                n += 1
+    return n
+
 def text_white_count(im, x0, y0, x1, y1):
     """区域内纯白像素计数（标签 color="white" → tint 白）。
     ★ 阈值 r>=250：纯白字形 254，面板最亮浅灰 237 —— 必须区分，否则面板顶会被误计为白字。"""
@@ -117,6 +127,11 @@ CHECKS = [
     #   Draw/Command/BingLei/BingQi **全部 style="Button"**（非开关 Toggle），StyleSet Button
     #   默认 image="btn.cfg" 蓝渐变。旧"平坦灰(130,130,141)"判据唯一依据是已作废的自渲染 sound.png。
     ("gameset",    (450, 640),  is_switch_blue, "游戏设置开关=原版蓝按钮(datah_012 style=Button)"),
+    # ★ 2026-12-10 用户"UI渲染都有问题"：开关上的「开/关」状态字必须可见。
+    #   旧 TOGGLE_TEXT_H=14（唯一依据=已作废 sound.png）→ 纯白像素 32 = 几乎不可见；
+    #   与同控件类的确定/取消同字号 24 → 61。阈值 45（全采样 th250）：14px 时 FAIL。
+    ("gameset",    (450, 640),  lambda r, g, b: bright_white_count(_IMG["gameset"], 431, 603, 693, 678) >= 45,
+     "游戏设置开关状态字=可见白字(24px,同确定/取消字号)"),
     ("settings",   (500, 686),  is_switch_blue, "声音设置开关=原版蓝按钮(datah_001 style=Button)"),
     # ★ 滑轨真纹理：datah_241 蓝胶囊轨道（slider.cfg=datah_240）+ datah_244 不透明白圆滑块（slider_thumb.cfg=datah_243）
     ("settings",   (340, 875),  is_blue,        "音量滑轨=slider.cfg蓝胶囊(datah_241)"),

@@ -74,9 +74,11 @@ pub mod metrics {
     /// 弹窗按钮文字字高（★ 2026-12-08 sound.png 真原版实测：'确定/取消'字形 26px@900 → ~20.8px@720；
     ///   旧 30 偏大 1.27x，已按实测收缩。dlg_label 调用显式传 target_h，本常量作为唯一真值参考）
     pub const DLG_BTN_TEXT_H: f32 = 24.0;
-    /// 开关状态字高（★ 2026-12-08 sound.png 真原版实测：'开/关'字形 13px@900 → ~10.4px@720；
-    ///   旧 22 偏大 1.54x，已按实测收缩）
-    pub const TOGGLE_TEXT_H: f32 = 14.0;
+    /// 开关状态字高。★ 2026-12-10 用户"UI渲染都有问题"实锤：旧 14px 几乎不可见。
+    ///   依据：开关与确定/取消是同一控件类（datah_012 全 `style="Button"`、无 font 覆盖 →
+    ///   同一默认字号），确定/取消文字走原版图集 24px → 状态字同 24。
+    ///   （旧值 14 的唯一依据是已作废的 sound.png 实测，撤销。）
+    pub const TOGGLE_TEXT_H: f32 = 24.0;
     /// 弹窗面板边框宽（×vt.s）
     pub const PANEL_BORDER_W: f32 = 2.0;
     /// 弹窗按钮高（datah XML 60 真值）
