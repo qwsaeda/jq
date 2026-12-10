@@ -51,15 +51,10 @@ pub const MENU_BASE_H: f32 = 1280.0;
 pub enum Tex {
     BoardBg,
     MenuBg,
-    MenuBig,
-    MenuSmall,
-    House,
     /// 棋子正面图集（上传时按椭圆遮罩预处理）
     PieceFront,
     /// 棋子背面图集（上传时按方块 + 去底部 3px 分隔预处理）
     PieceBack,
-    ImenIcons,
-    ImenHamburger, // 对局态 ☰ 三横线 + ↩ 返回箭头真图标（imen_hamburger_atlas 128×64）
     DiffText,
     GameSetText,
     NewGameText,
@@ -283,28 +278,7 @@ mod imp {
         if let Some(&(_, bw, bh)) = super::atlas::texture_rgba(Tex::MenuBg) {
             t.blit(Tex::MenuBg, 0, 0, bw, bh, 0, 0, w, h, [255,255,255,255]);
         }
-        // ② 2 大按钮（人机/两人）：ui.rs 720 基准 rect → base_rect 统一变换
-        if let Some(&(_, bw, _bh)) = super::atlas::texture_rgba(Tex::MenuBig) {
-            let half = bw / 2;
-            for (i, r) in [crate::ui::MENU_BTN_HUMAN, crate::ui::MENU_BTN_TWOPLAYER].iter().enumerate() {
-                let (dx, dy, dw, dh) = base_rect(&vt, r.x as f32, r.y as f32, r.w as f32, r.h as f32);
-                t.blit(Tex::MenuBig, (i * half as usize) as u32, 0, half, _bh, dx, dy, dw, dh, [255,255,255,255]);
-            }
-        }
-        // ③ 3 小按钮（联网/联机/四国）
-        if let Some(&(_, sw, sh)) = super::atlas::texture_rgba(Tex::MenuSmall) {
-            let seg = sw / 3;
-            for (i, r) in [crate::ui::MENU_BTN_NET, crate::ui::MENU_BTN_LOCAL, crate::ui::MENU_BTN_FOUR].iter().enumerate() {
-                let (dx, dy, dw, dh) = base_rect(&vt, r.x as f32, r.y as f32, r.w as f32, r.h as f32);
-                t.blit(Tex::MenuSmall, i as u32 * seg, 0, seg, sh, dx, dy, dw, dh, [255,255,255,255]);
-            }
-        }
-        // ④ 左下房子（原版资源）
-        if let Some(&(_, hw, hh)) = super::atlas::texture_rgba(Tex::House) {
-            let r = crate::ui::MENU_BTN_HOUSE;
-            let (dx, dy, dw, dh) = base_rect(&vt, r.x as f32, r.y as f32, r.w as f32, r.h as f32);
-            t.blit(Tex::House, 0, 0, hw, hh, dx, dy, dw, dh, [255,255,255,255]);
-        }
+        // ★ 2026-12-10 用户选 2：非原版按钮/房子位图已删除（原版位图不在 APK 资源内）。
     }
 
     /// 弹窗外壳。★ 2026-12-08 深夜资源证据定案（用户"原版的apk不都项目里，自己分析"）：

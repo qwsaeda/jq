@@ -10,11 +10,6 @@ use std::io::Cursor;
     #[allow(dead_code)] // 原版图集保留供后续弹窗文字复用
     static MENU_TEXT_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
     static MENU_BG_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
-    static MENU_BIG_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
-    static MENU_SMALL_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
-    static HOUSE_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
-    static IMEN_ICONS_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
-        static IMEN_HAMBURGER_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
     static DIFF_TEXT_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
     static GAMESET_TEXT_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
     static NEWGAME_TEXT_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
@@ -38,12 +33,7 @@ use std::io::Cursor;
         let slot = match tex {
             Tex::BoardBg => &BG_CACHE,
             Tex::MenuBg => &MENU_BG_CACHE,
-            Tex::MenuBig => &MENU_BIG_CACHE,
-            Tex::MenuSmall => &MENU_SMALL_CACHE,
-            Tex::House => &HOUSE_CACHE,
             Tex::PieceFront | Tex::PieceBack => &ATLAS_CACHE,
-            Tex::ImenIcons => &IMEN_ICONS_CACHE,
-            Tex::ImenHamburger => &IMEN_HAMBURGER_CACHE,
             Tex::DiffText => &DIFF_TEXT_CACHE,
             Tex::GameSetText => &GAMESET_TEXT_CACHE,
             Tex::NewGameText => &NEWGAME_TEXT_CACHE,
@@ -66,14 +56,9 @@ use std::io::Cursor;
         let init: DecodeFn = match tex {
             Tex::BoardBg => || decode_png(include_bytes!("../../assets/board_bg.png")),
             Tex::MenuBg => || decode_png(include_bytes!("../../assets/menu_bg.png")),
-            Tex::MenuBig => || decode_png(include_bytes!("../../assets/menu_btn_big.png")),
-            Tex::MenuSmall => || decode_png(include_bytes!("../../assets/menu_btn_small.png")),
-            Tex::House => || decode_png(include_bytes!("../../assets/icon_house.png")),
             Tex::PieceFront | Tex::PieceBack => || decode_png(include_bytes!("../../assets/piece_atlas.png")),
-            Tex::ImenIcons => || decode_png(include_bytes!("../../assets/imen_icons_atlas.png")),
             // ★ 2026-12-08 用户"我要的是原版出处"：文字图集改为【运行时从原版字体 data_029 光栅化】
             //   （替代自烘焙 PNG）。原版字体 data_font_all.ttf 逐字节 = pak 资源 data_029（实锤），
-            Tex::ImenHamburger => || decode_png(include_bytes!("../../assets/imen_hamburger_atlas.png")),
             Tex::DiffText => || Some(super::text::TextAtlasKind::Difficulty.rasterize()),
             Tex::GameSetText => || Some(super::text::TextAtlasKind::GameSet.rasterize()),
             Tex::NewGameText => || Some(super::text::TextAtlasKind::NewGame.rasterize()),

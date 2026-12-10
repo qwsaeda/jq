@@ -198,19 +198,7 @@ pub(crate) fn popup_ingamemenu<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt:
             //   透出棋盘微光，与原版截图一致）。2026-12-07 曾误删，2026-12-08 按"我要的是原版出处"恢复。
             let (dx0, dy0, dw0, dh0) = base_rect(vt, INM::PANEL_RECT_720.0, INM::PANEL_RECT_720.1, INM::PANEL_RECT_720.2, INM::PANEL_RECT_720.3);
             t.dim(dx0, dy0, dw0, dh0, 55, 255);
-            //   保留：8 个 ☰ 图标位图（imen_icons_atlas 原版）。
-            if let Some(&(_, iw, ih)) = super::atlas::texture_rgba(Tex::ImenIcons) {
-                let cw = iw / 4; let ch = ih / 2;
-                // ★ 2026-12-10：逐项实测位置（ICON_CX_720 / ICON_TOP_720），不再是两行整齐网格。
-                for i in 0..8usize {
-                    let (row, col) = (i / 4, i % 4);
-                    let cx = INM::ICON_CX_720[i];
-                    let cy = INM::ICON_TOP_720[i];
-                    let (dx, dy, dw, dh) = base_rect(vt, cx - INM::ICON_DRAW_W*0.5, cy, INM::ICON_DRAW_W, INM::ICON_DRAW_H);
-                    t.blit(Tex::ImenIcons, col as u32 * cw, row as u32 * ch, cw, ch, dx, dy, dw, dh,
-                           [255,255,255,255]);
-                }
-            }
+            // ★ 2026-12-10 用户选 2：非原版图标已删除（原版位图不在 APK 资源内）。
             // ★ 用户 2026-11-24：☰菜单 8 项文字用原版共用图集（运行时原版字体光栅化）。
             //   每项字形宽高按原版实测；中心 y 逐项实测（TEXT_CY_720）。
             for i in 0..8usize {
@@ -296,17 +284,7 @@ pub(crate) fn popup_exitconfirm<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt
 
     /// [Game] 对局 UI（☰/↩ 图标 + stats 角标，从 build_scene 提函数，保序）。
 pub(crate) fn popup_game<T: DrawTarget>(t: &mut T, vt: &ViewTransform, stats: Option<&crate::evt::EventCounter>) {
-            let _ = stats; // 统计角标文字已删（自烘焙字形）；☰/↩ 图标位图保留（原版）。
-            if let Some(&(_, iw, ih)) = super::atlas::texture_rgba(Tex::ImenHamburger) {
-                let half = iw / 2; // 64（纹理切片宽）
-                for (i, &(cx, cy)) in crate::render::coord::ICON_CENTERS_720.iter().enumerate() {
-                    let iw = crate::render::coord::ICON_DRAW_W;
-                    let ih2 = crate::render::coord::ICON_DRAW_H;
-                    let (dx, dy, dw, dh) = base_rect(vt, cx - iw*0.5, cy - ih2*0.5, iw, ih2);
-                    t.blit(Tex::ImenHamburger, (i * half as usize) as u32, 0, half, ih,
-                           dx, dy, dw, dh, [255,255,255,255]);
-                }
-            }
+            let _ = stats; // ★ 2026-12-10 用户选 2：☰/↩ 非原版图标已删除。
     }
 
     /// [Replay] 复盘覆盖层（从 build_scene 提函数，保序）。

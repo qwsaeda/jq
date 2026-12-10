@@ -126,11 +126,8 @@ mod tests {
     #[test]
     fn menu_scene_has_background_and_buttons() {
         let q = scene_quads(450, 800, None, crate::ui::Screen::Menu, None);
-        // ★ 2026-11-23 自主设计：用验证过的原版资源组装——背景 + 2大按钮 + 3小按钮 + 房子 = 6 quads
-        assert_eq!(q[0].tex, Tex::MenuBg, "第一层是士兵背景");
-        assert_eq!(q.iter().filter(|x| x.tex == Tex::MenuBig).count(), 2, "2 大按钮");
-        assert_eq!(q.iter().filter(|x| x.tex == Tex::MenuSmall).count(), 3, "3 小按钮");
-        assert_eq!(q.iter().filter(|x| x.tex == Tex::House).count(), 1, "房子");
+        // ★ 2026-12-10 用户选 2：非原版按钮/房子位图已删除，主菜单只剩原版背景。
+        assert_eq!(q[0].tex, Tex::MenuBg, "第一层是原版背景");
         for x in &q {
             assert!(x.dw > 0.0 && x.dh > 0.0, "quad 尺寸必须正");
         }
