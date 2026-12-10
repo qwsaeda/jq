@@ -94,6 +94,8 @@ pub struct Ui {
     /// ★ 2026-12-10 布局管理列表快照（datah_020；LayoutStore 的展示副本）。
     pub layout_list: Vec<String>,
     pub layout_sel: Option<usize>,
+    /// ★ 2026-12-10 布阵屏来源：true=人机对战（出征后 vs_ai=1），false=两人热座。
+    pub setup_vs_ai: bool,
 }
 
 impl Ui {
@@ -119,6 +121,7 @@ impl Ui {
             setup: crate::setup::Setup::default(),
             layout_list: Vec::new(),
             layout_sel: None,
+            setup_vs_ai: false,
         }
     }
 

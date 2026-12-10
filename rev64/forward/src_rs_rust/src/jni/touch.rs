@@ -95,15 +95,27 @@ fn layouts_store() -> crate::save::LayoutStore {
                 let (bx, by) = (x * crate::render::coord::VIRTUAL_720, y * crate::render::coord::VIRTUAL_720);
                 let hit = with_lock(|st, u, _c| {
                     if let Some((lv, md)) = ui::difficulty_hit(bx as i32, by as i32, &ui::DIFFICULTY_PANEL) {
+                        // ★ 2026-12-10 明棋（md==0）→ 先布阵（datah_101），出征后再开局；
+                        //   暗棋随机布局 → 直接开局。level 记住，出征时用。
+                        if md == 0 {
+                            u.level = lv;
+                            u.setup_vs_ai = true;
+                            u.begin_popup(st); // 与两人流程对称（嵌套时保留栈底快照）
+                            u.setup = crate::setup::Setup::default_layout();
+                            u.set_screen(ui::Screen::Setup);
+                            return Some((lv, md, false));
+                        }
                         u.difficulty_select(lv, md, st);
                         // ★ F5 修：难度弹窗（人机入口）选定后确保 vs_ai=1，AI 必介入
                         u.vs_ai = true;
-                        Some((lv, md))
+                        Some((lv, md, true))
                     } else { None }
                 });
-                if let Some((lv, md)) = hit {
-                    with_lock(|_st, u, _c| u.set_selected(None)); // ★ P1: 换局清残留选中
-                    reset_replay(); // ★ F2 新局重建复盘记录器
+                if let Some((lv, md, started)) = hit {
+                    if started {
+                        with_lock(|_st, u, _c| u.set_selected(None)); // ★ P1: 换局清残留选中
+                        reset_replay(); // ★ F2 新局重建复盘记录器
+                    }
                     crate::log::setprop("jq.difficulty", &format!("{}_{}", lv, md));
                     return 1;
                 }
@@ -192,6 +204,8 @@ fn layouts_store() -> crate::save::LayoutStore {
                                     return false;
                                 }
                                 *st = u.setup.to_state();
+                                // 人机来源：AI 介入（明棋 ai_side=RED 已由 to_state 设定）
+                                u.vs_ai = u.setup_vs_ai;
                                 u.newgame_confirm(st);
                                 *c = evt::EventCounter::new();
                                 true
@@ -246,6 +260,7 @@ fn layouts_store() -> crate::save::LayoutStore {
                             if mode == 0 {
                                 // ★ 2026-12-10 明棋：进入布阵编辑（己方半场可调），出征后再开局。
                                 u.begin_popup(st);
+                                u.setup_vs_ai = false;
                                 u.setup = crate::setup::Setup::default_layout();
                                 u.set_screen(ui::Screen::Setup);
                                 false

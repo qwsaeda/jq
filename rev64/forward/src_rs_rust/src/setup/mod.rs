@@ -146,6 +146,10 @@ mod tests {
         let s = Setup::default_layout();
         assert_eq!(s.piece_count(), 25, "每方恰 25 枚");
         assert_eq!(s.validate(), None, "默认布局必须通过原版布局限制");
+        // 明棋开局 State：蓝先手、AI 侧=红（人机来源时 vs_ai 直接复用）
+        let st = s.to_state();
+        assert_eq!(st.turn, crate::state::SIDE_BLUE);
+        assert_eq!(st.ai_side, crate::state::SIDE_RED);
         // 标准构成：1 司令/1 军长/2 师长/2 旅长/2 团长/2 营长/3 连长/3 排长/3 工兵/2 炸弹/3 地雷/1 军旗
         let mut cnt = [0usize; 13];
         for &v in s.cells.iter() { if v != 0 { cnt[v as usize] += 1; } }
