@@ -207,10 +207,15 @@ mod dyn_text_tests {
         assert!(dyn_n > 0, "声音设置含运行时文字（开/关等）→ dyn_count 必须 >0，实测 {}", dyn_n);
     }
 
-    /// 纯图集场景（主菜单 = 位图 + 图集文字）不应触发 CPU 回退。
+    /// 动态文字数 = 场景里真正用运行时字体渲染的元素数：
+    ///   主菜单含「声音设置」按钮标签（运行时字体）→ >0；
+    ///   难度弹窗 = 图集文字 + 按钮位图 → 0（不误触发 CPU 回退）。
     #[test]
-    fn menu_scene_has_no_dynamic_text() {
-        let (_q, dyn_n) = scene_quads_meta(450, 800, None, Screen::Menu, None);
-        assert_eq!(dyn_n, 0, "主菜单无运行时字体文字 → 不应回退 CPU，实测 {}", dyn_n);
+    fn dynamic_text_count_matches_scene_content() {
+        let (_q, dyn_menu) = scene_quads_meta(450, 800, None, Screen::Menu, None);
+        assert!(dyn_menu > 0, "主菜单含运行时文字（声音设置标签）→ 必须 >0，实测 {}", dyn_menu);
+        let st = crate::state::State::new();
+        let (_q, dyn_diff) = scene_quads_meta(450, 800, Some(&st), Screen::Difficulty, None);
+        assert_eq!(dyn_diff, 0, "难度弹窗为纯图集场景 → 不应回退 CPU，实测 {}", dyn_diff);
     }
 }
