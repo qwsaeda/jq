@@ -74,6 +74,8 @@ pub enum Tex {
     BtnPressed,  // datah_208 蓝渐变按下态 9-patch (24×64)
     BtnGray,     // datah_209 灰色圆角按钮 9-patch (24×64)
     PopupPanel,  // popup.png 原版弹窗面板 9-patch (320×80)（★ 2026-12-08 实锤：popup.png 实为彩色按钮，非面板）
+    /// ★ 原版 Dialog 面板皮肤本体 = datah_216 (dlg.png 24×67，datah_215 `dlg.png,8,55,16,59`)
+    DlgPanel,
     BtnColor2,   // btn_color2.png 4 块渐变圆角彩色按钮 (244×61, 每块61×61)
     /// ★ 原版音量滑轨真纹理（datah_241/242/244，出处 datah_240/243 slider.cfg 9patch 内边距）：
     ///   datah_241 蓝胶囊=已填充段 / datah_242 灰胶囊=未填充轨道 / datah_244 白圆=滑块手柄
@@ -357,15 +359,9 @@ pub(crate) fn popup_shell<T: DrawTarget>(t: &mut T, w: usize, h: usize,
         }
         PanelSkin::Dialog => {
             // 浅色（dlg.cfg 类，datah_001/012 等绝大多数 style="Dialog" 弹窗）。
-            // dlg.png 24×67：体浅灰**垂直渐变 237→184**（顶部→底部），左右/上边灰 105，底边深 10，
-            // 四角透明。9patch 参数 (8,55,16,59) 对 24×67 退化（8+16=24 全宽，55+59>67）→ 引擎
-            // 直接拉伸；此处按 dlg.png 实测体渐变逐行填充 + 灰边 + 深底边近似（忠实纹理证据）。
-            let (top, bot) = (237u8, 184u8);
-            for dy in 0..ph2 {
-                let f = if ph2 > 1 { dy as f32 / (ph2 - 1) as f32 } else { 0.0 };
-                let cv = (top as f32 + (bot as f32 - top as f32) * f) as u8;
-                t.fill(x0, y0 + dy, pw2, 1, [cv, cv, cv, P::PANEL_DIALOG_ALPHA]);
-            }
+            // ★ 2026-12-10 用原版纹理本体，不再渐变近似：dlg.png = datah_216 (24×67,
+            //   body 232→187 alpha 228 / 边 105 / 底边 10)，9-patch 参数 (8,55,16,59) = datah_215。
+            blit_9slice(t, Tex::DlgPanel, x0, y0, pw2, ph2, 8, 55, 16, 59, [255, 255, 255, 255]);
             // 边框（灰 105，宽 2）+ 底边（深 10，宽 3）
             let [er, eg, eb] = P::PANEL_DIALOG_BORDER;
             t.fill(x0, y0, pw2, 2, [er, eg, eb, 255]);

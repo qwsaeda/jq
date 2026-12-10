@@ -27,6 +27,7 @@ use std::io::Cursor;
     static BTN_PRESSED_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
     static BTN_GRAY_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
     static POPUP_PANEL_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
+    static DLG_PANEL_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
     static BTN_COLOR2_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
     static SLIDER_SHAFT_BLUE_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
     static SLIDER_SHAFT_GRAY_CACHE: std::sync::OnceLock<Option<(Vec<u8>, u32, u32)>> = std::sync::OnceLock::new();
@@ -54,6 +55,7 @@ use std::io::Cursor;
             Tex::BtnPressed => &BTN_PRESSED_CACHE,
             Tex::BtnGray => &BTN_GRAY_CACHE,
             Tex::PopupPanel => &POPUP_PANEL_CACHE,
+            Tex::DlgPanel => &DLG_PANEL_CACHE,
             Tex::BtnColor2 => &BTN_COLOR2_CACHE,
             Tex::SliderShaftBlue => &SLIDER_SHAFT_BLUE_CACHE,
             Tex::SliderShaftGray => &SLIDER_SHAFT_GRAY_CACHE,
@@ -83,6 +85,7 @@ use std::io::Cursor;
             Tex::BtnPressed => || decode_png(include_bytes!("../../assets/btn_pressed.png")),
             Tex::BtnGray => || decode_png(include_bytes!("../../assets/btn_gray.png")),
             Tex::PopupPanel => || decode_png(include_bytes!("../../assets/popup_panel.png")),
+            Tex::DlgPanel => || decode_png(include_bytes!("../../assets/dlg_panel.png")),
             Tex::BtnColor2 => || decode_png(include_bytes!("../../assets/btn_color2.png")),
             // ★ 原版滑轨真纹理（出处 datah_241/242/244，slider.cfg datah_240/243）
             Tex::SliderShaftBlue => || decode_png(include_bytes!("../../assets/slider_shaft_blue.png")),
