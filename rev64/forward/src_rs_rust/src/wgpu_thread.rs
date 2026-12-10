@@ -309,14 +309,29 @@ mod imp {
                     crate::asset::set_ui_fx(fx);
                     // ★ GPU 优先：wgpu render pass 直接按 quad 列表画棋盘/棋子/UI；
                     //   任一帧失败则降级 CPU 合成并落 jq.gpu_state，判据据此区分真 GPU 出屏与兜底。
-                    let ok = match gpu.as_mut() {
-                        Some(g) => crate::render::gpu::render_scene(g, rw, rh, Some(&board), screen, Some(&stats)).is_some(),
-                        None => false,
+                    // ★ 2026-12-10 真机文字缺失根因修复：GPU 显示列表无动态 RGBA 纹理通道
+                    //   （QuadTarget::blit_rgba 诚实边界 = 空实现）→ 运行时字体文字
+                    //   （开/关状态字、规则正文、终局文字、布阵条…）在真机不可见。
+                    //   修：本帧含动态文字 quad 时整帧走 CPU 合成（CPU 路径文字正确，
+                    //   设备实测 35fps 可接受），属性区分于 GPU 真失败。
+                    let (quads, dyn_n) = crate::render::quad::scene_quads_meta(
+                        rw as usize, rh as usize, Some(&board), screen, Some(&stats));
+                    let ok = if dyn_n > 0 {
+                        crate::log::setprop("jq.gpu_state", "cpu_text_fallback");
+                        false
+                    } else {
+                        match gpu.as_mut() {
+                            Some(g) => g.render_frame(&quads, rw, rh).is_some(),
+                            None => false,
+                        }
                     };
                     if ok {
                         None
                     } else {
-                        crate::log::setprop("jq.gpu_state", "cpu_fallback");
+                        // 文字回退不覆盖 GPU 真失败标记（dyn_n>0 时上面已写 cpu_text_fallback）
+                        if dyn_n == 0 {
+                            crate::log::setprop("jq.gpu_state", "cpu_fallback");
+                        }
                         Some(crate::asset::compose_board_rgba(rw as usize, rh as usize, Some(&board), screen, Some(&stats)))
                     }
                 };

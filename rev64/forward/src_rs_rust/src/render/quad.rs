@@ -21,6 +21,9 @@ pub(crate) struct Quad {
 /// 收集 asset::build_scene 发出的所有绘制指令，供 GPU 一次性上传/绘制
 #[derive(Default)]
 pub(crate) struct QuadTarget {
+    /// ★ 2026-12-10：本帧动态 RGBA（运行时字体文字）quad 数。GPU 显示列表无动态纹理通道
+    /// （见 blit_rgba 诚实边界）→ 调用方据此整帧改走 CPU 合成，保证真机文字可见。
+    pub dyn_count: usize,
     pub(crate) quads: Vec<Quad>,
 }
 
@@ -61,6 +64,7 @@ impl asset::DrawTarget for QuadTarget {
     }
     fn blit_rgba(&mut self, _rgba: &[u8], _sw: u32, _sh: u32,
                  _dx0: usize, _dy0: usize, _dw: usize, _dh: usize) {
+        self.dyn_count += 1;
         // ★ 诚实边界：GPU 显示列表只有 Tex 枚举纹理通道，无动态 RGBA 缓冲通道。
         //   运行时字光栅化（原版字体 data_029）只走 CPU 合成路径（MuMu 当前验证路径，
         //   GPU 直出屏未验证——WGPU_RENDER_DESIGN）。GPU 暂不绘制动态文字，明确标注不静默。
@@ -102,9 +106,18 @@ pub(crate) fn scene_quads(w: usize, h: usize,
                    board: Option<&crate::state::State>,
                    screen: crate::ui::Screen,
                    stats: Option<&crate::evt::EventCounter>) -> Vec<Quad> {
+    scene_quads_meta(w, h, board, screen, stats).0
+}
+
+/// 同 scene_quads，但附带**动态 RGBA quad 数**（>0 = 本帧含运行时字体文字，
+/// GPU 路径画不了 → 调用方须走 CPU 合成）。
+pub(crate) fn scene_quads_meta(w: usize, h: usize,
+                   board: Option<&crate::state::State>,
+                   screen: crate::ui::Screen,
+                   stats: Option<&crate::evt::EventCounter>) -> (Vec<Quad>, usize) {
     let mut t = QuadTarget::default();
     asset::build_scene(&mut t, w, h, board, screen, stats);
-    t.quads
+    (t.quads, t.dyn_count)
 }
 
 #[cfg(test)]
@@ -177,5 +190,27 @@ mod tests {
         let q = scene_quads(450, 800, Some(&st), crate::ui::Screen::IngameMenu, None);
         let d = q.iter().find(|x| x.tint[0] == 0.0 && x.tint[3] > 0.0 && x.tint[3] < 1.0);
         assert!(d.is_some(), "☰ 菜单必须渲染原版深色半透明面板底（orig_ingame_menu 实锤；突变删 t.dim → FAIL）");
+    }
+}
+
+#[cfg(test)]
+mod dyn_text_tests {
+    use super::*;
+    use crate::ui::Screen;
+
+    /// ★ 2026-12-10：含运行时文字的场景必须报告 dyn_count>0（GPU 路径画不了 → 调用方走 CPU）。
+    /// 突变：blit_rgba 不计数 → has_text=false → FAIL。
+    #[test]
+    fn settings_scene_reports_dynamic_text() {
+        let st = crate::state::State::new();
+        let (_q, dyn_n) = scene_quads_meta(450, 800, Some(&st), Screen::Settings, None);
+        assert!(dyn_n > 0, "声音设置含运行时文字（开/关等）→ dyn_count 必须 >0，实测 {}", dyn_n);
+    }
+
+    /// 纯图集场景（主菜单 = 位图 + 图集文字）不应触发 CPU 回退。
+    #[test]
+    fn menu_scene_has_no_dynamic_text() {
+        let (_q, dyn_n) = scene_quads_meta(450, 800, None, Screen::Menu, None);
+        assert_eq!(dyn_n, 0, "主菜单无运行时字体文字 → 不应回退 CPU，实测 {}", dyn_n);
     }
 }
