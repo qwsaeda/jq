@@ -49,10 +49,7 @@ fn layouts_store() -> crate::save::LayoutStore {
                     } else if ui::MENU_BTN_TWOPLAYER.contains(bx as i32, by as i32) {
                         u.begin_popup(st); u.menu_two_player();
                         Some("two")
-                    } else if ui::MENU_BTN_SOUND.contains(bx as i32, by as i32) {
-                        // ★ 2026-12-10 声音设置入口移到主菜单（旧版是无绘制的隐形命中区 = 元素不完整）
-                        u.begin_popup(st); u.set_screen(ui::Screen::Settings);
-                        Some("sound")
+
                     } else if ui::MENU_BTN_NET.contains(bx as i32, by as i32) {
                         Some("net")
                     } else if ui::MENU_BTN_LOCAL.contains(bx as i32, by as i32) {
@@ -409,6 +406,12 @@ fn layouts_store() -> crate::save::LayoutStore {
                 // ★ 原版真值：GameSet=datah_012 / Settings=datah_001；MotionEvent 900×1600 → ×0.8 转 720 基准
                 let is_gameset = screen == ui::Screen::GameSet;
                 let (bx, by) = (x * crate::render::coord::VIRTUAL_720, y * crate::render::coord::VIRTUAL_720);
+                // ★ 2026-12-10 声音设置入口（S5）：游戏设置弹窗内、面板下方按钮。
+                if is_gameset && (240.0..=480.0).contains(&bx) && (895.0..=955.0).contains(&by) {
+                    with_lock(|_st, u, _c| { u.set_screen(ui::Screen::Settings); });
+                    crate::log::setprop("jq.popup_act", "sound");
+                    return 1;
+                }
                 match ui::settings_btn_hit(bx, by, is_gameset) {
                     None => {
                         with_lock(|st, u, _c| u.cancel_popup(st));

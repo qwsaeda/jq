@@ -208,13 +208,16 @@ mod dyn_text_tests {
     }
 
     /// 动态文字数 = 场景里真正用运行时字体渲染的元素数：
-    ///   主菜单含「声音设置」按钮标签（运行时字体）→ >0；
+    ///   主菜单 = 纯原版背景 + 皮肤按钮（无运行时文字）→ 0（声音设置入口已移入游戏设置弹窗）；
+    ///   游戏设置含「声音设置」按钮标签（运行时字体）→ >0；
     ///   难度弹窗 = 图集文字 + 按钮位图 → 0（不误触发 CPU 回退）。
     #[test]
     fn dynamic_text_count_matches_scene_content() {
         let (_q, dyn_menu) = scene_quads_meta(450, 800, None, Screen::Menu, None);
-        assert!(dyn_menu > 0, "主菜单含运行时文字（声音设置标签）→ 必须 >0，实测 {}", dyn_menu);
+        assert_eq!(dyn_menu, 0, "主菜单为纯图集场景（无运行时文字）→ 不应回退 CPU，实测 {}", dyn_menu);
         let st = crate::state::State::new();
+        let (_q, dyn_gset) = scene_quads_meta(450, 800, Some(&st), Screen::GameSet, None);
+        assert!(dyn_gset > 0, "游戏设置含运行时文字（声音设置标签）→ 必须 >0，实测 {}", dyn_gset);
         let (_q, dyn_diff) = scene_quads_meta(450, 800, Some(&st), Screen::Difficulty, None);
         assert_eq!(dyn_diff, 0, "难度弹窗为纯图集场景 → 不应回退 CPU，实测 {}", dyn_diff);
     }

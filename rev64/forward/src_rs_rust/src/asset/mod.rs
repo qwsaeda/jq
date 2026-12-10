@@ -297,13 +297,6 @@ mod imp {
                 t.blit(Tex::MenuSmall, i as u32 * seg, 0, seg, sh, dx, dy, dw, dh, [255,255,255,255]);
             }
         }
-        // ③b 声音设置（S5 自设计入口）：主菜单底部空白区，屏内按钮
-        {
-            let r = crate::ui::MENU_BTN_SOUND;
-            let (dx, dy, dw, dh) = base_rect(&vt, r.x as f32, r.y as f32, r.w as f32, r.h as f32);
-            blit_9slice(t, Tex::BtnNormal, dx, dy, dw, dh, 8, 16, 8, 16, [255, 255, 255, 255]);
-            draw_centered_text(t, "声音设置", dx, dy, dw, dh, 30);
-        }
         // ④ 左下房子（原版资源）
         if let Some(&(_, hw, hh)) = super::atlas::texture_rgba(Tex::House) {
             let r = crate::ui::MENU_BTN_HOUSE;

@@ -446,7 +446,7 @@ mod completeness_tests {
     #[test]
     fn all_menu_buttons_on_screen_without_overlap() {
         let all = [MENU_BTN_HUMAN, MENU_BTN_TWOPLAYER, MENU_BTN_NET, MENU_BTN_LOCAL,
-                   MENU_BTN_FOUR, MENU_BTN_HOUSE, MENU_BTN_SOUND];
+                   MENU_BTN_FOUR, MENU_BTN_HOUSE];
         for (i, r) in all.iter().enumerate() {
             assert!(on_screen(r.x, r.y, r.x + r.w, r.y + r.h), "主菜单按钮 {} 必须完整在屏幕内", i);
         }

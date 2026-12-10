@@ -121,6 +121,11 @@ pub(crate) fn popup_gameset<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &V
             // 确定/取消按钮文字（原版共用图集行 9=确定 / 10=取消）
             dlg_label(t, DLG::OK_012.0, DLG::OK_012.1, DLG::OK_012.2, 255.0, 816.0, 24.0, vt);
             dlg_label(t, DLG::CANCEL_012.0, DLG::CANCEL_012.1, DLG::CANCEL_012.2, 465.0, 816.0, 24.0, vt);
+            // ★ 2026-12-10 声音设置入口（S5 自设计，UI_SOURCE_TRACE §4.5）：datah_012 无此控件、
+            //   原版入口未知。放在弹窗内、面板下方 (240,895)-(480,955)（不占主菜单原版画面）。
+            let (sx, sy, sw, sh) = base_rect(vt, 240.0, 895.0, 240.0, 60.0);
+            blit_9slice(t, Tex::BtnNormal, sx, sy, sw, sh, 8, 16, 8, 16, [255, 255, 255, 255]);
+            draw_centered_text(t, "声音设置", sx, sy, sw, sh, 30);
     }
 
     /// [Settings] 弹窗覆盖层（从 build_scene 提函数，保绘制顺序，ROUND_重构）。
