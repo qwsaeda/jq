@@ -297,8 +297,15 @@ pub(crate) fn popup_exitconfirm<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt
     }
 
     /// [Game] 对局 UI（☰/↩ 图标 + stats 角标，从 build_scene 提函数，保序）。
-pub(crate) fn popup_game<T: DrawTarget>(t: &mut T, vt: &ViewTransform, stats: Option<&crate::evt::EventCounter>) {
-            let _ = (t, vt, stats); // ★ 2026-12-10 用户选 2：☰/↩ 非原版图标已删除。
+pub(crate) fn popup_game<T: DrawTarget>(t: &mut T, vt: &ViewTransform, _stats: Option<&crate::evt::EventCounter>) {
+            // ★ 2026-12-11：☰/↩ 恢复（用户"☰ 这不显示了"实锤）。图集 = 原版截图裁剪（S3 派生，
+            //   原版引擎以线条绘制、spak_res 无独立位图），几何 = 原版实测中心 + 半径 35。
+            for (k, &(cx, cy)) in crate::render::coord::ICON_CENTERS_720.iter().enumerate() {
+                let r = crate::render::coord::ICON_R;
+                let (dx, dy, dw, dh) = base_rect(vt, cx - r, cy - r, r * 2.0, r * 2.0);
+                t.blit(Tex::ImenHamburger, (k as u32) * 64, 0, 64, 64,
+                       dx, dy, dw, dh, [255, 255, 255, 255]);
+            }
     }
 
     /// [Replay] 复盘覆盖层（从 build_scene 提函数，保序）。

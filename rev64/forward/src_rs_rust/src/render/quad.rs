@@ -174,6 +174,19 @@ mod tests {
         }
     }
 
+    /// ★ 2026-12-11（用户"☰ 这不显示了"）：对局态必须画 ☰/↩ 两个入口图标。
+    ///   图集 = 原版截图裁剪（S3 派生），几何 = 原版实测中心 + 半径 35。
+    ///   突变：删 popup_game 绘制 → 0 quad → FAIL。
+    #[test]
+    fn game_screen_draws_imen_icons() {
+        let layout = [3u8,7,6,5,8, 10,0,9,0,1, 2,10,0,9,5,
+                      4,0,6,0,7, 8,3,4,9,11, 11,12,11,8,7];
+        let st = crate::gametest::init_from_layout_30(&layout, crate::state::MODE_LAY);
+        let q = scene_quads(450, 800, Some(&st), crate::ui::Screen::Game, None);
+        let n = q.iter().filter(|x| x.tex == crate::asset::Tex::ImenHamburger).count();
+        assert_eq!(n, 2, "对局态应画 ☰ 与 ↩ 两个图标，实得 {}", n);
+    }
+
     /// ☰ 菜单面板底 = **原版 popup.png 纹理**（datah_006 显式 image="popup.cfg" → data_115）。
     ///   历史：2026-12-07 曾删自绘 t.dim；2026-12-08 按截图恢复 t.dim；2026-12-11 找到真正的
     ///   原版 popup.png 纹理（24×24，中心黑 α204/边灰105）后改用纹理。

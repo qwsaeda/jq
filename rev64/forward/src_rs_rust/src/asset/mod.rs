@@ -76,6 +76,10 @@ pub enum Tex {
     /// ★ ☰ 菜单 8 图标（datah_006 IconBtn）：由 spak_res 原版 PNG 组合成 4×2×110×100 图集。
     ///   每格出处见 `ui/token.rs` / UI_SOURCE_TRACE §2（原版位图，非截图裁剪）。
     ImenIcons,
+    /// ★ 对局态 ☰/↩ 图标（2×64×64）：原版运行时截图裁剪（S3 派生）——
+    ///   spak_res 中无对应独立位图（引擎以线条绘制），截图裁剪是唯一像素级原版依据。
+    ///   几何 = render::coord::ICON_CENTERS_720 + ICON_R（原版实测）。
+    ImenHamburger,
     BtnColor2,   // btn_color2.png 4 块渐变圆角彩色按钮 (244×61, 每块61×61)
     /// ★ 原版音量滑轨真纹理（datah_241/242/244，出处 datah_240/243 slider.cfg 9patch 内边距）：
     ///   datah_241 蓝胶囊=已填充段 / datah_242 灰胶囊=未填充轨道 / datah_244 白圆=滑块手柄

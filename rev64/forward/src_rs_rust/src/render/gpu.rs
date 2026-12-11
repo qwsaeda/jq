@@ -569,7 +569,8 @@ const ALL_TEX: &[Tex] = &[
     // ★ 原版共用弹窗文字图集（datah_001 五控件 Sound/BtnSound/Volume/确定/取消）
     Tex::DlgBatchText,
     // ★ 原版 UI 位图皮肤（2026-11-23 接入，替代自绘纯色）
-    Tex::BtnNormal, Tex::BtnPressed, Tex::BtnGray, Tex::DlgPanel, Tex::PopupPanel, Tex::ImenIcons, Tex::BtnColor2,
+    Tex::BtnNormal, Tex::BtnPressed, Tex::BtnGray, Tex::DlgPanel, Tex::PopupPanel, Tex::ImenIcons,
+    Tex::ImenHamburger, Tex::BtnColor2,
     // ★ 原版滑轨真纹理（datah_241/242/244，2026-12-07 UI 出处溯源接入）
     Tex::SliderShaftBlue, Tex::SliderShaftGray, Tex::SliderThumb,
 ];

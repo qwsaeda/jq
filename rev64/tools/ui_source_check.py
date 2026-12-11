@@ -104,6 +104,7 @@ for tex, res in UI_TEX_SOURCE.items():
 #   spak_res 原版位图重新组合（非截图裁剪），保留出处校验。
 UI_ATLAS_SOURCE = {
     "imen_icons_atlas.png": "datah_006",
+    "imen_hamburger_atlas.png": "datah_006",
 }
 for at, res in UI_ATLAS_SOURCE.items():
     if not os.path.exists(os.path.join(ASSETS, at)):
