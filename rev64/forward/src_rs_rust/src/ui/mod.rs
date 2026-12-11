@@ -221,8 +221,20 @@ impl Ui {
         self.hub_child = false;
         self.set_screen(Screen::SettingsHub);
     }
-    /// hub → 子设置窗（图像/声音/游戏）。
+    /// hub → 子设置窗（图像/声音/游戏）。进入时刷新该子窗的取消快照
+    /// （否则第二次进入后取消会回滚到 hub 打开时的旧值，丢掉上一次确定的修改）。
     pub fn hub_open_child(&mut self, s: Screen) {
+        match s {
+            Screen::ImageSet => {
+                self.img_snap = (self.anim_trans, self.piece_anim, self.night_mode);
+            }
+            Screen::Settings => {
+                self.sound_snap = self.sound_on;
+                self.btn_sound_snap = self.btn_sound_on;
+                self.volume_snap = self.volume;
+            }
+            _ => {}
+        }
         self.hub_child = true;
         self.set_screen(s);
     }
