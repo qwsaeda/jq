@@ -559,8 +559,11 @@ impl GpuRenderer {
 ///   该帧 GPU 渲染失败并静默降级 CPU（CODE_STYLE §9 静默降级假绿）。
 ///   asset.rs 增加 Tex 变体时，此处必须同补（编译期靠 exhaustiveness 无法保证，靠注释纪律 + 测试）。
 const ALL_TEX: &[Tex] = &[
-    Tex::White, Tex::BoardBg, Tex::MenuBg, Tex::MenuBig, Tex::MenuSmall, Tex::House,
-    Tex::PieceFront, Tex::PieceBack, Tex::ImenIcons, Tex::ImenHamburger,
+    // ★ 2026-12-11：MenuBig/MenuSmall/House/ImenIcons/ImenHamburger 已随"删除非原版 UI 位图"
+    //   从 asset::Tex 删除（用户裁决）；此表在 Android-only 文件里，桌面构建看不到，
+    //   残留引用会让 arm64 so 编译失败（部署链路实锤）。
+    Tex::White, Tex::BoardBg, Tex::MenuBg,
+    Tex::PieceFront, Tex::PieceBack,
     Tex::DiffText, Tex::GameSetText, Tex::NewGameText, Tex::ExitText, Tex::SoundText,
     Tex::GameInfoText,
     // ★ 原版共用弹窗文字图集（datah_001 五控件 Sound/BtnSound/Volume/确定/取消）

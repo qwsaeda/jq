@@ -32,10 +32,17 @@ sleep 2
 
 # ① 暗棋单击即翻（用户"点击没反应/点A翻B"根因：旧版要点两次）
 echo "[1] 暗棋单击即翻"
-$A shell "setprop jq.move NONE; setprop jq.touch NONE"
-tap 98 1470                       # 我方底线 col0 暗子
-sleep 2
-M=$(prop jq.move); T=$(prop jq.touch)
+# ★ 2026-12-11 冷启动输入竞态：`wgpu_state3=rendering` 只说明出屏，输入通道可能仍未就绪
+#   （MuMu/houdini 冷启动实测首个 tap 被吞，固定 sleep 2 不够）。按 CODE_STYLE §11 改轮询：
+#   仅当 tap 完全未命中（touch=NONE）才重试，避免把已翻开的子再点一次。
+M=NONE; T=NONE
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  $A shell "setprop jq.move NONE; setprop jq.touch NONE"
+  tap 98 1470                     # 我方底线 col0 暗子
+  sleep 1
+  M=$(prop jq.move); T=$(prop jq.touch)
+  [ "$T" != "NONE" ] && break
+done
 [ "$T" = "cell0" ] && pass "坐标命中 cell0" || fail "坐标命中=$T 期望 cell0"
 [ "$M" = "Flip" ] && pass "单击即翻 move=Flip" || fail "单击未翻 move=$M（要点两次的 bug 回归）"
 
