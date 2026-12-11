@@ -38,6 +38,8 @@
 | 布阵 Setup | **datah_101** 布局条 XML（BackDlg 无底，Button 84×60 @ x=10/104/198/292/386, y=705：布局/出征/取消/返回）（S1）；棋盘 = datax 棋盘图（S3）；棋子 = datax_177 图集（S3） | P1 |
 | 游戏规则 GameRules | **datah_079** XML（440×615：Title 游戏规则 黑字 + Rule TransTextBox 30,80,410,515 = 规则原文分页 + Ok 确定）（S1）；正文 = `strings::ORIG_RULES_*`（spak_res 规则原文 GBK→UTF-8 逐字） | P1 |
 | 登录 Login | **datah_038** XML（432×285，icon_file.png+Title"登录"+用户名:/密码:+User/Password EditLabel+登录/注册/游客/返回）（S1） | P1（P1 登录弹窗对齐） |
+| 功能设置 Hub | **datah_003** XML（260×270 popup.cfg：图像设置/声音设置/游戏设置 3 Button）（S1） | P1 解码 + P4（hub 按钮 ⊆ 面板） |
+| 图像设置 | **datah_008** XML（450×390：界面动画/棋子动画/夜间模式 3 Button + 确定/取消）（S1） | P1 + P4 |
 | 终局提示 GameOver | **datah_078** XML（450×220 Dialog：Title「提示」color=black + Msg + 新局/复盘/关闭 3 个 Button）（S1） | P1 解码 + P4（`over_overlay_shows_winner_and_restart_text`） |
 
 ## 2. 组件级出处（皮肤/控件）

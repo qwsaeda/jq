@@ -101,3 +101,16 @@ pub fn ingame_hit(x: i32, y: i32) -> Option<u8> {
     }
     None
 }
+
+/// ★ 2026-12-11 datah_003「功能设置」hub 真值（260×270，480 基准 ×1.5 → 390×405 居中 (165,437)）。
+pub const SETTINGSHUB_PANEL: Rect = Rect { x: 165, y: 437, w: 390, h: 405 };
+/// XML 25,25-235,85 / 25,105-235,165 / 25,185-235,245 → ×1.5 + (165,437.5)
+pub const SETTINGSHUB_BTNS: [(i32, i32, i32, i32); 3] = [
+    (202, 475, 517, 565), // 图像设置
+    (202, 595, 517, 685), // 声音设置
+    (202, 715, 517, 805), // 游戏设置
+];
+/// hub 按钮命中（0=图像 / 1=声音 / 2=游戏）。
+pub fn settingshub_hit(x: i32, y: i32) -> Option<usize> {
+    SETTINGSHUB_BTNS.iter().position(|&(x0, y0, x1, y1)| x >= x0 && x <= x1 && y >= y0 && y <= y1)
+}

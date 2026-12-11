@@ -88,10 +88,10 @@ pub(crate) fn inv_check(before: &State, after: &State, who: &str, act: &str) {
 
     /// ★ 审计 A10：快照同时返回屏态（渲染按 ui.screen 分屏合成）
     pub fn board_snapshot() -> Option<(State, ui::Screen, evt::EventCounter, crate::asset::UiFx)> {
-        let (sound_on, btn_sound_on, volume, sel, rules_page) = with_lock(|_st, u, _c|
+        let (sound_on, btn_sound_on, volume, sel, rules_page, anim_trans, piece_anim, night_mode) = with_lock(|_st, u, _c|
             (u.sound_on, u.btn_sound_on, u.volume,
              if u.screen == ui::Screen::Setup { u.setup.selected } else { u.selected() },
-             u.rules_page));
+             u.rules_page, u.anim_trans, u.piece_anim, u.night_mode));
         let fx = crate::asset::UiFx {
             sel,
             // ★ ROUND_26 D1-01：单次打包读（unpack_fx），消除"新 cell 旧 ms"撕裂
@@ -113,6 +113,9 @@ pub(crate) fn inv_check(before: &State, after: &State, who: &str, act: &str) {
             move_to_cell: { let v = G_FX_MOVE.load(std::sync::atomic::Ordering::Acquire); let t = ((v >> 6) & 0x3F) as usize; if t < crate::board::N_CELLS { Some(t) } else { None } },
             move_ms: { let v = G_FX_MOVE.load(std::sync::atomic::Ordering::Acquire); (v >> 32) as u32 as u64 },
             sound_on,
+            anim_trans,
+            piece_anim,
+            night_mode,
             btn_sound_on,
             volume,
             rules_page: rules_page.min(255) as u8,

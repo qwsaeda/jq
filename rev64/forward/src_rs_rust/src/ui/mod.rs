@@ -24,7 +24,7 @@ mod rules_text; // datah_079 规则正文排版（换行/分页，纯逻辑）
 // ★ UI_DESIGN_SDD §1.2 设计令牌集中定义（调色板/尺寸/间距单一真值，组件引用不写魔数）
 pub mod token;
 pub use btn_hit::{difficulty_hit, exit_btn_hit, ingame_hit, is_outside_panel, newgame_btn_hit, settings_btn_hit, slider_thumb_cx, slider_vol_from_x}; // 按钮命中 pub API
-pub use btn_hit::{EXIT_BTN_QUIT, EXIT_BTN_STAY, SETTINGS_PANEL}; // 按钮几何常量（jni 触摸 + 测试全路径调）
+pub use btn_hit::{EXIT_BTN_QUIT, EXIT_BTN_STAY, SETTINGS_PANEL, SETTINGSHUB_PANEL, SETTINGSHUB_BTNS, settingshub_hit}; // 按钮几何常量（jni 触摸 + 测试全路径调）
 pub use rules_text::{rules_lines, rules_page_count, rules_page_lines, rules_next_page, RULES_CHARS_PER_LINE, RULES_LINES_PER_PAGE}; // datah_079 正文排版
 
 // ---- 屏态（人机对战核心子集，对齐 C ui_menu.h 同名枚举）----
@@ -37,6 +37,8 @@ pub enum Screen {
     NewGame,   // 两人新局弹窗（玩法/明暗棋 + 确定/取消）
     GameSet,   // 游戏设置弹窗（4 规则开关 + 确定/取消）
     Settings,  // 声音设置弹窗（音效开关 + 确定/取消）
+    SettingsHub, // 功能设置 hub（datah_003：图像设置/声音设置/游戏设置）
+    ImageSet,  // 图像设置弹窗（datah_008：界面动画/棋子动画/夜间模式 + 确定/取消）
     ExitConfirm, // 退出确认（退出/继续）
     Replay,    // 复盘回放（棋盘 + 底部控制条，规格 §7）
     Stats,     // 战况统计（☰ btn5：事件码计数可视化，规格 §11）
@@ -62,6 +64,13 @@ pub struct Ui {
     screen_snap: Screen,
     /// ★ 审计 A9：独立音效开关状态（不再用 cfg[0] 伪装）
     pub sound_on: bool,
+    /// ★ 2026-12-11 datah_008 图像设置三开关（界面动画/棋子动画/夜间模式）+ 取消快照
+    pub anim_trans: bool,
+    pub piece_anim: bool,
+    pub night_mode: bool,
+    img_snap: (bool, bool, bool),
+    /// 当前子设置窗是否由「功能设置 hub」进入（关闭/取消后回 hub 而非对局）。
+    hub_child: bool,
     /// ★ RJNI-004：原版 datah_001 声音设置三控件 = Sound(总静音)/BtnSound(按键声音)/Volume(音量)，
     ///   原版 .rodata 实证 SoundMgr/SoundConfig/BtnSound/AudioManager.getMaxVolume/getMinVolume。
     ///   后两项此前是"画了点不动的假按钮"——补独立状态（快照/取消回滚对称）。
@@ -111,6 +120,11 @@ impl Ui {
             volume_snap: 70,
             screen_snap: Screen::Menu,
             sound_on: true,
+            anim_trans: true,
+            piece_anim: true,
+            night_mode: false,
+            img_snap: (true, true, false),
+            hub_child: false,
             btn_sound_on: true,
             volume: 70,
             selected: None,
@@ -164,6 +178,7 @@ impl Ui {
     pub fn begin_popup(&mut self, st: &State) {
         self.mode_snap = st.mode;
         self.cfg_snap = st.cfg;
+        self.img_snap = (self.anim_trans, self.piece_anim, self.night_mode);
         // ★ ROUND_90 D9-01 P1 根治：嵌套弹窗（IngameMenu→Stats→Replay）若每次都
         //   覆写 screen_snap，最终 BACK 只回上一层（Replay→Stats），且 cfg_snap 等
         //   会话快照被内层（历史态）污染 → 取消后规则开关静默回滚。
@@ -173,7 +188,8 @@ impl Ui {
         let covering = matches!(self.screen,
             Screen::IngameMenu | Screen::Difficulty | Screen::NewGame |
             Screen::GameSet | Screen::Settings | Screen::ExitConfirm |
-            Screen::Replay | Screen::Stats | Screen::GameRules | Screen::Setup | Screen::Layout);
+            Screen::Replay | Screen::Stats | Screen::GameRules | Screen::Setup | Screen::Layout
+            | Screen::SettingsHub | Screen::ImageSet);
         if !covering {
             self.screen_snap = self.screen; // 仅栈底记录原屏
         }
@@ -195,7 +211,28 @@ impl Ui {
         self.sound_on = self.sound_snap; // 音效双轨回滚
         self.btn_sound_on = self.btn_sound_snap; // RJNI-004 三控件回滚对称
         self.volume = self.volume_snap;
+        (self.anim_trans, self.piece_anim, self.night_mode) = self.img_snap; // 图像设置回滚
         self.set_screen(self.screen_snap);  // 返回原屏（非固定 Menu）
+    }
+
+    /// ★ 2026-12-11 datah_003：☰「功能设置」→ 设置 hub（栈底快照，返回对局）。
+    pub fn open_settings_hub(&mut self, st: &State) {
+        self.begin_popup(st);
+        self.hub_child = false;
+        self.set_screen(Screen::SettingsHub);
+    }
+    /// hub → 子设置窗（图像/声音/游戏）。
+    pub fn hub_open_child(&mut self, s: Screen) {
+        self.hub_child = true;
+        self.set_screen(s);
+    }
+    /// 子窗确定/取消后回 hub（仅当由 hub 进入）；返回 true=已回 hub。
+    pub fn hub_child_return(&mut self) -> bool {
+        if self.hub_child {
+            self.hub_child = false;
+            self.set_screen(Screen::SettingsHub);
+            true
+        } else { false }
     }
 
     /// 菜单"人机对战"→难度弹窗（规格 §10）

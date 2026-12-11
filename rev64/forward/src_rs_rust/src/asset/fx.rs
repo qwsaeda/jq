@@ -46,6 +46,10 @@ pub struct UiFx {
     pub move_ms: u64,
     /// ★ 2026-12-09 datah_079 规则正文分页游标（Ui::rules_page 的渲染快照）。
     pub rules_page: u8,
+    /// ★ 2026-12-11 datah_008 图像设置三开关（界面动画/棋子动画/夜间模式）。
+    pub anim_trans: bool,
+    pub piece_anim: bool,
+    pub night_mode: bool,
 }
 
 // 全局 UI 视觉反馈快照（渲染线程每帧从 jni::board_snapshot 设置，build_scene 读取）。
@@ -95,6 +99,9 @@ pub(crate) fn unpack_move(v: u64) -> (Option<usize>, Option<usize>, u64) {
 }
 /// ★ 声音设置三控件状态（datah_001）：总静音开关 / 按键声音开关 / 音量 0-100
 pub(crate) static FX_SOUND_ON:  std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
+pub(crate) static FX_ANIM_TRANS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
+pub(crate) static FX_PIECE_ANIM: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
+pub(crate) static FX_NIGHT_MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 pub(crate) static FX_BTN_SOUND_ON:  std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
 pub(crate) static FX_VOLUME:  std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(100);
 /// ★ 2026-12-09 datah_079 规则正文分页（渲染线程每帧从 UiFx.rules_page 设置）。
@@ -140,6 +147,9 @@ pub fn set_ui_fx(fx: UiFx) {
         },
         Relaxed);
     FX_SOUND_ON.store(if fx.sound_on { 1 } else { 0 }, Relaxed);
+    FX_ANIM_TRANS.store(if fx.anim_trans { 1 } else { 0 }, Relaxed);
+    FX_PIECE_ANIM.store(if fx.piece_anim { 1 } else { 0 }, Relaxed);
+    FX_NIGHT_MODE.store(if fx.night_mode { 1 } else { 0 }, Relaxed);
     FX_BTN_SOUND_ON.store(if fx.btn_sound_on { 1 } else { 0 }, Relaxed);
     FX_VOLUME.store(fx.volume.min(100), Relaxed);
     FX_RULES_PAGE.store(fx.rules_page, Relaxed);
@@ -155,6 +165,9 @@ pub fn set_ui_fx(fx: UiFx) {
 pub(crate) static TEST_FX_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[inline]
 pub(crate) fn ui_sound_on() -> bool { FX_SOUND_ON.load(std::sync::atomic::Ordering::Relaxed) != 0 }
+pub(crate) fn ui_anim_trans() -> bool { FX_ANIM_TRANS.load(std::sync::atomic::Ordering::Relaxed) != 0 }
+pub(crate) fn ui_piece_anim() -> bool { FX_PIECE_ANIM.load(std::sync::atomic::Ordering::Relaxed) != 0 }
+pub(crate) fn ui_night_mode() -> bool { FX_NIGHT_MODE.load(std::sync::atomic::Ordering::Relaxed) != 0 }
 #[inline]
 pub(crate) fn ui_btn_sound_on() -> bool { FX_BTN_SOUND_ON.load(std::sync::atomic::Ordering::Relaxed) != 0 }
 #[inline]

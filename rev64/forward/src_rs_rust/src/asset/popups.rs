@@ -186,6 +186,40 @@ pub(crate) fn popup_settings<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &
                       (ca.0 + ca.2) as f32 / 2.0, (ca.1 + ca.3) as f32 / 2.0, 30.0, vt);
     }
 
+    /// 功能设置 hub = 原版 datah_003（260×270 popup.cfg：图像设置/声音设置/游戏设置）。
+pub(crate) fn popup_settings_hub<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &ViewTransform) {
+            let p = crate::ui::SETTINGSHUB_PANEL;
+            popup_shell(t, w, h, p.x as f32, p.y as f32, p.w as f32, p.h as f32, vt, PanelSkin::Dark);
+            for (k, label) in ["图像设置", "声音设置", "游戏设置"].iter().enumerate() {
+                let (x0, y0, x1, y1) = crate::ui::SETTINGSHUB_BTNS[k];
+                let (dx, dy, dw, dh) = base_rect(vt, x0 as f32, y0 as f32, (x1-x0) as f32, (y1-y0) as f32);
+                blit_9slice(t, Tex::BtnNormal, dx, dy, dw, dh, 8, 16, 8, 16, [255,255,255,255]);
+                draw_centered_text(t, label, dx, dy, dw, dh, 36);
+            }
+    }
+
+    /// 图像设置 = 原版 datah_008（450×390：界面动画/棋子动画/夜间模式 + 确定/取消）。
+    ///   控件几何与 datah_001 同构（SETTINGS_BTNS_ORIG 复用）。
+pub(crate) fn popup_imageset<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &ViewTransform) {
+            let p = crate::ui::SETTINGS_PANEL_ORIG;
+            popup_shell(t, w, h, p.x as f32, p.y as f32, p.w as f32, p.h as f32, vt, PanelSkin::Dialog);
+            let states = [super::ui_anim_trans(), super::ui_piece_anim(), super::ui_night_mode()];
+            for (i, on) in states.iter().enumerate() {
+                let (x0, y0, x1, y1) = crate::ui::SETTINGS_BTNS_ORIG[i];
+                draw_toggle(t, vt, x0 as f32, y0 as f32, x1 as f32, y1 as f32, *on);
+            }
+            for (i, label) in ["界面动画:", "棋子动画:", "夜间模式:"].iter().enumerate() {
+                let (lx, ly, lw, lh) = base_rect(vt, 67.5, 482.5 + i as f32 * 112.5, 210.0, 45.0);
+                draw_centered_text(t, label, lx, ly, lw, lh, 30);
+            }
+            for i in 3..5 {
+                let (x0, y0, x1, y1) = crate::ui::SETTINGS_BTNS_ORIG[i];
+                let (dx, dy, dw, dh) = base_rect(vt, x0 as f32, y0 as f32, (x1-x0) as f32, (y1-y0) as f32);
+                blit_9slice(t, Tex::BtnNormal, dx, dy, dw, dh, 8, 16, 8, 16, [255,255,255,255]);
+                draw_centered_text(t, if i == 3 { "确定" } else { "取消" }, dx, dy, dw, dh, 36);
+            }
+    }
+
     /// [IngameMenu] 弹窗覆盖层（从 build_scene 提函数，保绘制顺序，ROUND_重构）。
 pub(crate) fn popup_ingamemenu<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &ViewTransform) {
             let _ = (w, h); // 签名兼容（面板底/图标/文字走 720 基准 PANEL_RECT_720，不用画布 w/h）

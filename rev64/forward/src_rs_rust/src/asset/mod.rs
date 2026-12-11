@@ -394,6 +394,9 @@ pub(crate) fn popup_shell<T: DrawTarget>(t: &mut T, w: usize, h: usize,
         //   原版即在 5 控件上写这些字（Sound/BtnSound/Volume 为控件名，Ok/Cancel 为按钮文字）。
         //   旧版用自烘焙中文标签 + 纯色块、无确定/取消文字、无开关状态、无滑块 = 自创 UI。
         if screen == crate::ui::Screen::Settings { popup_settings(t, w, h, &vt); }
+        // ★ 2026-12-11 原版设置链路：功能设置 hub（datah_003）→ 图像(datah_008)/声音(datah_001)/游戏(datah_012)
+        if screen == crate::ui::Screen::SettingsHub { popup_settings_hub(t, w, h, &vt); }
+        if screen == crate::ui::Screen::ImageSet { popup_imageset(t, w, h, &vt); }
         // ☰ 菜单：半透明黑面板 + 8 图标 + 8 白字
         if screen == crate::ui::Screen::IngameMenu { popup_ingamemenu(t, w, h, &vt); }
         // 两人新局弹窗 datah_062

@@ -376,11 +376,9 @@ fn layouts_store() -> crate::save::LayoutStore {
                         with_lock(|st, u, _c| { u.begin_popup(st); u.rules_page = 0; u.set_screen(ui::Screen::GameRules); });
                         crate::log::setprop("jq.ingame_act", "rules");
                     }
-                    Some(4) => { // 功能设置 → 4 开关面板（datah_012 游戏设置）
-                        // ★ 2026-12-09：功能开关（和棋/大本营/吃地雷/吃军旗）由本项目承载。
-                        // ★ 2026-12-11：删除面板下方自设计的「声音设置」按钮（无原版出处）。
-                        with_lock(|st, u, _c| { u.begin_popup(st); u.set_screen(ui::Screen::GameSet); });
-                        crate::log::setprop("jq.ingame_act", "gameset");
+                    Some(4) => { // 功能设置 → 原版设置 hub（datah_003：图像/声音/游戏设置）
+                        with_lock(|st, u, _c| u.open_settings_hub(st));
+                        crate::log::setprop("jq.ingame_act", "settings_hub");
                     }
                     Some(5) => { // 战况统计 → Stats 屏（F3：事件计数可视化）
                         // ★ ROUND_12 D9-N1：Stats 是覆盖性屏态，补 begin_popup 快照——
@@ -424,23 +422,53 @@ fn layouts_store() -> crate::save::LayoutStore {
                 }
                 return 1;
             }
+            ui::Screen::SettingsHub => {
+                // ★ 2026-12-11 datah_003：图像设置/声音设置/游戏设置 三按钮。
+                let (bx, by) = (x * crate::render::coord::VIRTUAL_720, y * crate::render::coord::VIRTUAL_720);
+                match ui::settingshub_hit(bx as i32, by as i32) {
+                    Some(0) => { with_lock(|_st, u, _c| u.hub_open_child(ui::Screen::ImageSet)); crate::log::setprop("jq.popup_act", "image"); }
+                    Some(1) => { with_lock(|_st, u, _c| u.hub_open_child(ui::Screen::Settings)); crate::log::setprop("jq.popup_act", "sound"); }
+                    Some(2) => { with_lock(|_st, u, _c| u.hub_open_child(ui::Screen::GameSet)); crate::log::setprop("jq.popup_act", "gameset"); }
+                    _ => { with_lock(|st, u, _c| u.cancel_popup(st)); crate::log::setprop("jq.popup_act", "cancel"); }
+                }
+                return 1;
+            }
+            ui::Screen::ImageSet => {
+                // ★ 2026-12-11 datah_008：界面动画/棋子动画/夜间模式 + 确定/取消（几何同 datah_001）。
+                let (bx, by) = (x * crate::render::coord::VIRTUAL_720, y * crate::render::coord::VIRTUAL_720);
+                match ui::settings_btn_hit(bx, by, false) {
+                    None => { with_lock(|st, u, _c| { u.cancel_popup(st); u.hub_child_return(); }); crate::log::setprop("jq.popup_act", "cancel"); }
+                    Some(4) => { with_lock(|_st, u, _c| { u.hub_child_return(); }); crate::log::setprop("jq.popup_act", "confirm"); }
+                    Some(5) => { with_lock(|st, u, _c| { u.cancel_popup(st); u.hub_child_return(); }); crate::log::setprop("jq.popup_act", "cancel"); }
+                    Some(idx) => {
+                        with_lock(|_st, u, _c| match idx {
+                            0 => u.anim_trans = !u.anim_trans,
+                            1 => u.piece_anim = !u.piece_anim,
+                            _ => u.night_mode = !u.night_mode,
+                        });
+                        crate::log::setprop("jq.popup_act", &format!("img{}_toggle", idx));
+                    }
+                }
+                return 1;
+            }
             ui::Screen::GameSet | ui::Screen::Settings => {
                 // ★ 原版真值：GameSet=datah_012 / Settings=datah_001；MotionEvent 900×1600 → ×0.8 转 720 基准
                 let is_gameset = screen == ui::Screen::GameSet;
                 let (bx, by) = (x * crate::render::coord::VIRTUAL_720, y * crate::render::coord::VIRTUAL_720);
                 match ui::settings_btn_hit(bx, by, is_gameset) {
                     None => {
-                        with_lock(|st, u, _c| u.cancel_popup(st));
+                        with_lock(|st, u, _c| { u.cancel_popup(st); u.hub_child_return(); });
                         crate::log::setprop("jq.popup_act", "cancel");
                     }
-                    Some(4) => { // 确定（GameSet 回对局 / Settings 回原屏）
+                    Some(4) => { // 确定（GameSet 回对局 / Settings 回原屏；hub 子窗回 hub）
                         with_lock(|st, u, _c| {
                             if is_gameset { u.gameset_confirm(st); } else { u.settings_confirm(st); }
+                            u.hub_child_return();
                         });
                         crate::log::setprop("jq.popup_act", "confirm");
                     }
                     Some(5) => { // 取消
-                        with_lock(|st, u, _c| u.cancel_popup(st));
+                        with_lock(|st, u, _c| { u.cancel_popup(st); u.hub_child_return(); });
                         crate::log::setprop("jq.popup_act", "cancel");
                     }
                     Some(idx) => { // 开关（0-3 GameSet cfg / 0-2 Settings 声音三控件）

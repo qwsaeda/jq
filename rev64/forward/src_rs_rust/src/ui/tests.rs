@@ -429,6 +429,8 @@ mod completeness_tests {
         children_ok(&GAMESET_BTNS_ORIG, SETTINGS_PANEL, "GameSet");
         panel_ok(SETTINGS_PANEL_ORIG, "Settings");
         children_ok(&SETTINGS_BTNS_ORIG, SETTINGS_PANEL_ORIG, "Settings");
+        panel_ok(SETTINGSHUB_PANEL, "SettingsHub");
+        children_ok(&SETTINGSHUB_BTNS, SETTINGSHUB_PANEL, "SettingsHub");
         panel_ok(DIFFICULTY_PANEL, "Difficulty");
         children_ok(&DIFF_BTNS_ORIG, DIFFICULTY_PANEL, "Difficulty");
         // NewGame 面板 (22,404,675,472)（480 基准 ×1.5）
