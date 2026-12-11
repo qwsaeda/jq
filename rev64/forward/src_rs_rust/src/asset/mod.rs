@@ -70,6 +70,12 @@ pub enum Tex {
     BtnGray,     // datah_209 灰色圆角按钮 9-patch (24×64)
     /// ★ 原版 Dialog 面板皮肤本体 = datah_216 (dlg.png 24×67，datah_215 `dlg.png,8,55,16,59`)
     DlgPanel,
+    /// ★ 原版 popup.cfg 面板本体 = data_115 (popup.png 24×24，data_114 `popup.png,8,8,16,16`)：
+    ///   中心黑 α204、边灰 105。显式 `image="popup.cfg"` 的 ☰ 菜单/难度/复盘进度用。
+    PopupPanel,
+    /// ★ ☰ 菜单 8 图标（datah_006 IconBtn）：由 spak_res 原版 PNG 组合成 4×2×110×100 图集。
+    ///   每格出处见 `ui/token.rs` / UI_SOURCE_TRACE §2（原版位图，非截图裁剪）。
+    ImenIcons,
     BtnColor2,   // btn_color2.png 4 块渐变圆角彩色按钮 (244×61, 每块61×61)
     /// ★ 原版音量滑轨真纹理（datah_241/242/244，出处 datah_240/243 slider.cfg 9patch 内边距）：
     ///   datah_241 蓝胶囊=已填充段 / datah_242 灰胶囊=未填充轨道 / datah_244 白圆=滑块手柄
@@ -327,9 +333,10 @@ pub(crate) fn popup_shell<T: DrawTarget>(t: &mut T, w: usize, h: usize,
     use crate::ui::token::palette as P;
     match skin {
         PanelSkin::Dark => {
-            // 深色半透明（popup.cfg 类：☰ 菜单/人机难度）。面板体随底透出，四边直接过渡。
-            t.fill(x0, y0, pw2, ph2,
-                   [P::PANEL_DARK_BODY[0], P::PANEL_DARK_BODY[1], P::PANEL_DARK_BODY[2], P::PANEL_DARK_ALPHA]);
+            // ★ 2026-12-11：原版 popup.png 本体（data_115 = popup.cfg 纹理，9patch 8,8,16,16）
+            //   替代平坦色块。中心黑 α204（≈0.8，与 orig_ingame_menu 颜色代数 α0.786 一致），
+            //   边灰 105。面板体随底透出。
+            blit_9slice(t, Tex::PopupPanel, x0, y0, pw2, ph2, 8, 8, 16, 16, [255, 255, 255, 255]);
         }
         PanelSkin::Dialog => {
             // 浅色（dlg.cfg 类，datah_001/012 等绝大多数 style="Dialog" 弹窗）。

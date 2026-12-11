@@ -1106,34 +1106,90 @@ mod self_drawn_ui_removed_tests {
     use crate::asset::*;
     use crate::render::coord::ViewTransform;
 
-    /// ① popup.cfg 深色面板 = 深炭灰半透明（★ 2026-12-08 资源证据：显式 `image="popup.cfg"` 的
-    ///   ☰ 菜单（datah_006/067）/ 难度（datah_041）等 → 深色半透明，真原版 orig_ingame_menu α0.786）。
-    ///   突变删填充 → FAIL。
+    /// ① popup.cfg 面板 = **原版 popup.png 纹理**（★ 2026-12-11：data_115 = popup.cfg 24×24，
+    ///   中心黑 α204 / 边灰 105，9patch 8,8,16,16）。旧判据断言平坦深炭灰 (45,41,38)
+    ///   （来自已作废的自渲染 sound.png 推断）已按更强原版资源证据改写。
     #[test]
     fn popup_shell_draws_dark_panel() {
         let _l = crate::asset::TEST_FX_LOCK.lock().unwrap();
         let (w, h) = (720usize, 1280usize);
         let mut buf = CpuTarget::new(w, h);
-        // 预填木色（模拟原版板后木，dim×0.647 → (133,115,82)；面板 over → (45,41,38)）
+        // 预填木色；popup_shell 先全屏 dim(65/100) → 木 (134,116,82)，再叠 popup.png。
         buf.fill(0, 0, w, h, [206, 178, 126, 255]);
         let vt = ViewTransform::new(w as i32, h as i32);
         // 面板 rect 取 NewGame 原值（135,482,450,315）；★ 显式 Dark（default 已改 Dialog）
         popup_shell(&mut buf, w, h, 135.0, 482.0, 450.0, 315.0, &vt, PanelSkin::Dark);
         let rgba = buf.into_rgba();
-        // 面板体 over 木 = 深炭灰 (45,41,38)，采样面板中部
-        let mut hit = false;
-        for y in (520..780usize).step_by(2) {
-            for x in (160..560usize).step_by(2) {
-                let i = (y * w + x) * 4;
-                let (r, g, b) = (rgba[i], rgba[i + 1], rgba[i + 2]);
-                // 深炭灰 (45,41,38)
-                if (r as i32 - 45).abs() <= 3 && (g as i32 - 41).abs() <= 3 && (b as i32 - 38).abs() <= 3 {
-                    hit = true; break;
+        let px = |x: usize, y: usize| {
+            let i = (y * w + x) * 4;
+            (rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32)
+        };
+        // 中心：黑 α204 over (134,116,82) ≈ (27,23,16)
+        let c = px(360, 640);
+        assert!((c.0 - 27).abs() <= 4 && (c.1 - 23).abs() <= 4 && (c.2 - 16).abs() <= 4,
+            "popup.cfg 面板中心应为原版黑 α204 合成值 ≈(27,23,16)，实测 {:?}", c);
+        // 9patch 边框：popup.png 边 2px 为灰 105（源 (1,1)）→ 明显亮于中心
+        let e = px(136, 483);
+        assert!(e.0 > c.0 + 40,
+            "popup.png 9patch 边框应明显亮于面板体（角 {:?} vs 中心 {:?}）", e, c);
+    }
+
+    /// ①a popup.png 本体 = 原版 data_115（24×24，中心黑 α204、边灰 105）——直接钉资源身份，
+    ///   防止把平坦色块当原版纹理。突变改纹理/尺寸/颜色 → FAIL。
+    #[test]
+    fn popup_panel_texture_is_original() {
+        let (buf, w, h) = texture_rgba(Tex::PopupPanel).expect("popup.png 必须可解码");
+        assert_eq!((*w, *h), (24, 24), "popup.png 原版尺寸 24×24");
+        let p = |x: usize, y: usize| {
+            let i = (y * 24 + x) * 4;
+            (buf[i], buf[i + 1], buf[i + 2], buf[i + 3])
+        };
+        assert_eq!(p(12, 12), (0, 0, 0, 204), "中心 = 黑 α204（≈0.8，与 orig_ingame_menu α0.786 一致）");
+        // 圆角最外圈透明，边框取边中段 (0,4)
+        assert_eq!(p(0, 4), (105, 105, 105, 255), "边框 = 灰 105 不透明");
+        assert_eq!(p(0, 0).3, 0, "圆角外圈透明（9patch 角）");
+    }
+
+    /// ①b ☰ 8 图标图集 = spak_res 原版 PNG 组合（非截图裁剪/自绘）。逐格钉主色，
+    ///   任何一格被替换/重画 → FAIL。顺序与 datah_006 IconBtn 一致：
+    ///   重新开始/悔棋/电脑变着/游戏规则/功能设置/战况统计/软件信息/退出程序。
+    #[test]
+    fn imen_icons_atlas_is_original_composition() {
+        let (buf, w, h) = texture_rgba(Tex::ImenIcons).expect("☰ 图标图集必须可解码");
+        assert_eq!((*w, *h), (440, 200), "4×2 格 × 110×100");
+        // 期望主色 = 原始 spak_res PNG 不透明像素均值（见 scripts 记录/UI_SOURCE_TRACE）
+        let expect = [
+            ("new", [243u8, 194, 17]),
+            ("regret", [115, 196, 82]),
+            ("change", [80, 171, 201]),
+            ("rule", [229, 233, 237]),
+            ("config", [156, 134, 114]),
+            ("stat", [204, 134, 13]),
+            ("about", [112, 174, 227]),
+            ("exit", [220, 58, 58]),
+        ];
+        for (k, (name, e)) in expect.iter().enumerate() {
+            let (cx, cy) = ((k % 4) * 110, (k / 4) * 100);
+            let mut sum = [0u64; 3];
+            let mut n = 0u64;
+            for y in cy..cy + 100 {
+                for x in cx..cx + 110 {
+                    let i = (y * *w as usize + x) * 4;
+                    if buf[i + 3] > 128 {
+                        sum[0] += buf[i] as u64;
+                        sum[1] += buf[i + 1] as u64;
+                        sum[2] += buf[i + 2] as u64;
+                        n += 1;
+                    }
                 }
             }
-            if hit { break; }
+            assert!(n > 100, "{} 格应有原版图标像素", name);
+            for ch in 0..3 {
+                let got = (sum[ch] / n) as i32;
+                assert!((got - e[ch] as i32).abs() <= 30,
+                    "{} 格主色通道{} 偏离原版均值：got {} expect {}", name, ch, got, e[ch]);
+            }
         }
-        assert!(hit, "popup.cfg 面板 over 木必须渲染深炭灰 (45,41,38)；突变删填充 → FAIL");
     }
 
     /// ①b dlg.cfg Dialog 面板 = 浅灰渐变（★ 2026-12-08 资源证据定案：StyleSet Dialog →

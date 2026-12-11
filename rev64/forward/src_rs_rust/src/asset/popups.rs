@@ -197,8 +197,22 @@ pub(crate) fn popup_ingamemenu<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt:
             //   P2）→ **有原版出处，已恢复**。旧实现 t.dim(panel,55,255)（≈0.78 压暗=深色半透明，
             //   透出棋盘微光，与原版截图一致）。2026-12-07 曾误删，2026-12-08 按"我要的是原版出处"恢复。
             let (dx0, dy0, dw0, dh0) = base_rect(vt, INM::PANEL_RECT_720.0, INM::PANEL_RECT_720.1, INM::PANEL_RECT_720.2, INM::PANEL_RECT_720.3);
-            t.dim(dx0, dy0, dw0, dh0, 55, 255);
-            // ★ 2026-12-10 用户选 2：非原版图标已删除（原版位图不在 APK 资源内）。
+            // ★ 2026-12-11：datah_006 显式 image="popup.cfg" → 原版 popup.png（data_115）9patch，
+            //   不再用自绘 t.dim 平坦遮罩。
+            blit_9slice(t, Tex::PopupPanel, dx0, dy0, dw0, dh0, 8, 8, 16, 16, [255, 255, 255, 255]);
+            // ★ 2026-12-11：8 图标改为原版位图（spak_res 原版 PNG 组合图集），
+            //   几何沿用 orig_ingame_menu 模板匹配实测（ICON_CX_720/ICON_TOP_720/ICON_DRAW_W/H）。
+            for i in 0..8usize {
+                let (ix, iy, iw, ih) = base_rect(
+                    vt,
+                    INM::ICON_CX_720[i] - INM::ICON_DRAW_W / 2.0,
+                    INM::ICON_TOP_720[i],
+                    INM::ICON_DRAW_W,
+                    INM::ICON_DRAW_H,
+                );
+                t.blit(Tex::ImenIcons, ((i % 4) * 110) as u32, ((i / 4) * 100) as u32, 110, 100,
+                       ix, iy, iw, ih, [255, 255, 255, 255]);
+            }
             // ★ 用户 2026-11-24：☰菜单 8 项文字用原版共用图集（运行时原版字体光栅化）。
             //   每项字形宽高按原版实测；中心 y 逐项实测（TEXT_CY_720）。
             for i in 0..8usize {
@@ -305,11 +319,9 @@ pub(crate) fn popup_replay<T: DrawTarget>(t: &mut T, vt: &ViewTransform) {
             //     重叠 18px → 先画进度面板、后画按钮条（按钮在上，不被面板盖住）。
             if let Some((cur, count)) = super::replay_progress() {
                 if count > 0 {
-                    use crate::ui::token::palette as P;
                     let (px, py, pw, ph) = base_rect(vt, 10.0, 635.0, 460.0, 88.0);
-                    t.fill(px, py, pw, ph,
-                           [P::PANEL_DARK_BODY[0], P::PANEL_DARK_BODY[1],
-                            P::PANEL_DARK_BODY[2], P::PANEL_DARK_ALPHA]);
+                    // datah_111 显式 image="popup.cfg" → 原版 popup.png 9patch。
+                    blit_9slice(t, Tex::PopupPanel, px, py, pw, ph, 8, 8, 16, 16, [255, 255, 255, 255]);
                     // 步数（原版字体，CurMov 区居中）
                     let (mx, my, mw, mh) = base_rect(vt, 25.0, 657.0, 65.0, 45.0);
                     draw_centered_text(t, &cur.to_string(), mx, my, mw, mh, 26);

@@ -99,15 +99,11 @@ for tex, res in UI_TEX_SOURCE.items():
 
 # ── D. 文字图集资产存在 + 关联屏 datah 在矩阵 ────────────────────────────
 # 图集资产名 → 关联屏出处 datah（须在矩阵）
+# ★ 2026-12-11：7 个自烘焙文字图集已按用户指令删除（文字改为运行时从原版字体 data_029
+#   光栅化，见 UI_SOURCE_TRACE §4.2）→ 不再要求存在；`imen_icons_atlas.png` 已由
+#   spak_res 原版位图重新组合（非截图裁剪），保留出处校验。
 UI_ATLAS_SOURCE = {
-    "difficulty_text_atlas.png": "datah_041",
-    "exit_text_atlas.png": "datah_025",
-    "gameinfo_text_atlas.png": "datah_050",
-    "gameset_text_atlas.png": "datah_012",
-    "imen_hamburger_atlas.png": "datah_006",
     "imen_icons_atlas.png": "datah_006",
-    "newgame_text_atlas.png": "datah_062",
-    "sound_text_atlas.png": "datah_001",
 }
 for at, res in UI_ATLAS_SOURCE.items():
     if not os.path.exists(os.path.join(ASSETS, at)):
@@ -148,13 +144,13 @@ if os.path.exists(ASSET_MOD):
     # 7 段自绘数字不得回流
     if "fn draw_number" in ms:
         fail("F: mod.rs 出现 fn draw_number（7 段自绘无原版出处，不得回流）")
-    if "PANEL_DARK_BODY" in ms and "popup_shell" in ms:
-        # ★ 2026-12-08 sound.png 真原版设备截图实测：弹窗面板=深炭灰 (45,41,38) 平坦填充
-        #   （无边框/高光/渐变；dlg.png datah_216 经 9patch 校验非面板，popup.png 实为彩色按钮），
-        #   popup_shell 必须用 PANEL_DARK_BODY 渲染（突变删填充 → FAIL）。
-        shell = ms.split("pub(crate) fn popup_shell")[1][:800] if "pub(crate) fn popup_shell" in ms else ""
-        if "PANEL_DARK_BODY" not in shell:
-            fail("F: popup_shell 内缺 PANEL_DARK_BODY（弹窗面板=深炭灰 (45,41,38)，不得删）")
+    if "popup_shell" in ms:
+        # ★ 2026-12-11：Dark 面板已溯源到原版 popup.png 本体（data_115，popup.cfg
+        #   9patch 8,8,16,16）→ 判据改为必须 blit 原版纹理（旧"平坦深炭灰"判据来自已作废的
+        #   自渲染 sound.png 推断，被更强资源证据取代；突变改回平坦色块 → FAIL）。
+        shell = ms.split("pub(crate) fn popup_shell")[1][:1200] if "pub(crate) fn popup_shell" in ms else ""
+        if "Tex::PopupPanel" not in shell:
+            fail("F: popup_shell 内缺原版 popup.png 纹理（Dark 面板皮肤，不得改回自绘）")
 if os.path.exists(ATLAS_RS):
     asrc = open(ATLAS_RS, encoding="utf-8").read()
     # 文字变体必须走运行时原版字体光栅化（TextAtlasKind），禁止自烘焙 PNG include_bytes!
