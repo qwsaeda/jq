@@ -99,3 +99,19 @@
         // 越界守卫
         assert!(!is_road_step(-1, 0, 0, 0));
     }
+
+    /// ★ 2026-12-11（用户"棋子不在轨道，直接跨河"实锤）：中缝只有桥位可过。
+    ///   原版运行时底图逐段实测（board_rail_probe.py）：col0/2/4 有细线（宽 3px），
+    ///   col1/3 无墨线（宽 0）。旧实现任意正交相邻都放行 → 无桥处直接跨河。
+    ///   突变实验：删中缝桥位判定（恢复无条件 true）→ 本测试 FAIL。
+    #[test]
+    fn river_crossing_only_at_bridges() {
+        for c in 0..BOARD_COLS as i32 {
+            let bridge = matches!(c, 0 | 2 | 4);
+            assert_eq!(is_road_step(5, c, 6, c), bridge, "col{} 跨河（下→上）", c);
+            assert_eq!(is_road_step(6, c, 5, c), bridge, "col{} 跨河（上→下）", c);
+        }
+        // 桥位仍是公路一步（非铁路滑行）；无桥位任何方向都不通。
+        assert!(is_road_step(5, 0, 6, 0) && is_road_step(5, 2, 6, 2) && is_road_step(5, 4, 6, 4));
+        assert!(!is_road_step(5, 1, 6, 1) && !is_road_step(5, 3, 6, 3));
+    }

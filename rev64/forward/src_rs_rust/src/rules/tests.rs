@@ -80,6 +80,22 @@
         assert!(can_move(&s, 30, 35), "红 30→35 相邻合法");
     }
 
+    /// ★ 2026-12-11（用户"棋子不在轨道，直接跨河"）：规则层同样只能走中缝桥位。
+    ///   board 层判据 `river_crossing_only_at_bridges` 是几何真值；此处守消费路径。
+    #[test]
+    fn river_crossing_only_at_bridges_in_rules() {
+        let mut s = State::new();
+        s.mode = MODE_LAY;
+        s.cfg = [1, 1, 1, 1, 0];
+        s.turn = SIDE_BLUE;
+        // 蓝连长 (5,1)=26 与 (5,2)=27（均己方已翻明）
+        s.cells[26] = Cell { rank: Rank(7), side: SIDE_BLUE, revealed: true };
+        s.cells[27] = Cell { rank: Rank(7), side: SIDE_BLUE, revealed: true };
+        // (6,1)=31 col1 无桥 → 不可跨；(6,2)=32 col2 有桥 → 可跨一步
+        assert!(!can_move(&s, 26, 31), "col1 无桥，不得跨河");
+        assert!(can_move(&s, 27, 32), "col2 有桥，可跨河一步");
+    }
+
     // §3 回合不符拒（蓝回合走红子）
     #[test]
     fn move_legal_turn_gate() {

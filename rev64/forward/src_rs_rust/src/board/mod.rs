@@ -97,6 +97,12 @@ pub fn is_road_step(fr: i32, fc: i32, tr: i32, tc: i32) -> bool {
     let dc = (tc - fc).abs();
     // ① 正交一步
     if dr + dc == 1 {
+        // ★ 2026-12-11（用户"棋子不在轨道，直接跨河"实锤）：中缝 row5↔row6 只有桥位
+        //   可过。原版运行时底图逐段实测（board_rail_probe.py）：col0/2/4 有细线（宽 3px），
+        //   col1/3 **无任何墨线**（宽 0）。旧实现无条件放行正交一步 → 无桥处可直接跨河。
+        if dc == 0 && ((fr == 5 && tr == 6) || (fr == 6 && tr == 5)) {
+            return matches!(fc, 0 | 2 | 4);
+        }
         return true;
     }
     // ② 行营斜线一步（至少一端是行营，对角相邻）

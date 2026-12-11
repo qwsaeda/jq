@@ -403,19 +403,22 @@
     fn worker_bfs_dist_detects_blocker() {
         let flag = (8i32, 1i32);
         let fi = crate::board::cell_index(8, 1);
-        // ① 开放场：蓝工兵@(5,1)，红旗@(8,1)，无阻挡 → BFS = 曼哈顿 = 3
+        // ① 开放场：蓝工兵@(5,1)，红旗@(8,1)，无阻挡。
+        //   ★ 2026-12-11 更正（跨河规则修复）：中缝只有 col0/2/4 桥位，col1 不能直穿 →
+        //   最短 = 绕桥 4 步（(8,1)→(7,1 行营)→(6,0 斜线)→(5,0)→(5,1)），
+        //   不再是旧 fixture 假设的曼哈顿 3（那是"任意位置跨河"的错误前提）。
         let mut st = State::new();
         st.cells[fi] = Cell { rank: Rank(12), side: SIDE_RED, revealed: true };
         let wi = crate::board::cell_index(5, 1);
         st.cells[wi] = Cell { rank: Rank(9), side: SIDE_BLUE, revealed: true };
-        assert_eq!(worker_bfs_dist(&st, SIDE_BLUE, flag), 3, "开放场 BFS=曼哈顿=3");
+        assert_eq!(worker_bfs_dist(&st, SIDE_BLUE, flag), 4, "开放场须绕桥 = 4");
 
-        // ② 堵死：在 (6,1)/(7,1) 放蓝司令（非工兵）→ 工兵须绕 (5,0)→(6,0)→(7,0)→(8,0)→(8,1)
-        //    长度 5（>3，检测到绕行，非局部极小打转）。
-        st.cells[crate::board::cell_index(6, 1)] = Cell { rank: Rank(7), side: SIDE_BLUE, revealed: true };
-        st.cells[crate::board::cell_index(7, 1)] = Cell { rank: Rank(7), side: SIDE_BLUE, revealed: true };
+        // ② 堵桥：在 (6,0)/(6,2) 放蓝子（非工兵）→ col0/col2 桥后无路，只能绕 col4 桥，
+        //    路径明显变长（>4，检测到绕行，非局部极小打转）。
+        st.cells[crate::board::cell_index(6, 0)] = Cell { rank: Rank(7), side: SIDE_BLUE, revealed: true };
+        st.cells[crate::board::cell_index(6, 2)] = Cell { rank: Rank(7), side: SIDE_BLUE, revealed: true };
         let d2 = worker_bfs_dist(&st, SIDE_BLUE, flag);
-        assert!(d2 > 3, "被己方堵住应绕行增大（非曼哈顿局部极小）: d2={d2}");
+        assert!(d2 > 4, "被己方堵住应绕行增大（非曼哈顿局部极小）: d2={d2}");
 
         // ③ 完全围死：旗四邻（7,1)/(9,1)/(8,0)/(8,2) 全蓝非工兵 → 工兵不可达 → MAX
         let mut st3 = State::new();
