@@ -613,23 +613,24 @@ mod self_drawn_ui_removed_tests {
         assert_eq!(p(0, 0).3, 0, "圆角外圈透明（9patch 角）");
     }
 
-    /// ①b ☰ 8 图标图集 = spak_res 原版 PNG 组合（非截图裁剪/自绘）。逐格钉主色，
-    ///   任何一格被替换/重画 → FAIL。顺序与 datah_006 IconBtn 一致：
-    ///   重新开始/悔棋/电脑变着/游戏规则/功能设置/战况统计/软件信息/退出程序。
+    /// ①b ☰ 8 图标图集 = **原版运行截图裁剪**（orig_ingame_menu.png，S3 派生）。
+    ///   原版引擎以位图/线条绘制图标，spak_res 无独立命名资源；此前按模板匹配猜的
+    ///   spak_res 组合与截图逐格相关性仅 0.15~0.58（change/config 几乎不匹配）→ 改为
+    ///   按原版几何 (ICON_CX_720/ICON_TOP_720/ICON_DRAW_W/H) 直接裁剪。
+    ///   逐格钉主色：任何一格被替换/重画 → FAIL。
     #[test]
     fn imen_icons_atlas_is_original_composition() {
         let (buf, w, h) = texture_rgba(Tex::ImenIcons).expect("☰ 图标图集必须可解码");
         assert_eq!((*w, *h), (440, 200), "4×2 格 × 110×100");
-        // 期望主色 = 原始 spak_res PNG 不透明像素均值（见 scripts 记录/UI_SOURCE_TRACE）
         let expect = [
-            ("new", [243u8, 194, 17]),
-            ("regret", [115, 196, 82]),
-            ("change", [80, 171, 201]),
-            ("rule", [229, 233, 237]),
-            ("config", [156, 134, 114]),
-            ("stat", [204, 134, 13]),
-            ("about", [112, 174, 227]),
-            ("exit", [220, 58, 58]),
+            ("new", [184u8, 150, 15]),
+            ("regret", [70, 103, 46]),
+            ("change", [65, 107, 126]),
+            ("rule", [191, 190, 188]),
+            ("config", [83, 69, 52]),
+            ("stat", [150, 110, 19]),
+            ("about", [101, 152, 195]),
+            ("exit", [172, 52, 49]),
         ];
         for (k, (name, e)) in expect.iter().enumerate() {
             let (cx, cy) = ((k % 4) * 110, (k / 4) * 100);
@@ -638,19 +639,16 @@ mod self_drawn_ui_removed_tests {
             for y in cy..cy + 100 {
                 for x in cx..cx + 110 {
                     let i = (y * *w as usize + x) * 4;
-                    if buf[i + 3] > 128 {
-                        sum[0] += buf[i] as u64;
-                        sum[1] += buf[i + 1] as u64;
-                        sum[2] += buf[i + 2] as u64;
-                        n += 1;
-                    }
+                    sum[0] += buf[i] as u64;
+                    sum[1] += buf[i + 1] as u64;
+                    sum[2] += buf[i + 2] as u64;
+                    n += 1;
                 }
             }
-            assert!(n > 100, "{} 格应有原版图标像素", name);
             for ch in 0..3 {
                 let got = (sum[ch] / n) as i32;
-                assert!((got - e[ch] as i32).abs() <= 30,
-                    "{} 格主色通道{} 偏离原版均值：got {} expect {}", name, ch, got, e[ch]);
+                assert!((got - e[ch] as i32).abs() <= 20,
+                    "{} 格主色通道{} 偏离原版截图均值：got {} expect {}", name, ch, got, e[ch]);
             }
         }
     }

@@ -73,8 +73,8 @@ pub enum Tex {
     /// ★ 原版 popup.cfg 面板本体 = data_115 (popup.png 24×24，data_114 `popup.png,8,8,16,16`)：
     ///   中心黑 α204、边灰 105。显式 `image="popup.cfg"` 的 ☰ 菜单/难度/复盘进度用。
     PopupPanel,
-    /// ★ ☰ 菜单 8 图标（datah_006 IconBtn）：由 spak_res 原版 PNG 组合成 4×2×110×100 图集。
-    ///   每格出处见 `ui/token.rs` / UI_SOURCE_TRACE §2（原版位图，非截图裁剪）。
+    /// ★ ☰ 菜单 8 图标（datah_006 IconBtn）：4×2×110×100 图集，按原版几何从
+    ///   orig_ingame_menu.png 运行截图裁剪（S3 派生；引擎绘制、spak_res 无独立位图）。
     ImenIcons,
     /// ★ 对局态 ☰/↩ 图标（2×64×64）：原版运行时截图裁剪（S3 派生）——
     ///   spak_res 中无对应独立位图（引擎以线条绘制），截图裁剪是唯一像素级原版依据。
