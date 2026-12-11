@@ -172,21 +172,6 @@ pub fn set_layout_snap(list: Vec<String>, sel: Option<usize>) {
 pub(crate) fn layout_snap() -> (Vec<String>, Option<usize>) {
     LAYOUT_SNAP.lock().map(|g| g.clone()).unwrap_or_default()
 }
-#[inline]
-pub(crate) fn ui_sel() -> Option<usize> {
-    let v = FX_SEL.load(std::sync::atomic::Ordering::Relaxed);
-    if v >= 0 { Some(v as usize) } else { None }
-}
-/// 被缓冲的玩家输入格（AI 回合内点击，等我方回合执行）；渲染画选中框作反馈
-#[inline]
-pub(crate) fn ui_pending() -> Option<usize> {
-    let v = FX_PENDING.load(std::sync::atomic::Ordering::Relaxed);
-    if v >= 0 { Some(v as usize) } else { None }
-}
-/// 动画强度 0.0..1.0（320ms 窗口内递减）；None=无动画
-/// ★ ROUND_26 D1-01：cell 与 ms 打包在单个 AtomicU64，单次 load 拆配对（无撕裂）。
-///   ms 用低 32 位回绕差（窗口 320ms << 2^32ms≈49.7 天，wrapping 差正确）。
-#[inline]
 /// ★ 旧版 ui_anim（320ms 固定窗口，向后兼容现有判据/调用点）。新调用点用
 ///   `ui_anim_windowed`（窗口参数化：翻棋 200ms / 吃子 320ms，ROUND_70 续翻棋揭示节奏）。
 ///   本函数保 320ms 语义（不破坏现有 `flip_render_window_*` 判据等 320ms 锁定）。
@@ -215,6 +200,7 @@ pub(crate) fn ui_anim_windowed(cell: usize, packed: &std::sync::atomic::AtomicU6
 /// 当前吃子动画窗口内，指定格是否有被吃子揭示（治"无故棋子消失"观感）。
 /// 返回被吃子正面 (rank, side_raw)；仅当 FX_CAPTURE_PIECE 的 cell 与本格配对时返回。
 #[inline]
+#[cfg(test)]
 pub(crate) fn capture_piece_at(cell: usize) -> Option<(u8, u8)> {
     let v = FX_CAPTURE_PIECE.load(std::sync::atomic::Ordering::Relaxed);
     if v == 0xFFFF_FFFF { return None; }
@@ -230,7 +216,6 @@ pub(crate) const MOVE_ANIM_MS: u32 = 200;
 // ★ ROUND_52d 行动方微亮（UI §5.4-2）：当前行动方棋子提亮量（每通道 +N，设计参数
 //   §5.3 自主设计，非原版像素）。轻量提亮（24/255≈9%），不过曝不刺眼；0 = 非行动方。
 //   判据：行动方半区棋子亮度 > 非行动方（`turn_highlight_pixel_diff`）。
-pub(crate) const TURN_HIGHLIGHT: u8 = 24;
 
 // ══════════════════════════════════════════════════════════════════
 // ★ ROUND_51e 移动动画语义模型（`docs_rs/MOVE_ANIM_SDD.md` §2 M0）

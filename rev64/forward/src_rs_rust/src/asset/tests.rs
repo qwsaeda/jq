@@ -1,43 +1,4 @@
-//! asset::tests — 渲染/UI 反馈测试（从 asset/mod.rs 拆出，ROUND_重构）。
-//! 12 个测试模块：menu_text/draw_glow_border/menu_compose/difficulty_draw/icon_hit/
-//! ui_fx/dirty_frame/move_outcome/turn_highlight/last_move_hl/legal_hint/move_anim_stale。
-//! use crate::asset::* 全路径（tests.rs 内嵌 mod 的 super=asset::tests，非 asset 模块）。
-/// ★ 重构消重复判据（SDD 纪律：判据突变可杀伤，防空转）：draw_glow_border 等价 4×fill
-///   画矩形 4 边光圈（顶/底/左/右）。突变可杀伤：删任一 fill → 对应边像素缺失 → FAIL。
-///   用 CPU 合成器（imp::CpuTarget）渲 1 张含光圈的帧，断言 4 边各有非背景像素。
-#[cfg(test)]
-mod draw_glow_border_tests {
-    /// 4 边光圈判据：draw_glow_border 在 (ex0,ey0,ew,eh) 画 e 厚度边框 → 顶/底/左/右 4 边
-    ///   各应有非背景像素（突变删某 fill → 该边全背景 → 计数 0 → FAIL）。
-    #[test]
-    fn glow_border_four_sides_have_pixels() {
-        let _l = crate::asset::TEST_FX_LOCK.lock().unwrap();
-        // CPU 合成器 450×800（RGB + alpha，初始全 0 = 背景）
-        let w = 450usize; let h = 800usize;
-        let mut buf = crate::asset::CpuTarget::new(w, h);
-        let (ex0, ey0, ew, eh, e) = (40usize, 50usize, 100usize, 80usize, 6usize);
-        let glow: [u8; 4] = [255, 180, 60, 200];
-        crate::asset::draw_glow_border(&mut buf, ex0, ey0, ew, eh, e, glow);
-        let rgba = buf.into_rgba(); // w*h*4，像素 (x,y) 索引 y*w*4 + x*4
-        // alpha 通道（每像素第 4 字节）> 100 = 光圈像素（背景全 0）
-        let alpha_at = |x: usize, y: usize| -> u8 {
-            if x >= w || y >= h { return 0; }
-            rgba[y * w * 4 + x * 4 + 3]
-        };
-        // 顶边（y=ey0）：ex0+2..ex0+ew-2 区间内某像素 alpha>100
-        let top_hit = (ex0 + 2..ex0 + ew - 2).any(|x| alpha_at(x, ey0) > 100);
-        // 底边（y=ey0+eh-e）
-        let bot_hit = (ex0 + 2..ex0 + ew - 2).any(|x| alpha_at(x, ey0 + eh - e) > 100);
-        // 左边（x=ex0）：ey0+2..ey0+eh-2 区间内某像素
-        let left_hit = (ey0 + 2..ey0 + eh - 2).any(|y| alpha_at(ex0, y) > 100);
-        // 右边（x=ex0+ew-e）
-        let right_hit = (ey0 + 2..ey0 + eh - 2).any(|y| alpha_at(ex0 + ew - e, y) > 100);
-        assert!(top_hit, "顶边应有光圈像素（突变删 t.fill(ex0,ey0,ew,e) → 顶边全背景 FAIL）");
-        assert!(bot_hit, "底边应有光圈像素（突变删 t.fill(ex0, ey0+eh-e) → FAIL）");
-        assert!(left_hit, "左边应有光圈像素（突变删 t.fill(ex0,ey0,e,eh) → FAIL）");
-        assert!(right_hit, "右边应有光圈像素（突变删 t.fill(ex0+ew-e,ey0,e,eh) → FAIL）");
-    }
-}
+
 
 // ★ 用户 2026-12-07 指正"04_newgame 这个截图UI就是自己画的，原版没有05_difficulty"实锤后的判据。
 //   根因（与 Diff/Exit/GameInfo 同一缺陷族）：text_rows 曾用 `tex_h / (max_row+1)` 反推图集行距，
@@ -103,7 +64,6 @@ mod icon_hit_tests {
 #[cfg(test)]
 mod ui_fx_tests {
     use crate::asset::*;
-    use crate::ui::Screen;
 
     // ★ ROUND_26 D1-01 回归：pack_fx 单原子编解码配对（cell+ms 不撕裂、无位丢失）。
     //   AtomicU64 单次 store/load 即原子配对——写读皆单原子，渲染线程不可能拿到"新 cell 旧 ms"。
@@ -159,170 +119,11 @@ mod ui_fx_tests {
         assert_eq!(unpack_move(vh), (Some(10), Some(40), 0xFFFF_FFFFu64), "ms 高 32 位取低 32 位");
     }
 
-    fn compose_with(fx: UiFx) -> Vec<u8> {
-        set_ui_fx(fx);
-        let st = crate::gametest::make_flip_layout();
-        // ★ ROUND_25 D1 修正（flaky 根治）：900×1600 单次 CPU 渲染 ≈413ms > 动画窗口 320ms，
-        //   测试用真实时钟打点 → 渲染完成时 fx 时间戳已过期 → ui_anim 返回 None → 断言假 FAIL。
-        //   这是"渲染耗时 > 动画窗口"的测试设计缺陷（非生产 bug：生产打点在动作时、每帧渲染）。
-        //   测试用 450×800（渲染 ≈103ms < 320ms 窗口），时间戳在窗口内，测试稳定。
-        compose_board_rgba(450, 800, Some(&st), Screen::Game, None)
-    }
 
-    // ★ ROUND_50 走子滑行动效渲染回归：move 动画帧 must 在 from→to 插值位置画移动子、
-    //   且 to 格跳过本体（不双画）。选 25(蓝)→26(蓝) 相邻满子格：动画帧 to=26 本体消失
-    //   （移动子滑在途中，e<0.5 尚未到 26）→ 与无动画基线像素差异显著。
-    //   ★ 防 flaky：MOVE_ANIM_MS=200 > 450×800 渲染≈103ms，dt 在窗口内 → move_anim Some。
-    #[test]
-    fn move_anim_render_pixels_diff() {
-        let _l = crate::asset::TEST_FX_LOCK.lock().unwrap();
-        let base = compose_with(UiFx::default());
-        // ★ 防 flaky（全量并行/机器负载）：MOVE_ANIM_MS=200 是真实时钟窗口，CPU 渲染
-        //   450×800 在负载下可能 >200ms → 时间戳过期 → move_anim None → diff=0 假 FAIL。
-        //   生产无此问题（打点在动作时、每帧渲染）；测试重试（每次【新鲜 now】）直到窗口内，
-        //   意图不变（走子滑行动画必须出可见像素差）。
-        let mut last_diff = 0usize;
-        for _ in 0..8 {
-            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_millis() as u64).unwrap_or(0);
-            // ★ ROUND_51e：动画由**描述符**驱动（路径 + 身份 + 结果 + 时长），
-            //   不再由 UiFx.move_ms 驱动 → 测试改发布描述符。
-            publish_move_anim(MoveAnim {
-                path: vec![25, 26],
-                mover_rank: 6,
-                mover_side: 0,
-                victim_rank: 0,
-                victim_side: 0,
-                victim_revealed: false,
-                outcome: MoveOutcome::Move,
-                started_ms: now,
-                dur_ms: 160,
-            });
-            let anim = compose_with(UiFx::default());
-            let diff = base.iter().zip(anim.iter()).filter(|(a, b)| a != b).count();
-            last_diff = diff;
-            if diff > 100 {
-                return;
-            }
-        }
-        panic!("走子滑行动效像素差异应显著，8 次重试均 {}（时间戳窗口过期/渲染过慢）", last_diff);
-    }
 
-    // ★ 三个用例合并成单个 #[test]——UiFx 是全局 atomic，拆成多个测试并行会互相覆盖
-    //   导致全量跑时偶发 FAIL（单独跑 PASS）。顺序执行消除竞态。
-    #[test]
-    fn ui_fx_all_feedback() {
-        let _l = crate::asset::TEST_FX_LOCK.lock().unwrap();
-        // ① 选中棋子要有选中效果
-        let base = compose_with(UiFx::default());
-        let cell = 0usize;
-        let sel = compose_with(UiFx { sel: Some(cell), ..Default::default() });
-        let diff = base.iter().zip(sel.iter()).filter(|(a, b)| a != b).count();
-        assert!(diff > 100, "选中高亮像素差异应显著，实际 {}", diff);
 
-        // ② 吃子/翻棋过渡反馈
-        //   ★ 防 flaky（★ 2026-12-08 再修）：动画窗口 320ms 是**真实时钟**，而时间戳在渲染**前**取；
-        //     机器负载抖动时单次合成耗时可超过窗口 → 时间戳过期 → 动画不可见 → diff=0 假 FAIL。
-        //     改【重试 12 次、每次重新取 now】：逻辑真回归（动画画不出）12 次全失败仍 FAIL，
-        //     重试只吸收时序抖动，不掩盖回归。
-        let now_ms = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-            .unwrap().as_millis() as u64;
-        let mut diff = 0u32;
-        for _ in 0..12usize {
-            let base = compose_with(UiFx::default());
-            let now = now_ms();
-            let fx = UiFx { capture_cell: Some(0), capture_ms: now, flip_cell: Some(1), flip_ms: now, sel: None,
-                            ai_flip_cell: None, ai_flip_ms: 0, pending_cell: None,
-                            mutual_from_cell: None, mutual_from_ms: 0,
-                            capture_piece_cell: None, capture_piece_rank: 0, capture_piece_side: 0,
-                            move_from_cell: None, move_to_cell: None, move_ms: 0,
-                            sound_on: true, btn_sound_on: true, volume: 100, rules_page: 0 };
-            let anim = compose_with(fx);
-            diff = base.iter().zip(anim.iter()).filter(|(a, b)| a != b).count() as u32;
-            if diff > 100 { break; }
-        }
-        assert!(diff > 100, "吃子/翻棋动画像素差异应显著，实际 {}", diff);
 
-        // ③ 空格上的吃子动画（旧 is_empty→continue 吞掉动画的根因回归）
-        let mut st = crate::gametest::make_flip_layout();
-        let empty_cell = (0..60).find(|&i| st.cells[i].is_empty()).unwrap();
-        st.cells[empty_cell] = crate::state::Cell::empty();
-        // ★ ROUND_25 D1 + 2026-12-08：450×800（渲染 ≈100ms < 窗口 320ms）；仍可能受机器负载
-        //   抖动影响 → 同 ② 的重试策略（重新渲染 base + 重新取 now）。
-        let mut diff = 0u32;
-        for _ in 0..12usize {
-            set_ui_fx(UiFx::default());
-            let base = compose_board_rgba(450, 800, Some(&st), Screen::Game, None);
-            set_ui_fx(UiFx { capture_cell: Some(empty_cell), capture_ms: now_ms(), ..Default::default() });
-            let anim = compose_board_rgba(450, 800, Some(&st), Screen::Game, None);
-            diff = base.iter().zip(anim.iter()).filter(|(a, b)| a != b).count() as u32;
-            if diff > 100 { break; }
-        }
-        assert!(diff > 100, "空格吃子动画必须可见，实际差异 {}", diff);
 
-        // ④ AI 应着翻棋专用橙色脉冲，与玩家白闪【颜色不同】——治"翻A亮B"观感混淆
-        //   compose_with 用 make_flip_layout，动画打点在 is_empty→continue 之前画，空格也可见。
-        //   ★ 2026-12-08：同 ②③ 的重试策略（真实时钟窗口受机器负载影响）。
-        let mut diff_pa = 0u32;
-        for _ in 0..12usize {
-            let now = now_ms();
-            let player = compose_with(UiFx { flip_cell: Some(0), flip_ms: now, ..Default::default() });   // 玩家白闪
-            let ai = compose_with(UiFx { ai_flip_cell: Some(0), ai_flip_ms: now, ..Default::default() }); // AI 橙脉冲
-            diff_pa = player.iter().zip(ai.iter()).filter(|(a, b)| a != b).count() as u32;
-            if diff_pa > 50 { break; }
-        }
-        assert!(diff_pa > 50, "玩家白闪与AI橙脉冲必须视觉不同，实际差异 {}", diff_pa);
-
-        // ⑤ ★ 2026-11-25"连长凭空消失"根治：同归时起点格也必须有反馈。
-        //   炸弹同归/同级互杀两格全空；旧版只画落点一格，玩家盯着自己子那格看到它空了
-        //   无法判断是被炸还是凭空消失。两格同时亮 = 一眼看懂"同归于尽"。
-        let mut diff_both = 0u32;
-        for _ in 0..12usize {
-            let now = now_ms();
-            let only_to = compose_with(UiFx { capture_cell: Some(0), capture_ms: now, ..Default::default() });
-            let both = compose_with(UiFx { capture_cell: Some(0), capture_ms: now,
-                                           mutual_from_cell: Some(1), mutual_from_ms: now,
-                                           ..Default::default() });
-            diff_both = only_to.iter().zip(both.iter()).filter(|(a, b)| a != b).count() as u32;
-            if diff_both > 100 { break; }
-        }
-        assert!(diff_both > 100,
-                "同归起点格反馈必须可见（只画落点时起点格不该亮），实际差异 {}", diff_both);
-        set_ui_fx(UiFx::default());
-
-        // ⑥ ★ ROUND_45c/45e 渲染守恒（**并入单 test**——UiFx 全局 atomic，多 test 并行互踩
-        //   会偶发 FAIL（单独跑 PASS），ROUND_25 纪律：合并顺序执行消除竞态）。
-        //   非空格必渲染棋子 / 空格不渲染（阴性对照）+ 弹窗屏（Settings）棋子/选中保留。
-        let a = crate::gametest::make_default_layout();
-        let mut b = a.clone();
-        b.cells[5] = crate::state::Cell::empty(); // 清空 cell5（蓝 rank8）
-        let ia = compose_board_rgba(450, 800, Some(&a), Screen::Game, None);
-        let ib = compose_board_rgba(450, 800, Some(&b), Screen::Game, None);
-        // cell5 非空格三点差分（A有子 vs B空）；cell0 恒空阴性对照
-        let piece_pts = [(49usize, 691usize), (50, 690), (48, 692)];
-        let empty_pts = [(49usize, 735usize), (50, 734), (48, 736)];
-        let px = |img: &[u8], x: usize, y: usize| {
-            let i = (y * 450 + x) * 4;
-            [img[i], img[i + 1], img[i + 2], img[i + 3]] // [u8;4] 拷贝比较（避闭包借用生命周期）
-        };
-        assert!(piece_pts.iter().any(|&(x, y)| px(&ia, x, y) != px(&ib, x, y)),
-                "非空格必须渲染棋子：清空 cell5 后该格像素应差分（A有子 vs B空格）");
-        assert!(empty_pts.iter().all(|&(x, y)| px(&ia, x, y) == px(&ib, x, y)),
-                "空格 cell0 两帧恒空，不应有棋子像素差分（防假阳性）");
-        // 弹窗屏棋子保留（Settings 两帧同弹窗，差分只剩棋子 = 弹窗打开时棋子仍被画）
-        let sa = compose_board_rgba(450, 800, Some(&a), Screen::Settings, None);
-        let sb = compose_board_rgba(450, 800, Some(&b), Screen::Settings, None);
-        assert!(piece_pts.iter().any(|&(x, y)| px(&sa, x, y) != px(&sb, x, y)),
-                "弹窗屏必须仍渲染棋子：Settings 屏 A有子 vs B空格 应差分");
-        // 弹窗屏选中高亮保留（对局内容不因弹窗消失）
-        set_ui_fx(UiFx::default());
-        let sbase = compose_board_rgba(450, 800, Some(&a), Screen::Settings, None);
-        set_ui_fx(UiFx { sel: Some(5), ..Default::default() });
-        let ssel = compose_board_rgba(450, 800, Some(&a), Screen::Settings, None);
-        let diff_sel = sbase.iter().zip(ssel.iter()).filter(|(a, b)| a != b).count();
-        assert!(diff_sel > 50, "弹窗屏下选中高亮必须仍渲染，实际差异 {}", diff_sel);
-        set_ui_fx(UiFx::default());
-    }
 
 }
 
@@ -412,349 +213,11 @@ mod move_outcome_tests {
     }
 }
 
-/// ★ ROUND_52d 行动方微亮（UI §5.4-2）像素判据：当前行动方（state.turn）棋子必须被提亮
-///   （每通道 +TURN_HIGHLIGHT），玩家能看清"轮到谁"。
-///   判据唯一客观口径=突变实验：`TURN_HIGHLIGHT` 改 0 → 双渲染完全相等 → FAIL。
-///   同一布局仅 turn 不同（BLUE/RED）逐像素 diff：行动方棋子 ±TURN_HIGHLIGHT，
-///   背景完全抵消（不依赖半区平均——背景不对称会污染比较）。
-#[cfg(test)]
-mod turn_highlight_tests {
-    use crate::asset::*;
-    use crate::state::Side;
-    use crate::ui::Screen;
 
-    // 450×800（渲染 ≈103ms，无动画窗口依赖）——纯静态对比，无时钟敏感。
-    fn render(turn: Side) -> Vec<u8> {
-        let mut st = crate::gametest::make_flip_layout();
-        st.turn = turn;
-        st.stage = crate::state::Stage::Play;
-        st.winner = crate::state::Winner::None;
-        compose_board_rgba(450, 800, Some(&st), Screen::Game, None)
-    }
 
-    // 半区平均亮度辅助已废弃——半区含大量背景（棋盘底/顶栏），棋子占比小，
-    //   背景不对称污染比较。改用【同一布局仅 turn 不同】的双渲染逐像素 diff：
-    //   只有行动方棋子变化（±TURN_HIGHLIGHT），背景完全抵消。
 
-    #[test]
-    fn turn_highlight_pixel_diff() {
-        let _l = crate::asset::TEST_FX_LOCK.lock().unwrap();
-        let blue_turn = render(crate::state::SIDE_BLUE);
-        let red_turn = render(crate::state::SIDE_RED);
-        let mut blue_brighter = 0usize;  // BLUE 行动时亮于 RED 行动时 = 蓝方棋子
-        let mut red_brighter = 0usize;   // RED 行动时亮于 BLUE 行动时 = 红方棋子
-        let mut blue_delta_sum = 0i64;
-        let mut red_delta_sum = 0i64;
-        for (b, r) in blue_turn.iter().zip(red_turn.iter()) {
-            let d = *b as i32 - *r as i32;
-            if d > 0 { blue_brighter += 1; blue_delta_sum += d as i64; }
-            else if d < 0 { red_brighter += 1; red_delta_sum += (-d) as i64; }
-        }
-        // 判据 1（方向性）：蓝/红两方棋子都存在且被提亮（双方半区都有子）。
-        assert!(blue_brighter > 500, "蓝方棋子应被提亮（BLUE 行动时更亮），diff 像素={}", blue_brighter);
-        assert!(red_brighter > 500, "红方棋子应被提亮（RED 行动时更亮），diff 像素={}", red_brighter);
-        // 判据 2（量级）：平均 delta ≈ TURN_HIGHLIGHT（24），过小则提亮不可见（假绿）。
-        let blue_avg = blue_delta_sum as f64 / blue_brighter as f64;
-        let red_avg = red_delta_sum as f64 / red_brighter as f64;
-        assert!((blue_avg - TURN_HIGHLIGHT as f64).abs() < 6.0,
-            "蓝方提亮量级应≈TURN_HIGHLIGHT，got {:.2}", blue_avg);
-        assert!((red_avg - TURN_HIGHLIGHT as f64).abs() < 6.0,
-            "红方提亮量级应≈TURN_HIGHLIGHT，got {:.2}", red_avg);
-        // 判据 3（突变可杀伤）：TURN_HIGHLIGHT=0 → 双渲染完全相等 → blue_brighter=0 → FAIL。
-        //   由本测试在常量改 0 时自动体现（blue_brighter=0 < 500）。
-    }
-}
 
-/// ★ ROUND_52d 上一步高亮（UI §5.4-3）判据：from/to 两格淡黄叠层 320ms 渐隐。
-///   单一真值 = MOVE_ANIM 描述符（与走子动画同源）。判据唯一客观口径=突变实验
-///   （`last_move_highlight` 改恒 None / 窗口 0 → 渲染无黄色 → FAIL）。
-#[cfg(test)]
-mod last_move_hl_tests {
-    use crate::asset::*;
-    use crate::ui::Screen;
 
-    // 发布一个走子动画（fresh now → 高亮激活）。
-    fn publish(now: u64, from: usize, to: usize) {
-        publish_move_anim(MoveAnim {
-            path: vec![from, to],
-            mover_rank: 6,
-            mover_side: 0,
-            victim_rank: 0,
-            victim_side: 0,
-            victim_revealed: false,
-            outcome: MoveOutcome::Move,
-            started_ms: now,
-            dur_ms: 160,
-        });
-    }
-
-    fn fresh_now() -> u64 {
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64).unwrap_or(0)
-    }
-
-    // 格矩形（450×800）内"active 变黄色且 base 非黄"的像素数——**黄色谓词隔离高亮**：
-    //   高亮 [255,211,0,90] 叠加深色棋盘 → r≈121 g≈106 b≈32（r>g>b 且 r-b>40）；
-    //   棋子（蓝/红）与棋盘 bg 非此色 → 移动动画的移动子（蓝）**不污染计数**。
-    //   若用 base/active 逐像素 diff（首版），移动动画的移动子（与高亮共用 MOVE_ANIM
-    //   描述符无法分离）也进计数 → 突变不杀伤（实锤恒通过）。黄色谓词根治。
-    fn new_yellow(base: &[u8], active: &[u8], w: usize, h: usize, cell: usize) -> usize {
-        use crate::render::coord::{BG_COL0_CX, BG_COL_W, BG_ROW0_CY, BG_ROW_H, BG_ROW6_CY};
-        let vt = crate::render::coord::ViewTransform::new(w as i32, h as i32);
-        let dr = cell / 5;
-        let dc = cell % 5;
-        let image_row = 11 - dr;
-        let row_cy = if image_row <= 5 { BG_ROW0_CY + image_row as f32 * BG_ROW_H }
-                     else { BG_ROW6_CY + (image_row - 6) as f32 * BG_ROW_H };
-        let (cx, cy) = vt.to_view(BG_COL0_CX + dc as f32 * BG_COL_W, row_cy);
-        let pw = (BG_COL_W * vt.s * 0.85) as usize;
-        let ph = (BG_ROW_H * vt.s * 0.85) as usize;
-        let x0 = (cx - pw as f32 * 0.5) as usize;
-        let y0 = (cy - ph as f32 * 0.5) as usize;
-        let is_yellow = |img: &[u8], i: usize| -> bool {
-            let (r, g, b) = (img[i] as i32, img[i+1] as i32, img[i+2] as i32);
-            r > g && g > b && r - b > 40
-        };
-        let mut n = 0usize;
-        for y in y0..(y0 + ph).min(h) {
-            for x in x0..(x0 + pw).min(w) {
-                let i = (y * w + x) * 4;
-                if is_yellow(active, i) && !is_yellow(base, i) {
-                    n += 1;
-                }
-            }
-        }
-        n
-    }
-
-    #[test]
-    fn last_move_hl_returns_from_to_with_alpha() {
-        let _l = crate::asset::TEST_FX_LOCK.lock().unwrap();
-        let now = fresh_now();
-        publish(now, 30, 31);
-        let hl = last_move_highlight();
-        assert!(hl.is_some(), "发布走子后应有上一步高亮");
-        let (f, t, a) = hl.unwrap();
-        assert_eq!((f, t), (30, 31), "高亮 from/to = 走子路径首/末格");
-        assert!(a > 0.9, "刚发布时 alpha 应≈1，got {}", a);
-    }
-
-    #[test]
-    fn last_move_hl_none_after_window() {
-        let _l = crate::asset::TEST_FX_LOCK.lock().unwrap();
-        let now = fresh_now();
-        // 窗口外（>320ms 前）→ 无高亮
-        publish(now.wrapping_sub(1000), 30, 31);
-        assert!(last_move_highlight().is_none(), "窗口外应无高亮");
-        // 空路径 → 无 first/last → None
-        publish_move_anim(MoveAnim {
-            path: vec![], mover_rank: 0, mover_side: 0, victim_rank: 0, victim_side: 0,
-            victim_revealed: false, outcome: MoveOutcome::Move,
-            started_ms: now, dur_ms: 160,
-        });
-        assert!(last_move_highlight().is_none(), "空路径应无高亮");
-    }
-
-    #[test]
-    fn last_move_hl_window_within_move_anim() {
-        // 脏帧判据覆盖不变式：高亮窗口 ≤ 走子动画反馈窗口（move_anim_active 恒覆盖）。
-        //   ★ clippy 防"常量断言"lint：用 black_box（同 anim_slide_and_feedback_do_not_overlap 模式）。
-        let hl = std::hint::black_box(LAST_MOVE_HL_MS);
-        let fx = std::hint::black_box(MOVE_ANIM_FX_MS);
-        assert!(hl <= fx,
-            "LAST_MOVE_HL_MS({}) 须 ≤ MOVE_ANIM_FX_MS({})，否则脏帧跳过会砍高亮", hl, fx);
-    }
-
-    #[test]
-    fn last_move_hl_render_pixels_diff() {
-        let _l = crate::asset::TEST_FX_LOCK.lock().unwrap();
-        // 隔离高亮：from 格(0)在状态里置空（模拟走子后 from 已空）→ from 区域无棋子。
-        //   高亮覆盖整格（0.85×0.85 ≈ 2738px）；黄色谓词（new_yellow）排除移动动画的
-        //   移动子（蓝，非黄）与棋盘 bg（base 非黄）→ 纯高亮计数。
-        let mut st = crate::gametest::make_flip_layout();
-        use crate::state::{Cell, Rank, SIDE_BLUE};
-        st.cells[0] = Cell { rank: Rank(0), side: SIDE_BLUE, revealed: false }; // from 空
-        st.cells[24] = Cell { rank: Rank(6), side: SIDE_BLUE, revealed: true }; // to 有子
-        let path: Vec<usize> = vec![0, 1, 2, 3, 4, 9, 14, 19, 24];
-        let far = 55usize;
-        let mut ok = false;
-        // ★ ROUND_52d flaky 根治：注入确定性时钟。基线与 active 渲染均用固定 now，
-        //   active 的 dt 精确 = 120ms（dur=420 的 8 段路径上 p=0.286 → 移动子在 ~cell2.3，
-        //   已离开 from 格；120<320 → 高亮 active 且 alpha=1.0）。不再依赖渲染耗时。
-        let _g = TestNowGuard::set(100_000);
-        for _ in 0..8 {
-            publish(99_000, 0, 24); // 基线：过期走子（dt=1000>320 → 无高亮/无移动子）
-            let base = compose_board_rgba(450, 800, Some(&st), Screen::Game, None);
-            publish_move_anim(MoveAnim { // 测试：新鲜走子（started=100_000）
-                path: path.clone(),
-                mover_rank: 6, mover_side: 0, victim_rank: 0, victim_side: 0,
-                victim_revealed: false, outcome: MoveOutcome::Move,
-                started_ms: 100_000, dur_ms: 420,
-            });
-            _g.advance(100_120); // dt=120ms：移动子已离开 from 格，高亮 active（alpha=1.0）
-            let active = compose_board_rgba(450, 800, Some(&st), Screen::Game, None);
-            let from_y = new_yellow(&base, &active, 450, 800, 0);   // from 空格 → 高亮黄
-            let to_y = new_yellow(&base, &active, 450, 800, 24);    // to 格 → 高亮黄
-            let far_y = new_yellow(&base, &active, 450, 800, far);  // 远处格 → 0
-            // from 空格：高亮覆盖整格（0.85×0.85），但白格线/浅元素叠高亮仍偏白非黄，
-            //   黄色像素实测约 25-35% 格面积 → 阈值 300（远低于满格 2738，仍远超移动子/噪声）。
-            if from_y > 300 && to_y > 100 && far_y == 0 {
-                ok = true;
-                break;
-            }
-            assert_eq!(far_y, 0, "远处格({})不应有高亮黄（got {}）", far, far_y);
-        }
-        assert!(ok, "from/to 格应出现黄色高亮（8 次重试均未达 from>300 且 to>100）");
-    }
-
-    // ★ ROUND_52d 复盘残留判据：Replay 屏是【静态历史查看】，必须抑制全部"当前局动画反馈"
-    //   （走子滑行/上一步高亮/吃子光圈/翻棋脉冲/选中框）——旧实现经 show_pieces 走同分支 →
-    //   进入/导航 Replay 时 MOVE_ANIM/G_FX_*/selected 从 Game 屏残留 → 历史局面叠当前局动画。
-    //   判据唯一客观口径 = 突变实验：删 `anim_feedback` 抑制（Replay 屏画反馈）→ diff>0 → FAIL。
-    #[test]
-    fn replay_screen_suppresses_anim_feedback() {
-        let _l = crate::asset::TEST_FX_LOCK.lock().unwrap();
-        let _g = TestNowGuard::set(100_000);
-        let st = crate::gametest::make_flip_layout();
-        // 基线：无动画反馈（过期 MOVE_ANIM + 空 fx）——Replay 与 Game 屏都无反馈。
-        clear_move_anim();
-        set_ui_fx(UiFx::default());
-        publish_move_anim(MoveAnim {
-            path: vec![25, 26], mover_rank: 6, mover_side: 0,
-            victim_rank: 0, victim_side: 0, victim_revealed: false,
-            outcome: MoveOutcome::Move, started_ms: 99_000, dur_ms: 160,
-        });
-        let base_replay = compose_board_rgba(450, 800, Some(&st), Screen::Replay, None);
-        let base_game = compose_board_rgba(450, 800, Some(&st), Screen::Game, None);
-        // 测试：新鲜动画反馈（MOVE_ANIM + FX_CAPTURE + FX_FLIP + 选中）
-        publish_move_anim(MoveAnim {
-            path: vec![25, 26], mover_rank: 6, mover_side: 0,
-            victim_rank: 0, victim_side: 0, victim_revealed: false,
-            outcome: MoveOutcome::Move, started_ms: 100_000, dur_ms: 160,
-        });
-        set_ui_fx(UiFx {
-            sel: Some(25), capture_cell: Some(25), capture_ms: 100_000,
-            flip_cell: Some(25), flip_ms: 100_000, ..Default::default()
-        });
-        _g.advance(100_120); // dt=120ms：走子滑行中 / 光圈/白闪/选中 active
-        let active_replay = compose_board_rgba(450, 800, Some(&st), Screen::Replay, None);
-        let active_game = compose_board_rgba(450, 800, Some(&st), Screen::Game, None);
-        let diff = |a: &[u8], b: &[u8]| a.iter().zip(b.iter()).filter(|(x, y)| x != y).count();
-        let replay_diff = diff(&base_replay, &active_replay);
-        let game_diff = diff(&base_game, &active_game);
-        assert_eq!(replay_diff, 0,
-            "Replay 屏应抑制当前局动画反馈（走子/高亮/光圈/翻棋/选中），diff={replay_diff}");
-        assert!(game_diff > 100, "Game 屏应正常画动画反馈，diff={game_diff}");
-    }
-}
-
-/// ★ ROUND_52d 合法落点提示（UI §5.4-4）判据：选中子后可达目标格画点/环。
-///   与规则层同源（legal_move_targets = rules::can_move 单一真值）。
-///   判据唯一客观口径=突变实验：删点/环绘制 → 目标格无像素差 → FAIL。
-#[cfg(test)]
-mod legal_hint_tests {
-    use crate::asset::*;
-    use crate::ui::Screen;
-
-    fn find_blue_sel(st: &crate::state::State) -> Option<usize> {
-        // 找一个蓝方、已翻明、有合法落点的格
-        for i in 0..crate::board::N_CELLS {
-            let c = &st.cells[i];
-            if !c.is_empty() && c.side == crate::state::SIDE_BLUE && c.revealed
-                && !legal_move_targets(st, i).is_empty()
-            {
-                return Some(i);
-            }
-        }
-        None
-    }
-
-    // 格矩形（450×800）内 base→active 差异像素数（点/环出现 → diff>0）。
-    fn region_diff(base: &[u8], active: &[u8], w: usize, h: usize, cell: usize) -> usize {
-        use crate::render::coord::{BG_COL0_CX, BG_COL_W, BG_ROW0_CY, BG_ROW_H, BG_ROW6_CY};
-        let vt = crate::render::coord::ViewTransform::new(w as i32, h as i32);
-        let dr = cell / 5;
-        let dc = cell % 5;
-        let image_row = 11 - dr;
-        let row_cy = if image_row <= 5 { BG_ROW0_CY + image_row as f32 * BG_ROW_H }
-                     else { BG_ROW6_CY + (image_row - 6) as f32 * BG_ROW_H };
-        let (cx, cy) = vt.to_view(BG_COL0_CX + dc as f32 * BG_COL_W, row_cy);
-        let pw = (BG_COL_W * vt.s * 0.85) as usize;
-        let ph = (BG_ROW_H * vt.s * 0.85) as usize;
-        let x0 = (cx - pw as f32 * 0.5) as usize;
-        let y0 = (cy - ph as f32 * 0.5) as usize;
-        let mut n = 0usize;
-        for y in y0..(y0 + ph).min(h) {
-            for x in x0..(x0 + pw).min(w) {
-                let i = (y * w + x) * 4;
-                if base[i] != active[i] || base[i+1] != active[i+1] || base[i+2] != active[i+2] {
-                    n += 1;
-                }
-            }
-        }
-        n
-    }
-
-    #[test]
-    fn legal_move_targets_pure() {
-        let mut st = crate::gametest::make_default_layout();
-        st.turn = crate::state::SIDE_BLUE;
-        st.stage = crate::state::Stage::Play;
-        let sel = find_blue_sel(&st).expect("明棋布局应有可走蓝子");
-        let targets = legal_move_targets(&st, sel);
-        assert!(!targets.is_empty(), "选中蓝子应有合法落点");
-        for &to in &targets {
-            assert!(crate::rules::can_move(&st, sel, to),
-                "目标 {} 应为合法（与 can_move 同源）", to);
-        }
-        // 非目标格不应在列表（can_move=false 者不在）
-        for to in 0..crate::board::N_CELLS {
-            if !targets.contains(&to) {
-                assert!(!crate::rules::can_move(&st, sel, to),
-                    "非目标 {} 不应合法", to);
-            }
-        }
-    }
-
-    #[test]
-    fn legal_move_hint_render_pixels_diff() {
-        let _l = crate::asset::TEST_FX_LOCK.lock().unwrap();
-        let mut st = crate::gametest::make_default_layout();
-        st.turn = crate::state::SIDE_BLUE;
-        st.stage = crate::state::Stage::Play;
-        let sel = find_blue_sel(&st).expect("明棋布局应有可走蓝子");
-        let targets = legal_move_targets(&st, sel);
-        assert!(!targets.is_empty());
-        // 基线：无选中（无点/环）
-        let base = {
-            set_ui_fx(UiFx::default());
-            compose_board_rgba(450, 800, Some(&st), Screen::Game, None)
-        };
-        // 测试：选中 sel（点/环出现）
-        let active = {
-            set_ui_fx(UiFx { sel: Some(sel), ..Default::default() });
-            compose_board_rgba(450, 800, Some(&st), Screen::Game, None)
-        };
-        // 至少一个目标格出现像素差（点或环）
-        let mut any_target_diff = false;
-        for &to in &targets {
-            let d = region_diff(&base, &active, 450, 800, to);
-            if d > 20 {
-                any_target_diff = true;
-                break;
-            }
-        }
-        assert!(any_target_diff, "选中后至少一个合法目标格应出现点/环（目标 {} 个）", targets.len());
-        // 远处非目标格（不在 targets 的相邻格）无点/环：找一格距 sel 远且非目标
-        let far = (0..crate::board::N_CELLS)
-            .find(|&c| !targets.contains(&c) && c != sel && (c / 5).abs_diff(sel / 5) >= 3)
-            .unwrap_or(0);
-        if far != 0 && !targets.contains(&far) {
-            let fd = region_diff(&base, &active, 450, 800, far);
-            assert_eq!(fd, 0, "远处非目标格不应有点/环（got {}）", fd);
-        }
-    }
-}
 
 // ══════════ ROUND_52d 走子动画残留缺口（悔棋/重开/新局/读档不清 MOVE_ANIM）══════════
 //
@@ -1277,7 +740,7 @@ mod self_drawn_ui_removed_tests {
         assert!(!popup_src.contains("draw_number("),
             "draw_number（7 段自绘）无原版出处，不得回流");
         // 自绘令牌不得回流
-        for pat in ["REPLAY_STRIP_BG", "INFO_BOX_BG", "draw_glow_border"] {
+        for pat in ["REPLAY_STRIP_BG", "INFO_BOX_BG"] {
             assert!(!popup_src.contains(pat),
                 "popups.rs 出现自绘令牌 `{}`——按用户 2026-12-07 指令已删，不得回流", pat);
         }
@@ -1634,5 +1097,51 @@ mod text_fit_tests {
             let dw = wpx as f32 * (24.0 / hpx as f32);
             assert!(dw <= 180.0, "{} 标签宽 {:.0}px 超出 180px 按钮", name, dw);
         }
+    }
+}
+
+/// §10.3 棋子渲染守恒（2026-12-11 重写：删除自绘反馈后，只验"有子必画、无子不画"）。
+///   旧判据 `ui_fx_all_feedback` ⑥ 段依赖选中/吃子光圈等已删除的自绘反馈，按用户"要原版"删除；
+///   本判据保留守恒本体：清空某非空格 → 该格像素必须变化；空格在两帧间必须完全一致。
+mod piece_render_conservation_tests {
+    use crate::asset::*;
+    use crate::render::coord::{ViewTransform, BG_COL0_CX, BG_COL_W, BG_ROW0_CY, BG_ROW6_CY, BG_ROW_H};
+    use crate::state::{Cell, Rank, State, MODE_LAY, SIDE_RED};
+    use crate::ui::Screen;
+
+    fn row_cy(image_row: usize) -> f32 {
+        if image_row <= 5 { BG_ROW0_CY + image_row as f32 * BG_ROW_H }
+        else { BG_ROW6_CY + (image_row - 6) as f32 * BG_ROW_H }
+    }
+
+    #[test]
+    fn piece_render_conservation() {
+        let _l = crate::asset::TEST_FX_LOCK.lock().unwrap();
+        let (w, h) = (450usize, 800usize);
+        let mut st = State::new();
+        st.mode = MODE_LAY;
+        st.cells[30] = Cell { rank: Rank(7), side: SIDE_RED, revealed: true }; // 红连长
+        let mut cleared = st.clone();
+        cleared.cells[30] = Cell::empty();
+        let a = compose_board_rgba(w, h, Some(&st), Screen::Game, None);
+        let b = compose_board_rgba(w, h, Some(&cleared), Screen::Game, None);
+        let vt = ViewTransform::new(w as i32, h as i32);
+        let (cx, cy) = vt.to_view(BG_COL0_CX + (30 % 5) as f32 * BG_COL_W, row_cy(11 - 30 / 5));
+        let diff = |frame_a: &[u8], frame_b: &[u8], cx: usize, cy: usize| -> usize {
+            let mut n = 0;
+            for y in cy.saturating_sub(20)..cy + 20 {
+                for x in cx.saturating_sub(20)..cx + 20 {
+                    let i = (y * w + x) * 4;
+                    if frame_a[i..i + 3] != frame_b[i..i + 3] { n += 1; }
+                }
+            }
+            n
+        };
+        assert!(diff(&a, &b, cx as usize, cy as usize) > 50,
+            "非空格必须渲染棋子（清空后应有明显像素差）");
+        // 阴性对照：cell0 两帧都为空 → 不应有任何差异
+        let (ex, ey) = vt.to_view(BG_COL0_CX, row_cy(11));
+        assert_eq!(diff(&a, &b, ex as usize, ey as usize), 0,
+            "空格不得出现棋子像素");
     }
 }

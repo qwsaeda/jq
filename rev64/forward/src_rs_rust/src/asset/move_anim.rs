@@ -1,6 +1,6 @@
 //! asset::move_anim — 走子动画域（从 asset/mod.rs 拆出，ROUND_重构）。
 //! MoveOutcome/piece_side/legal_move_targets/MoveAnim/schedule_timing/move_anim/last_move_highlight
-//! + DrawTarget trait + draw_glow_border（4 边矩形，渲染共享）。
+//! + DrawTarget trait。
 use super::fx::{MOVE_ANIM_MS, UiFx}; // fx 域（fx_anim_active/fx 字段 + 动画窗口常量）
 use super::Tex; // 渲染管线（DrawTarget::blit 接 Tex，mod.rs 定义）
 /// 走子结果类型（SDD §3 M3）：决定反馈段表现。判定集中在 `classify_outcome`
@@ -170,26 +170,6 @@ pub struct MoveAnimView {
 #[cfg(test)]
 thread_local! {
     static TEST_NOW_OVERRIDE: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
-}
-
-/// 测试时钟守卫：持有期间 `now_ms_u32()` 返回固定值；Drop 时复位（防 panic 泄漏）。
-#[cfg(test)]
-pub(crate) struct TestNowGuard;
-#[cfg(test)]
-impl TestNowGuard {
-    pub(crate) fn set(t: u32) -> Self {
-        TEST_NOW_OVERRIDE.with(|c| c.set(Some(t)));
-        TestNowGuard
-    }
-    pub(crate) fn advance(&self, t: u32) {
-        TEST_NOW_OVERRIDE.with(|c| c.set(Some(t)));
-    }
-}
-#[cfg(test)]
-impl Drop for TestNowGuard {
-    fn drop(&mut self) {
-        TEST_NOW_OVERRIDE.with(|c| c.set(None));
-    }
 }
 
 fn now_ms_u32() -> u32 {
@@ -377,19 +357,5 @@ pub trait DrawTarget {
         base: [u8; 3],
         lighten: u8,
     );
-}
-
-/// ★ 消重复（重构）：光圈 4 边填充——FX_CAPTURE/FX_MUTUAL_FROM/FX_FLIP/FX_AI_FLIP 4 处同模式
-///   （4× t.fill 画矩形边框，仅 glow/pad/e 参数不同）。提取公共函数（纯等价重写，零行为改动）。
-///   调用点保留 e/glow/pad 计算（动画节奏不同），仅 4 边填充提取。
-#[inline]
-pub(crate) fn draw_glow_border(
-    t: &mut impl DrawTarget,
-    ex0: usize, ey0: usize, ew: usize, eh: usize, e: usize, glow: [u8; 4],
-) {
-    t.fill(ex0, ey0, ew, e, glow);
-    
-    t.fill(ex0, ey0, e, eh, glow);
-    t.fill(ex0 + ew - e, ey0, e, eh, glow);
 }
 

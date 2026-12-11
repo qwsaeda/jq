@@ -76,6 +76,13 @@
 > 复盘回放控制条。防回流由 `asset::tests`（`text_rendered_from_original_font_not_selfbaked` /
 > `popup_shell_draws_dark_panel` / `ingamemenu_has_original_panel_background` 等）+ 编译期强制（draw_number 已删）承担。
 
+### 4.0 运行时反馈动效（2026-12-11 用户「要原版」→ 已全部删除）
+
+以下元素**没有找到原版位图/纹理**（spak_res 全量 PNG 核对），按「不展示不准用」从渲染层删除：
+选中框、合法落点圆点/圆环、上一步高亮、吃子/同归/翻棋/AI 翻棋光圈、行动方微亮、落点涟漪、走子滑行插值。
+保留的只有原版资源驱动的画面：棋盘底图、原版棋子图集、原版弹窗皮肤/字体、☰/↩ 入口图标（原版截图裁剪）。
+判据：`asset::piece_render_conservation_tests::piece_render_conservation`（有子必画/无子不画）。
+
 ### 4.1 `icon_config.png`（弹窗左上角小图标）—— ★ 已溯源：原版控件 0×0 不渲染
 - 出处：datah_001/012/038/062/050 等 XML 均 `image="icon_config.png"`（S1 引用存在）。
 - **★ 2026-12-07 决定性溯源**：datah/datax/datam **全部 44 处** `<Window name="Icon" image="icon_config.png">` 的

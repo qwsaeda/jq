@@ -1,4 +1,7 @@
 # 移动走子动画 SDD（Software Design Document）
+> ★ 2026-12-11 用户「要原版」：本文的滑行/光圈/涟漪等**自绘渲染已从 UI 删除**（无原版位图出处）。
+> 规则层 `rules::move_path` 与路径判据保留；渲染层不再使用 MOVE_ANIM 描述符。
+
 
 > 版本：v1（2026-12-03） · 适用范围：`src_rs_rust` 人机对战渲染层
 > 关联：ROUND_50（走子滑行动效首次落地）、ROUND_51c/d（渲染性能）、`docs_rs/UI_AUTONOMOUS_DESIGN §5.4`

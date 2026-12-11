@@ -6,7 +6,7 @@ mod fx;
 mod move_anim;
 #[allow(unused_imports)]
 pub use fx::*; // FX 域（UiFx/set_ui_fx/FX_* 原子量渲染管线共享）
-pub use move_anim::*; // 走子动画域 + DrawTarget + draw_glow_border（build_scene 调）
+pub use move_anim::*; // 走子动画域 + DrawTarget
 #[allow(unused_imports)]
 use crate::asset::popups::*; // 弹窗覆盖层（保序调用，ROUND_重构）——lib 构建 popup_* 仅 tests 经此再导出，故 allow
 mod atlas; // 图集解码域（texture_rgba/decode_png/CpuTarget，从 mod imp 拆出）
@@ -96,33 +96,6 @@ mod imp {
 
 
     use crate::render::coord::ViewTransform;
-
-    /// ★ ROUND_52d 合法落点提示（UI §5.4-4）：小圆点（可达空格）——菱形近似圆
-    ///   （DrawTarget 只支持矩形 fill，GPU quad 显示列表无圆原语；菱形比方块更近"圆点"）。
-    ///   2r+1 条水平条，宽度向上下线性收窄（菱形）。r = 点半径（px）。
-    pub(crate) fn draw_dot<T: DrawTarget>(t: &mut T, cx: usize, cy: usize, r: usize, color: [u8; 4]) {
-        if r == 0 { return; }
-        for i in 0..(2 * r + 1) {
-            let dy = i as i32 - r as i32; // -r..=r
-            let w = (r as i32 - dy.abs()) as usize * 2 + 1; // 该行宽度（1..=2r+1）
-            let x = cx.saturating_sub(w / 2);
-            let y = cy.saturating_sub(r).saturating_add(i);
-            t.fill(x, y, w, 1, color);
-        }
-    }
-
-    /// ★ ROUND_52d 合法落点提示（UI §5.4-4）：敌格圆环——4 条薄边（同选中框样式），
-    ///   围绕以 (cx,cy) 为中心、半径 r 的正方形边框。
-    pub(crate) fn draw_ring<T: DrawTarget>(t: &mut T, cx: usize, cy: usize, r: usize, e: usize, color: [u8; 4]) {
-        if r == 0 || e == 0 { return; }
-        let x0 = cx.saturating_sub(r);
-        let y0 = cy.saturating_sub(r);
-        let side = r * 2;
-        t.fill(x0, y0, side, e, color);
-        t.fill(x0, y0 + side - e, side, e, color);
-        t.fill(x0, y0, e, side, color);
-        t.fill(x0 + side - e, y0, e, side, color);
-    }
 
     /// ★ 原版 9-patch 九宫格拉伸（2026-11-23 接入原版按钮/面板皮肤，替代自绘纯色）。
     ///   把源图按 (l,t,r,b) 边距切 9 块：4 角原尺寸、4 边单轴拉伸、中心双轴拉伸。
@@ -370,51 +343,16 @@ pub(crate) fn popup_shell<T: DrawTarget>(t: &mut T, w: usize, h: usize,
             if image_row <= 5 { BG_ROW0_CY + image_row as f32 * BG_ROW_H }
             else { BG_ROW6_CY + (image_row - 6) as f32 * BG_ROW_H }
         };
-        // ★ ROUND_51e：浮点版行坐标（动画插值位置用）
-        let bg_row_cy_f = |image_row: f32| -> f32 {
-            if image_row <= 5.0 { BG_ROW0_CY + image_row * BG_ROW_H }
-            else { BG_ROW6_CY + (image_row - 6.0) * BG_ROW_H }
-        };
         // ★ 用户 2026-11-24 反馈"棋子无故消失"根治：旧实现只在对局/游戏内菜单/复盘画棋子，
         //   打开任何弹窗（声音设置/游戏设置/难度/新局/退出确认/统计）时棋子全部不画——
         //   棋盘线还在、棋子凭空消失，正是用户所见。原版弹窗是【覆盖在实时棋盘之上】的对话框，
         //   背景棋子必须保留。Menu 已在 :571 早退，故此处除 Menu 外所有屏态都画棋子。
         let show_pieces = !matches!(screen, crate::ui::Screen::Menu);
-        // ★ ROUND_52d 复盘残留修复：Replay 屏是【静态历史查看】，不画任何"当前局动画反馈"
-        //   （走子滑行/上一步高亮/吃子光圈/翻棋脉冲/选中框）。旧实现 Replay 屏经
-        //   show_pieces 走同分支 → 进入/导航 Replay 时 MOVE_ANIM/G_FX_*/selected 残留
-        //   从 Game 屏带入 → 历史局面叠当前局动画（错乱）。抑制 = 语义正确 + 一并消除
-        //   进入/导航残留（离开 Replay 已 clear_move_anim/clear_fx_atoms，见 jni restore_live）。
-        let anim_feedback = show_pieces && screen != crate::ui::Screen::Replay;
         if show_pieces {
             if let Some(st) = board {
-                // ★ ROUND_50 走子滑行动效：读一次（每帧），移动子画在 from→to 插值位置（置顶）。
-                //   from 格已空（子移出）、to 格有子（状态落位）——插值让"从哪到哪"可见，
-                //   治旧版"空移瞬移、看不出动"的最大视觉缺口。
-                // ★ ROUND_51e（SDD M0）：动画视图 = 路径插值位置 + 移动方身份 + 结果类型。
-                let mv = if anim_feedback { super::move_anim() } else { None };
-                // ★ ROUND_52d 上一步高亮（§5.4-3）：from/to 两格淡黄叠层（BGA lastMove 色系），
-                //   320ms 渐隐。画在棋子【之下】（格背景）——棋子占格 0.59×0.82，
-                //   高亮在格缝隙+空格（from 格已空）可见，与吃子圈/行动方微亮共存不冲突。
-                //   单一真值 = MOVE_ANIM 描述符（`last_move_highlight`，与走子动画同源 INV-1）。
-                if anim_feedback {
-                    if let Some((hl_from, hl_to, hl_a)) = super::last_move_highlight() {
-                        let hl_color = [255u8, 211, 0, (90.0 * hl_a) as u8];
-                        let hpw = (BG_COL_W * vt.s * 0.85) as usize;
-                        let hph = (BG_ROW_H * vt.s * 0.85) as usize;
-                        for &hl_cell in &[hl_from, hl_to] {
-                            let dr = hl_cell / 5;
-                            let dc = hl_cell % 5;
-                            let (cx, cy) = vt.to_view(
-                                BG_COL0_CX + dc as f32 * BG_COL_W,
-                                bg_row_cy(11 - dr),
-                            );
-                            let hx0 = (cx - hpw as f32 * 0.5) as usize;
-                            let hy0 = (cy - hph as f32 * 0.5) as usize;
-                            t.fill(hx0, hy0, hpw, hph, hl_color);
-                        }
-                    }
-                }
+                // ★ 2026-12-11：删除全部无原版出处的自绘反馈（选中框/合法落点/上一步高亮/
+                //   吃子·同归·翻棋光圈/行动方微亮/落点涟漪/走子滑行）——用户"要原版"。
+                //   只保留原版资源：棋盘底图 + 原版棋子图集。
                 let (aw, ah) = match super::atlas::texture_rgba(Tex::PieceFront) {
                     Some((_, w, h)) => (*w, *h), None => (0, 0),
                 };
@@ -424,102 +362,9 @@ pub(crate) fn popup_shell<T: DrawTarget>(t: &mut T, w: usize, h: usize,
                         let c = &st.cells[cell_idx];
                         let image_row = 11 - device_row;
                         let (cx, cy) = vt.to_view(BG_COL0_CX + col as f32 * BG_COL_W, bg_row_cy(image_row));
-                        // ★ 用户 2026-11-24 修复"吃子无动效"：动画/选中反馈必须在
-                        //   `is_empty() → continue` 之前画——吃子后目标格往往已为空，
-                        //   旧实现在 continue 之后画动画 → 空格直接跳过 → 动画永不显示。
                         let ph = (BG_ROW_H * vt.s * 0.82) as usize;
                         let pw = (BG_COL_W * vt.s * 0.59) as usize;
-                        let dx0 = (cx - pw as f32 * 0.5) as usize;
-                        let dy0 = (cy - ph as f32 * 0.5) as usize;
-                        // 吃子过渡（320ms）：被吃格画收缩橙光圈（吃子反馈需更长观察窗）
-                        if anim_feedback {
-                            if let Some(a) = super::ui_anim_windowed(cell_idx, &super::FX_CAPTURE, 320) {
-                                let e = ((1.0 - a) * 14.0).max(2.0) as usize;
-                                let glow = [255u8, 180, 60, (a * 255.0) as u8];
-                                let pad = 6usize;
-                                let ex0 = dx0.saturating_sub(pad); let ey0 = dy0.saturating_sub(pad);
-                                let ew = pw + pad * 2; let eh = ph + pad * 2;
-                                super::draw_glow_border(t, ex0, ey0, ew, eh, e, glow);
-                                // ★ 2026-11-26 被吃子揭示（治"无故棋子消失"观感）：把被吃子【正面】
-                                //   画出渐缩——暗棋下被吃的背面子不再"凭空消失"，玩家能看到自己
-                                //   吃掉的是 rank 几（旧版背面直接消失 → 不知发生啥 = 误读为 bug）。
-                                //   由大到小渐缩（收尾消失），正面身份来自 FX_CAPTURE_PIECE。
-                                if let Some((vrank, vside)) = super::capture_piece_at(cell_idx) {
-                                    let vbase: [u8; 3] = if vside == 1 { [222, 132, 51] } else { [82, 137, 179] };
-                                    let vr = (vrank as usize).saturating_sub(1).min(11);
-                                    let vsc = vr % 4;
-                                    let vsub = vr / 4;
-                                    let vsr = if vside == 1 { vsub } else { 3 + vsub };
-                                    let vcell_w = (aw / 4) as usize;
-                                    let vcell_h = (ah / 7) as usize;
-                                    let shrink = 0.45 + 0.55 * a; // 由大到小渐缩
-                                    let vpw = ((pw as f32) * shrink).max(2.0) as usize;
-                                    let vph = ((ph as f32) * shrink).max(2.0) as usize;
-                                    t.piece(false, vsc, vsr, vcell_w, vcell_h, vcell_h, cx, cy, vpw, vph, vbase, 0);
-                                }
-                            }
-                        }
-                        // ★ 同归起点格（2026-11-25"连长凭空消失"根治）：
-                        //   炸弹同归 / 同级互杀时两格全空，起点格也要亮，
-                        //   让"我的子没了"被看懂为"双方同归于尽"。与落点同色同时长。
-                        if anim_feedback {
-                            if let Some(a) = super::ui_anim_windowed(cell_idx, &super::FX_MUTUAL_FROM, 320) {
-                                let e = ((1.0 - a) * 14.0).max(2.0) as usize;
-                                let glow = [255u8, 180, 60, (a * 255.0) as u8];
-                                let pad = 6usize;
-                                let ex0 = dx0.saturating_sub(pad); let ey0 = dy0.saturating_sub(pad);
-                                let ew = pw + pad * 2; let eh = ph + pad * 2;
-                                super::draw_glow_border(t, ex0, ey0, ew, eh, e, glow);
-                            }
-                        }
-                        // 玩家翻棋过渡（★ ROUND_70 续 200ms）：白闪渐隐（= 我方翻子）。
-                        //   旧版 320ms 窗口揭示慢（玩家等 320ms 才看清翻出子），现 200ms（与走子
-                        //   动画对齐，快速揭示不拖沓）。画在棋子【外圈】，否则被随后绘制盖住。
-                        if anim_feedback {
-                            if let Some(a) = super::ui_anim_windowed(cell_idx, &super::FX_FLIP, 200) {
-                                let e = ((1.0 - a) * 10.0).max(3.0) as usize;
-                                let glow = [255u8, 255, 220, (a * 220.0) as u8];
-                                let pad = 8usize;
-                                let ex0 = dx0.saturating_sub(pad); let ey0 = dy0.saturating_sub(pad);
-                                let ew = pw + pad * 2; let eh = ph + pad * 2;
-                                super::draw_glow_border(t, ex0, ey0, ew, eh, e, glow);
-                            }
-                        }
-                        // ★ AI 应着翻棋（★ ROUND_70 续 200ms）：橙色脉冲外框（= 对方翻子，与玩家白框区分）。
-                        //   旧版 320ms → 200ms（翻棋揭示快，不拖沓）。治"翻A亮B"观感：第二个亮起格
-                        //   是橙色 = 电脑下的，不是玩家点击的延续。
-                        if anim_feedback {
-                            if let Some(a) = super::ui_anim_windowed(cell_idx, &super::FX_AI_FLIP, 200) {
-                                let e = ((1.0 - a) * 12.0).max(4.0) as usize;
-                                let glow = [255u8, 130, 30, (a * 240.0) as u8];
-                                let pad = 10usize;
-                                let ex0 = dx0.saturating_sub(pad); let ey0 = dy0.saturating_sub(pad);
-                                let ew = pw + pad * 2; let eh = ph + pad * 2;
-                                super::draw_glow_border(t, ex0, ey0, ew, eh, e, glow);
-                            }
-                        }
-                        // 选中高亮（空格无需画选中框，但棋子需要）
-                        // ★ 2026-11-25：被缓冲的玩家输入（AI 回合内的点击）同样画选中框——
-                        //   让玩家看到"这次点击已登记，轮到我方就执行"，杜绝"点了没反应"的观感。
-                        if anim_feedback
-                            && !c.is_empty()
-                            && (super::ui_sel() == Some(cell_idx) || super::ui_pending() == Some(cell_idx)) {
-                            let bx0 = dx0.saturating_sub(4); let by0 = dy0.saturating_sub(4);
-                            let bw = pw + 8; let bh = ph + 8;
-                            let edge = 4usize;
-                            let glow = [80u8, 230, 255, 200];
-                            t.fill(bx0, by0, bw, edge, glow);
-                            t.fill(bx0, by0 + bh - edge, bw, edge, glow);
-                            t.fill(bx0, by0, edge, bh, glow);
-                            t.fill(bx0 + bw - edge, by0, edge, bh, glow);
-                        }
-                        if c.is_empty() { continue; } // 空格：动画已画，跳过棋子本体
-                        // ★ ROUND_50 走子滑行动效：to 格由插值移动子置顶画（此处跳过本体，
-                        //   避免"to 格一个 + 插值途中一个"双画）。
-                        // ★ ROUND_51e：动画期间落点格的棋子本体跳过（移动子画在插值位置）
-                        if let Some(v) = &mv {
-                            if cell_idx == v.to_cell { continue; }
-                        }
+                        if c.is_empty() { continue; }
                         let cell_w = (aw / 4) as usize;
                         let cell_h = (ah / 7) as usize;
                         let base: [u8; 3] = if c.side == crate::state::SIDE_RED { [222,132,51] } else { [82,137,179] };
@@ -531,107 +376,9 @@ pub(crate) fn popup_shell<T: DrawTarget>(t: &mut T, w: usize, h: usize,
                         let sr = if hidden { 6 }
                             else if c.side == crate::state::SIDE_RED { subrow } else { 3 + subrow };
                         let uv_h = if hidden { cell_h.saturating_sub(3) } else { cell_h };
-                        // ★ ROUND_52d 行动方微亮（UI §5.4-2）：当前行动方棋子轻量提亮，
-                        //   玩家能看清"轮到谁走"（原版无回合指示，回合只由"能点谁"隐式体现）。
-                        //   暗棋 fixed 布局 pieces 为 SIDE_UNKNOWN（side 由半区位置隐含），
-                        //   明棋/随机暗棋 pieces 有真 side → 统一 `piece_side`：真 side 优先，
-                        //   否则按位置（蓝下 6 行/红上 6 行）。TURN_HIGHLIGHT 为设计参数（§5.3）。
-                        let lighten = if super::piece_side(cell_idx, c) == st.turn {
-                            super::TURN_HIGHLIGHT
-                        } else { 0 };
-                        t.piece(hidden, sc, sr, cell_w, cell_h, uv_h, cx, cy, pw, ph, base, lighten);
+                        t.piece(hidden, sc, sr, cell_w, cell_h, uv_h, cx, cy, pw, ph, base, 0);
                     }
                 }
-                // ★ ROUND_51e 移动动画（SDD §3 M1/M2/M3/M5）：
-                //   ① 移动子沿**实际路径**插值（工兵沿铁路绕行，铁路多格逐格推进）；
-                //   ② 身份用**移动方**（mover_rank/side，来自动作前状态）→ 同归（落点格为空）
-                //      也照常画出移动子（旧实现一帧都不画 = "我的子凭空消失"）；
-                //   ③ 反馈段（滑行结束）：明棋已翻明的被吃方**渐缩**（旧实现明棋下完全
-                //      看不到被吃方）+ 落点涟漪。
-                if let Some(v) = &mv {
-                    let ph = (BG_ROW_H * vt.s * 0.82) as usize;
-                    let pw = (BG_COL_W * vt.s * 0.59) as usize;
-                    let cell_w = (aw / 4) as usize;
-                    let cell_h = (ah / 7) as usize;
-                    // 插值位置（棋盘坐标 → 视图坐标）
-                    let (ix, iy) = vt.to_view(
-                        BG_COL0_CX + v.col * BG_COL_W,
-                        bg_row_cy_f(11.0 - v.row),
-                    );
-                    // 反馈有效段进度 0..MOVE_ANIM_FB_MS → 1（由大到小）
-                    let fb_p = if v.feedback {
-                        (v.feedback_p * super::MOVE_ANIM_FX_MS as f32 / super::MOVE_ANIM_FB_MS as f32).min(1.0)
-                    } else { 0.0 };
-                    let shrink = (1.0 - fb_p).max(0.0);
-                    // ① 移动子（沿路径插值 + 移动方身份）
-                    //   ★ 同归（Mutual）反馈段：移动方**一同消失**（双方同归于尽）→ 渐缩。
-                    //     否则画面显示"我的子还站在落点格" = 同归却像单方存活（语义错）。
-                    let mover_shrink = if v.feedback && v.outcome == super::MoveOutcome::Mutual { shrink } else { 1.0 };
-                    if v.mover_rank > 0 && mover_shrink > 0.02 {
-                        let mside_red = v.mover_side == 1;
-                        let base: [u8; 3] = if mside_red { [222,132,51] } else { [82,137,179] };
-                        let r_idx = (v.mover_rank as usize).saturating_sub(1).min(11);
-                        let sc = r_idx % 4;
-                        let subrow = r_idx / 4;
-                        let sr = if mside_red { subrow } else { 3 + subrow };
-                        let mpw = ((pw as f32) * mover_shrink).max(2.0) as usize;
-                        let mph = ((ph as f32) * mover_shrink).max(2.0) as usize;
-                        t.piece(false, sc, sr, cell_w, cell_h, cell_h, ix, iy, mpw, mph, base, 0);
-                    }
-                    // ② 反馈段：被吃方渐缩（**画在移动子之上** → 明棋下能看清"谁被吃掉"；
-                    //   旧实现被移动子完全盖住 = 吃子过程不可见）
-                    if v.feedback && v.victim_revealed && v.victim_rank > 0 && shrink > 0.02 {
-                        let to_r = v.to_cell / 5; let to_c = v.to_cell % 5;
-                        let (vx, vy) = vt.to_view(
-                            BG_COL0_CX + to_c as f32 * BG_COL_W,
-                            bg_row_cy_f(11.0 - to_r as f32),
-                        );
-                        let vbase: [u8; 3] = if v.victim_side == 1 { [222, 132, 51] } else { [82, 137, 179] };
-                        let vr = (v.victim_rank as usize).saturating_sub(1).min(11);
-                        let vsc = vr % 4;
-                        let vsr = if v.victim_side == 1 { vr / 4 } else { 3 + vr / 4 };
-                        let vpw = ((pw as f32) * shrink).max(2.0) as usize;
-                        let vph = ((ph as f32) * shrink).max(2.0) as usize;
-                        t.piece(false, vsc, vsr, cell_w, cell_h, cell_h, vx, vy, vpw, vph, vbase, 0);
-                        // 落点涟漪（SDD M5）：到位后一圈渐隐的浅色环
-                        let e = ((1.0 - fb_p) * 12.0).max(3.0) as usize;
-                        let ripple = [255u8, 240, 200, (shrink * 220.0) as u8];
-                        let pad = 6usize;
-                        let ex0 = (vx as usize).saturating_sub(pad); let ey0 = (vy as usize).saturating_sub(pad);
-                        let ew = pw + pad * 2; let eh = ph + pad * 2;
-                        t.fill(ex0, ey0, ew, e, ripple);
-                        t.fill(ex0, ey0 + eh - e, ew, e, ripple);
-                        t.fill(ex0, ey0, e, eh, ripple);
-                        t.fill(ex0 + ew - e, ey0, e, eh, ripple);
-                    }
-
-                }
-                // ★ ROUND_52d 合法落点提示（UI §5.4-4）：选中子后可达目标格。
-                //   空格 → 半透明小圆点（占格宽 1/3）；敌格 → 圆环（chess `.valid-move` 双态）。
-                //   与规则层**同源**（legal_move_targets = rules::can_move 单一真值），
-                //   玩家不必先点目标格再被拒（"玩家不该疑惑点哪"，BGA）。
-                //   选中态 + 棋盘都在场景签名（fx.sel + board）→ 脏帧判据天然覆盖（无时间源）。
-                if let Some(sel) = super::ui_sel() {
-                    let targets = super::legal_move_targets(st, sel);
-                    for to in targets {
-                        let dr = to / 5;
-                        let dc = to % 5;
-                        let (cx, cy) = vt.to_view(
-                            BG_COL0_CX + dc as f32 * BG_COL_W,
-                            bg_row_cy(11 - dr),
-                        );
-                        if st.cells[to].is_empty() {
-                            // 空格 → 小圆点（直径 ≈ 1/3 格宽）
-                            let r = (BG_COL_W * vt.s / 6.0).max(2.0) as usize;
-                            draw_dot(t, cx as usize, cy as usize, r, [255u8, 255, 255, 130]);
-                        } else {
-                            // 敌格 → 圆环（围绕该格棋子）
-                            let r = (BG_COL_W * vt.s * 0.32) as usize;
-                            draw_ring(t, cx as usize, cy as usize, r, 3, [255u8, 90, 90, 200]);
-                        }
-                    }
-                }
-
             }
         }
         // 游戏设置 datah_012

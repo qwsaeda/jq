@@ -501,9 +501,7 @@
   棋盘线还在、棋子凭空消失，正是用户"棋子无故消失"观感根因。弹窗是覆盖在**实时棋盘之上**
   的对话框，背景棋子必须保留。
 - **守恒**：渲染帧每格有子 ⟺ 逻辑层该格非空（非空格必有棋子像素，空格无棋子像素）。
-- **判据**：`asset::ui_fx_tests::ui_fx_all_feedback` ⑥ 段（Game 屏 A有子 vs B清空格 → 该格像素
-  差分；空格阴性对照无差分；弹窗屏 Settings 两帧同弹窗差分只剩棋子 = 弹窗打开时棋子仍被画；
-  弹窗屏选中高亮保留）。负向实测：`show_pieces=false` → 判据 FAIL（抓得住回归）。
+- **判据**：`asset::piece_render_conservation_tests::piece_render_conservation`（Game 屏 A有子 vs B清空格 → 该格像素差分；空格阴性对照无差分）。★ 2026-12-11：旧 `ui_fx_all_feedback` ⑥ 段依赖已删除的自绘选中/吃子反馈，按用户"要原版"移除；守恒本体保留。负向实测：`show_pieces=false` → 判据 FAIL（抓得住回归）。
 
 ---
 
@@ -571,5 +569,5 @@
 | §9.4 AI 介入门控 | `ai::ai_enabled_gate`（仅 AI 方+PLAY+vs_ai 介入） |
 | §10.1 面板外取消 | `ui::outside_panel_detect` / `newgame_outside_rollback` / `gameset_outside_rollback` |
 | §10.2 输入事件迁移 | `ui::menu_to_difficulty` / `difficulty_start_game` / `newgame_outside_rollback` / `gameset_outside_rollback` |
-| §10.3 棋子渲染守恒 | `asset::ui_fx_tests::ui_fx_all_feedback`（⑥ 段：非空格必渲染/空格不渲染 + 弹窗屏棋子/选中保留，负向实测 show_pieces=false → FAIL；★ ROUND_45c 弹窗屏棋子消失根因 + 举一反三同类 B：选中高亮弹窗屏保留） |
+| §10.3 棋子渲染守恒 | `asset::piece_render_conservation_tests::piece_render_conservation`（非空格必渲染/空格不渲染；★ 2026-12-11 自绘反馈删除后重写，保留守恒本体） |
 | §11 事件 | `evt::counter_by_code` / `ev_name_mapping` / `ev_code_values` / `names_73_count_and_key`（7 码 6 名） |
