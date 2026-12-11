@@ -285,6 +285,29 @@
         assert!(b4.limit > b3.limit, "好友区(level4)预算须大于高级区(level3)");
     }
 
+    /// ★ OPT-3（2026-12-11）搜索效率固定判据：稠密探针上 level3 配置完整搜完 depth4 的节点数。
+    ///   节点预算确定性（无时间阀）→ 节点数是机器无关的硬数字；优化必须让它下降。
+    ///   实测演进（同一探针）：优化前 **58,921** → aspiration window **18,319**（−69%）。
+    ///   ★ 生产强度判据：level3 的节点预算 32,768 > 18,319 → level3 现在**真的能完成 depth4**
+    ///   （优化前只能 depth3 截断）→ 默认/高级档位实际变强，不只省节点。
+    #[test]
+    fn opt3_dense_depth4_nodes() {
+        const DENSE_DEPTH4_NODES_BASELINE: usize = 18_319;
+        let st = dense_probe_position();
+        // level3 的 max_depth=4；给足节点预算（400k）让 depth4 完整，量真实成本。
+        let _ = super::search::search_pick_probe(&st, 3, 400_000);
+        let depth = crate::ai::diag_depth();
+        let nodes = crate::ai::diag_nodes();
+        println!("OPT3 dense level3 depth={} nodes={}", depth, nodes);
+        assert_eq!(depth, 4, "探针前提：400k 预算下 level3 应完整搜完 depth4");
+        assert!(nodes <= DENSE_DEPTH4_NODES_BASELINE,
+            "搜索效率回归：depth4 完整节点 {} > 基线 {}（优化不得变差）", nodes, DENSE_DEPTH4_NODES_BASELINE);
+        // 生产预算（MAX_NODES=32768）下 level3 也必须完成 depth4（优化前是 depth3 截断）。
+        let _ = search_pick_capped(&st, 3);
+        assert_eq!(crate::ai::diag_depth(), 4,
+            "生产预算内 level3 必须完成 depth4（aspiration 收益的强度判据）");
+    }
+
     /// ★ ROUND_52d（R-12 行为判据）：好友区(level4)须选出与高级区(level3)**不同**的更强着法。
     ///   实锤：`dense_probe_position`（双方各 12 子，branching 最高档）level3 用 32768 节点
     ///   （预算耗尽，depth3 截断）选 (46,45)；level4 用 65536 节点**仍不够 depth4 完整**

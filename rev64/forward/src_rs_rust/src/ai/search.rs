@@ -315,6 +315,13 @@ pub(crate) fn search_pick_capped(st: &State, level: u8) -> Option<Move> {
     inner_search(st, level, Some(60_000))
 }
 
+/// ★ OPT-3 探针：指定节点预算的确定性搜索（时间阀 60s 不触发）——
+///   用来量"某深度完整搜索"的真实节点数，作为搜索效率优化的固定判据。
+#[cfg(test)]
+pub(crate) fn search_pick_probe(st: &State, level: u8, limit: usize) -> Option<Move> {
+    inner_search_limited(st, level, Some(60_000), Some(limit))
+}
+
 /// ★ 稠密合成中局（双方各 12 子，branching 最高档）——设备侧 AI 诊断探针专用。
 ///   固定局面（不随机）：诊断要可复现，随机会让"中位耗时"随抽样漂移。
 #[allow(dead_code)] // 设备 AI 诊断探针（jni.rs dense_probe 钩子调，桌面 clippy 误判 never used）
@@ -341,6 +348,17 @@ pub fn dense_probe_position() -> State {
 }
 
 pub(crate) fn inner_search(st: &State, level: u8, cap_ms: Option<u64>) -> Option<Move> {
+    inner_search_limited(st, level, cap_ms, None)
+}
+
+/// 同 `inner_search`，但可覆盖节点预算（仅测试探针用：量"完整 depth4"的真实节点成本，
+/// 不受生产难度档位预算截断影响）。生产路径恒 `limit=None`。
+pub(crate) fn inner_search_limited(
+    st: &State,
+    level: u8,
+    cap_ms: Option<u64>,
+    limit: Option<usize>,
+) -> Option<Move> {
     // ★ ROUND_36（SDD：R-12 原版 4 档难度）——level 语义对齐 datah_041：
     //   1=新手区 / 2=中级区 / 3=高级区 / 4=好友区（原版最难档）。
     //   旧版 level>=3 ? 4 : 2 把高级区与好友区压成同档（原版最难档无独立强度）。
@@ -356,15 +374,22 @@ pub(crate) fn inner_search(st: &State, level: u8, cap_ms: Option<u64>) -> Option
         _ => 5,       // level4 好友区：depth5（LMR 铺路，时间阀兜底回退 depth4）
     };
     let mut budget = if level >= 4 {
-        NodeBudget::with_limit_cap(MAX_NODES * 4, cap_ms)
+        NodeBudget::with_limit_cap(limit.unwrap_or(MAX_NODES * 4), cap_ms)
     } else {
-        NodeBudget::with_limit_cap(MAX_NODES, cap_ms)
+        NodeBudget::with_limit_cap(limit.unwrap_or(MAX_NODES), cap_ms)
     };
     let mut tt = Tt::new();
     let mut poisoned = false;
     let mut best_move: Option<Move> = None;
+    // ★ OPT-3（2026-12-11）aspiration window：上一轮完整深度的分值通常接近本轮，
+    //   用 [prev−W, prev+W] 窄窗开局。fail-low（全部着法都 ≤ 下界）才扩窗重搜；
+    //   fail-high 不重搜（根层每个提升 alpha 的着法都已全窗口重搜 = 精确值）。
+    const ASP_WINDOW: i32 = 250;
+    let mut prev_score: Option<i32> = None;
     // 迭代加深：浅层先出可下着法（预算紧时也保证有合法着），深层细化。
-    for depth in 1..=max_depth {
+    // ★ OPT-3：while 而非 for——aspiration fail-low 时 `continue` 重搜**同一层**（不递增 depth）。
+    let mut depth: i32 = 1;
+    while depth <= max_depth {
         let mut moves = gen_moves(st, false); // 根走子着法（★ ROUND_46：不盲赌未翻目标）
         let flips = gen_flips(st); // ★ ROUND_47：翻牌独立（机会节点，不进树）
         if moves.is_empty() && flips.is_empty() {
@@ -383,7 +408,16 @@ pub(crate) fn inner_search(st: &State, level: u8, cap_ms: Option<u64>) -> Option
         moves.sort_by_key(|m| order_key(st, m));
         let mut cur_best: Option<Move> = None;
         let mut completed = true;
-        let mut alpha = NEG_INF;
+        // ★ OPT-3：上轮分值 ±W 作初始窗（depth≥3 才有参考价值）。
+        let asp_lo = match (prev_score, depth) {
+            (Some(s), d) if d >= 3 => s - ASP_WINDOW,
+            _ => NEG_INF,
+        };
+        let asp_hi = match (prev_score, depth) {
+            (Some(s), d) if d >= 3 => s + ASP_WINDOW,
+            _ => POS_INF,
+        };
+        let mut alpha = asp_lo;
         // ★ ROUND_62（换机制：多目标帕累托）：根层收集各着法的多目标分（挖雷/工兵/攻旗/材料），
         //   用帕累托选择代替单目标 max(material)。单目标化着法（挖雷强但保子弱）会被
         //   帕累托前沿过滤（存在另一着在保子+攻旗更强且挖雷不弱 → 支配它）。
@@ -406,7 +440,7 @@ pub(crate) fn inner_search(st: &State, level: u8, cap_ms: Option<u64>) -> Option
                 if !apply(&mut child, *mv) {
                     continue;
                 }
-                let mut base = -negamax(&child, depth - 1, -POS_INF, -alpha, &mut budget, &mut poisoned, &mut tt);
+                let mut base = -negamax(&child, depth - 1, -asp_hi, -alpha, &mut budget, &mut poisoned, &mut tt);
                 // ★ ROUND_48 修复（用户"小棋子主动撞大棋子送死"实锤）：根节点窄窗
                 //   (-POS_INF, -alpha) 搜出的失败高值是【界限】非精确值 —— 旧代码直接把它
                 //   当精确值选步，导致 AI 高估"排长撞营长"（窄窗返回 +1108 界限，真值 +638），
@@ -448,6 +482,14 @@ pub(crate) fn inner_search(st: &State, level: u8, cap_ms: Option<u64>) -> Option
                 }
             }
         }
+        // ★ OPT-3：fail-low（没有任何着法超过下界）→ 丢弃本轮结果，全窗重搜**同一层**。
+        //   TT 里已写入的界限仍然有效，重搜通常更便宜。fail-high 不重搜：根层每个提升
+        //   alpha 的着法都已全窗口重搜 = 精确值，超出上界只说明窗太窄、值本身可靠。
+        if !poisoned && asp_lo > NEG_INF && alpha <= asp_lo {
+            prev_score = None; // 下一轮同 depth 用全窗口
+            continue;
+        }
+        prev_score = Some(alpha);
         if completed {
             if let Some(m) = cur_best {
                 best_move = Some(m);
@@ -457,6 +499,7 @@ pub(crate) fn inner_search(st: &State, level: u8, cap_ms: Option<u64>) -> Option
         if poisoned {
             break;
         }
+        depth += 1;
     }
     record_diag(&budget);
     best_move
