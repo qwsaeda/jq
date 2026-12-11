@@ -334,7 +334,6 @@ pub(crate) fn popup_shell<T: DrawTarget>(t: &mut T, w: usize, h: usize,
     t.dim(0, 0, w, h, 255 * crate::ui::token::palette::MODAL_DIM_DIV as u32 / 100, 255);
     // ② 面板 = 按皮肤绘制
     let (x0, y0, pw2, ph2) = base_rect(vt, px, py, pw, ph);
-    use crate::ui::token::palette as P;
     match skin {
         PanelSkin::Dark => {
             // ★ 2026-12-11：原版 popup.png 本体（data_115 = popup.cfg 纹理，9patch 8,8,16,16）
@@ -346,14 +345,9 @@ pub(crate) fn popup_shell<T: DrawTarget>(t: &mut T, w: usize, h: usize,
             // 浅色（dlg.cfg 类，datah_001/012 等绝大多数 style="Dialog" 弹窗）。
             // ★ 2026-12-10 用原版纹理本体，不再渐变近似：dlg.png = datah_216 (24×67,
             //   body 232→187 alpha 228 / 边 105 / 底边 10)，9-patch 参数 (8,55,16,59) = datah_215。
+            // ★ 2026-12-11：只画原版 dlg.png 本体（含它自己的灰边/深底边），
+            //   不再叠自绘 2px 边框/3px 底边（那是近似重复，无独立出处）。
             blit_9slice(t, Tex::DlgPanel, x0, y0, pw2, ph2, 8, 55, 16, 59, [255, 255, 255, 255]);
-            // 边框（灰 105，宽 2）+ 底边（深 10，宽 3）
-            let [er, eg, eb] = P::PANEL_DIALOG_BORDER;
-            t.fill(x0, y0, pw2, 2, [er, eg, eb, 255]);
-            t.fill(x0, y0, 2, ph2, [er, eg, eb, 255]);
-            t.fill(x0.saturating_add(pw2).saturating_sub(2), y0, 2, ph2, [er, eg, eb, 255]);
-            let [fr, fg, fb] = P::PANEL_DIALOG_BOTTOM;
-            t.fill(x0, y0.saturating_add(ph2).saturating_sub(3), pw2, 3, [fr, fg, fb, 255]);
         }
     }
 }
@@ -665,25 +659,10 @@ pub(crate) fn popup_shell<T: DrawTarget>(t: &mut T, w: usize, h: usize,
         //   BackDlg = Dialog image="" → 无面板底；按钮走 StyleSet Button（btn.cfg 蓝渐变）。
         //   （旧注释的"5 色"口径无第一手依据，已删除。）
         if screen == crate::ui::Screen::Replay { popup_replay(t, &vt); }
-        // 终局覆盖（rs_draw_overlay 真值）
+        // 终局提示（原版 datah_078 弹窗，仅对局屏；不再用自绘彩色色带）
         if let Some(st) = board {
-            if st.stage == crate::state::Stage::Over {
-                // ★ 2026-12-09 用户"UI有问题"（截图）：终局只画纯色块、**无任何文字** →
-                //   玩家看不懂结果，观感"弹窗不可玩了"。色带 rect 仍是原值（红/蓝/灰胜方色
-                //   + 绿色"再来一局"按钮区，触摸区 y992-1152 与之对齐），补原版字体文字。
-                let (txt, c) = match st.winner {
-                    crate::state::Winner::Blue => ("蓝方胜", [38, 89, 217, 230]),
-                    crate::state::Winner::Red => ("红方胜", [217, 51, 51, 230]),
-                    _ => ("和棋", [140, 140, 140, 230]),
-                };
-                let rx = (w as f32 * 0.20) as usize; let ry = (h as f32 * 0.42) as usize;
-                let rw = (w as f32 * 0.60) as usize; let rh = (h as f32 * 0.16) as usize;
-                t.fill(rx, ry, rw, rh, c);
-                draw_centered_text(t, txt, rx, ry, rw, rh, 64);
-                let gx = (w as f32 * 0.35) as usize; let gy = (h as f32 * 0.62) as usize;
-                let gw = (w as f32 * 0.30) as usize; let gh = (h as f32 * 0.10) as usize;
-                t.fill(gx, gy, gw, gh, [51, 191, 77, 230]);
-                draw_centered_text(t, "再来一局", gx, gy, gw, gh, 44);
+            if st.stage == crate::state::Stage::Over && screen == crate::ui::Screen::Game {
+                popup_gameover(t, w, h, &vt, st.winner);
             }
         }
         // 退出确认 datah_025

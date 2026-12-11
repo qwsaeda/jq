@@ -224,6 +224,29 @@ pub(crate) fn popup_ingamemenu<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt:
             }
     }
 
+    /// 终局提示弹窗 = **原版 datah_078**（450×220 Dialog：Title「提示」+ Msg + 新局/复盘/关闭）。
+    ///   ★ 2026-12-11：替代旧自绘彩色色带 + 绿色"再来一局"块（无原版出处，用户"其它UI还有问题"）。
+    ///   几何逐控件取自 XML；皮肤 = StyleSet Dialog（dlg.png 原版 9patch）；文字 = 原版字体。
+pub(crate) fn popup_gameover<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &ViewTransform,
+                                            winner: crate::state::Winner) {
+            popup_shell(t, w, h, 135.0, 530.0, 450.0, 220.0, vt, PanelSkin::default());
+            // Title「提示」rect 55,10,440,50（x0,y0,x1,y1）color=black
+            draw_centered_text(t, "提示", 190, 540, 385, 40, 30);
+            // Msg rect 30,80,420,120 → (165,610,390,40)：胜方结果（原版字体）
+            let msg = match winner {
+                crate::state::Winner::Blue => "蓝方胜",
+                crate::state::Winner::Red => "红方胜",
+                _ => "和棋",
+            };
+            draw_centered_text(t, msg, 165, 610, 390, 40, 38);
+            // 3 按钮：原版 Button 皮肤（btn.cfg 蓝渐变）+ XML rect（x0,y0,x1,y1）+ 原版文字
+            for (k, label) in ["新局", "复盘", "关闭"].iter().enumerate() {
+                let (dx, dy, dw, dh) = base_rect(vt, 135.0 + 25.0 + k as f32 * 140.0, 530.0 + 135.0, 120.0, 60.0);
+                blit_9slice(t, Tex::BtnNormal, dx, dy, dw, dh, 8, 16, 8, 16, [255, 255, 255, 255]);
+                draw_centered_text(t, label, dx, dy, dw, dh, 28);
+            }
+    }
+
     /// [NewGame] 弹窗覆盖层（从 build_scene 提函数，保绘制顺序，ROUND_重构）。
 pub(crate) fn popup_newgame<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &ViewTransform) {
             popup_shell(t, w, h, 135.0, 482.0, 450.0, 315.0, vt, PanelSkin::default());
@@ -381,7 +404,8 @@ pub(crate) fn popup_replay<T: DrawTarget>(t: &mut T, vt: &ViewTransform) {
                 let (rx, ry, rw, rh) = base_rect(vt, lx, ly + (i * ROW_H) as f32, 360.0, ROW_H as f32);
                 if sel == Some(i) {
                     // 选中行高亮（设计决定：ListBox 选中样式未在 XML 定义，用半透明蓝）
-                    t.fill(rx, ry, rw, rh, [120, 180, 255, 170]);
+                    // 选中行 = 原版按下态按钮皮肤（btn1.cfg → datah_208），不用自绘色块。
+                    blit_9slice(t, Tex::BtnPressed, rx, ry, rw, rh, 8, 16, 8, 16, [255, 255, 255, 255]);
                 }
                 draw_text_at(t, name, vt, lx + 8.0, ly + 4.0 + (i * ROW_H) as f32, 22,
                              [255, 255, 255, 255], true);

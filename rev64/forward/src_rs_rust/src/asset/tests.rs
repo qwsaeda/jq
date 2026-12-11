@@ -1351,21 +1351,20 @@ mod popup_stats_number_shadow_tests {
     }
 }
 
-/// ★ 2026-12-09 用户"UI有问题"（终局截图=纯色块无字）：终局覆盖层必须显示文字。
-///   胜方色带内=「红方胜/蓝方胜/和棋」，绿带内=「再来一局」（原版字体运行时光栅化）。
-///   突变：删 draw_centered_text 调用 → 白字像素 0 → FAIL。
+/// ★ 2026-12-11 用户"其它UI还有问题"：终局提示 = 原版 datah_078 弹窗
+///   （Dialog 450×220：Title「提示」+ Msg 胜方 + 新局/复盘/关闭），不再自绘彩色色带。
+///   突变：删弹窗/文字 → 面板区无深色文字像素或按钮区无白字 → FAIL。
 mod over_overlay_text_tests {
     use crate::asset::*;
     use crate::ui::Screen;
 
-    fn white_px(rgba: &[u8], w: usize, x0: usize, y0: usize, x1: usize, y1: usize) -> usize {
+    fn count_px(rgba: &[u8], w: usize, x0: usize, y0: usize, x1: usize, y1: usize,
+                pred: impl Fn(u8, u8, u8) -> bool) -> usize {
         let mut n = 0;
         for y in y0..y1 {
             for x in x0..x1 {
                 let i = (y * w + x) * 4;
-                if rgba[i] > 235 && rgba[i + 1] > 235 && rgba[i + 2] > 235 {
-                    n += 1;
-                }
+                if pred(rgba[i], rgba[i + 1], rgba[i + 2]) { n += 1; }
             }
         }
         n
@@ -1379,12 +1378,17 @@ mod over_overlay_text_tests {
         st.stage = crate::state::Stage::Over;
         st.winner = crate::state::Winner::Red;
         let rgba = compose_board_rgba(w, h, Some(&st), Screen::Game, None);
-        // 胜方色带 60%×16% @ (20%,42%)：文字必须出现在带内
-        let band = white_px(&rgba, w, 144, 537, 576, 742);
-        assert!(band > 100, "胜方色带必须含文字（红方胜）；实测白字像素={}", band);
-        // 绿色"再来一局"按钮带 30%×10% @ (35%,62%)
-        let btn = white_px(&rgba, w, 252, 793, 468, 921);
-        assert!(btn > 100, "再来一局按钮必须含文字；实测白字像素={}", btn);
+        let dark = |r: u8, g: u8, b: u8| r < 80 && g < 80 && b < 80;
+        // Title「提示」(190,540)-(575,580)：浅灰面板上的黑字
+        let title = count_px(&rgba, w, 190, 540, 575, 580, dark);
+        assert!(title > 20, "datah_078 Title「提示」应为黑字；实测={}", title);
+        // Msg「红方胜」(165,610)-(555,650)
+        let msg = count_px(&rgba, w, 165, 610, 555, 650, dark);
+        assert!(msg > 30, "datah_078 Msg 应显示胜方结果；实测黑字像素={}", msg);
+        // 「新局」按钮 (160,665)-(280,725)：蓝渐变上的白字
+        let white = |r: u8, g: u8, b: u8| r > 235 && g > 235 && b > 235;
+        let btn = count_px(&rgba, w, 160, 665, 280, 725, white);
+        assert!(btn > 20, "datah_078「新局」按钮必须含文字；实测白字像素={}", btn);
     }
 }
 

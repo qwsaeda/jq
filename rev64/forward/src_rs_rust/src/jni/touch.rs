@@ -552,28 +552,35 @@ fn layouts_store() -> crate::save::LayoutStore {
                 return 1;
             }
             ui::Screen::Game => {
-                // ★ 对齐原版：终局"再来一局"按钮（C render.c x35%-65% y62%-72% @900×1600）
-                //   stage==OVER 时 tap 落该区 → restart（原版点这里直接重开一局）
+                // ★ 2026-12-11：终局弹窗 = 原版 datah_078（新局/复盘/关闭），
+                //   按钮绝对 rect（720 基准）= 面板(135,530) + XML 控件 rect。
                 let over = with_lock(|st, _u, _c| st.stage == crate::state::Stage::Over);
-                if over && x >= 315.0 && x <= 585.0 && y >= 992.0 && y <= 1152.0 {
-                    with_lock(|st, u, _c| u.restart(st)); reset_replay(); // restart 内 set_screen 已清选中
-                    clear_fx_atoms(); // ★ ROUND_52d：终局重开清 G_FX_*（旧局光圈/翻棋残留）
-                    crate::log::setprop("jq.ingame_act", "restart");
-                    return 1;
-                }
-                // ★ F2 复盘入口：终局 overlay 上方区域（y 820-990）点→复盘（仅当有走子记录）
-                if over && y >= 820.0 && y <= 990.0 {
-                    let has = with_game(|g| g.rp.count() > 0);
-                    if has {
-                        save_live_state(); // ★ F-09：进复盘统一存实时终局局面（保留 stage/winner）
-                        // ★ ROUND_07 D9-N2 修复：补 begin_popup 快照 screen_snap=Game——
-                        //   Replay 是覆盖性屏态，BACK 需经 cancel_popup 回原屏，不能读陈旧快照。
-                        with_lock(|st, u, _c| { u.begin_popup(st); });
-                        with_game(|g| {
-                            let cur = g.rp.count(); g.rp.rewind_to(&mut g.state, cur);
-                        });
-                        with_lock(|_s, u, _c| { u.set_screen(ui::Screen::Replay); });
-                        crate::log::setprop("jq.replay_act", "enter");
+                if over {
+                    let in_rect = |x0: f32, y0: f32, x1: f32, y1: f32|
+                        bx720 >= x0 && bx720 <= x1 && by720 >= y0 && by720 <= y1;
+                    if in_rect(160.0, 665.0, 280.0, 725.0) { // 新局
+                        with_lock(|st, u, _c| u.restart(st)); reset_replay();
+                        clear_fx_atoms();
+                        crate::log::setprop("jq.ingame_act", "restart");
+                        return 1;
+                    }
+                    if in_rect(300.0, 665.0, 420.0, 725.0) { // 复盘
+                        let has = with_game(|g| g.rp.count() > 0);
+                        if has {
+                            save_live_state();
+                            with_lock(|st, u, _c| { u.begin_popup(st); });
+                            with_game(|g| {
+                                let cur = g.rp.count(); g.rp.rewind_to(&mut g.state, cur);
+                            });
+                            with_lock(|_s, u, _c| { u.set_screen(ui::Screen::Replay); });
+                            crate::log::setprop("jq.replay_act", "enter");
+                            return 1;
+                        }
+                    }
+                    if in_rect(440.0, 665.0, 560.0, 725.0) { // 关闭 → 回 ☰ 菜单
+                        save_live_state();
+                        with_lock(|st, u, _c| { u.begin_popup(st); u.set_screen(ui::Screen::IngameMenu); });
+                        crate::log::setprop("jq.ingame_act", "close_over");
                         return 1;
                     }
                 }
