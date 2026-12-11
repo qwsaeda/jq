@@ -10,6 +10,8 @@ use super::{ai_score, material, Move}; // ai_score（greedy 段 L534）+ materia
 pub(crate) fn evaluate(st: &State) -> i32 {
     let me = st.turn;
     let opp = me.opposite();
+    // ★ PARAM_TUNING_SDD：可注入评估参数（默认 = 基线，零行为变化）。
+    let p = super::current_params();
     let mut s = 0i32;
     for (i, c) in st.cells.iter().enumerate() {
         if c.is_empty() || !c.revealed {
@@ -100,7 +102,7 @@ pub(crate) fn evaluate(st: &State) -> i32 {
     // ★ ROUND_52（P0）：`flag_win_threat` 已提至块外（明棋也需扛旗压力）；
     //   `worker_win_pressure` / `MINE_CLEAR_BONUS` 仍留在块内（暗棋专属）。
     if st.mode == crate::state::MODE_FLIP && st.cfg[4] == 1 {
-        s += MINE_CLEAR_BONUS
+        s += p.mine_clear_bonus
             * (mine_progress(st, me) - mine_progress(st, opp));
         // ★ ROUND_49：暗棋胜机（工兵保存）——见 worker_win_pressure。
         s += worker_win_pressure(st, me);
@@ -109,7 +111,7 @@ pub(crate) fn evaluate(st: &State) -> i32 {
         //   即"仅 mode==FLIP 计此项"，历史遗漏移出）。暗棋唯一胜法=挖 3 雷+扛旗，
         //   工兵接近敌雷是战略优先，DIG_K 提高至 12（最近工兵→敌雷每格 12 分，
         //   压过保存工兵 70/个 与推进 2/格）。
-        s += DIG_K * dig_pressure(st, me);
+        s += p.dig_k * dig_pressure(st, me);
         // ★ ROUND_60（战术层：工兵保障·阶段区分，保留）：工兵威胁重罚仅在挖满 3 雷后（胜法
         //   阶段）生效——挖雷前不罚（工兵须保持进攻挖雷，全阶段重罚胜18→11 负优化）。
     }
@@ -125,7 +127,7 @@ pub(crate) fn evaluate(st: &State) -> i32 {
     s += KILL_PIECE_BONUS * (mobile_count(st, me) - mobile_count(st, opp));
     // ★ ROUND_48：接敌压力（hunting）——随机布局下半区位置项失效，AI 的子会原地打转；
     //   本项让 AI 主动朝最近的已知敌子/敌旗靠拢（见 `hunting_pressure` 依据注释）。
-    s += HUNT_K * hunting_pressure(st, me);
+    s += p.hunt_k * hunting_pressure(st, me);
     s
 }
 
@@ -412,7 +414,7 @@ pub(crate) fn root_camp_bonus(st: &State, mv: &Move) -> i32 {
         //   智残实锤）；**强子**（rank≤3）推进进攻，不因占营拖累（否则 AI 一有营就待机，
         //   进攻性尽失 → 和棋剧增，实测胜率 5/30→2/30 回归）。弱子无威胁 → 高额占营奖。
         if src_rank >= 4 && !piece_threatened(st, mv.from, st.turn) {
-            return ROOT_CAMP_BONUS_IDLE;
+            return super::current_params().root_camp_bonus_idle;
         }
         ROOT_CAMP_BONUS
     } else {
@@ -751,7 +753,7 @@ pub(crate) fn count_workers(st: &State, side: crate::state::Side) -> i32 {
 /// 暗棋工兵胜机（我方存活工兵数 − 敌方存活工兵数，× WORKER_K）。
 pub(crate) fn worker_win_pressure(st: &State, me: crate::state::Side) -> i32 {
     let opp = me.opposite();
-    WORKER_K * (count_workers(st, me) - count_workers(st, opp))
+    super::current_params().worker_k * (count_workers(st, me) - count_workers(st, opp))
 }
 
 /// 挖满 3 雷后的"扛旗威胁"（我方 − 敌方）。工兵离敌旗越近，胜机越高。
@@ -786,10 +788,11 @@ pub(crate) fn flag_threat_of(st: &State, side: crate::state::Side) -> i32 {
     }
     // 陡峭格位：d 小（近旗）→ 威胁大；d 大（绕行）→ 递减到轻引。
     // 单调递减，且 d≥4 恒 < FLAG_THREAT_DIST3（不反向压近距）。
+    let p = super::current_params();
     match d {
-        1 => FLAG_THREAT_DIST1,
-        2 => FLAG_THREAT_DIST2,
-        3 => FLAG_THREAT_DIST3,
+        1 => p.flag_threat_dist1,
+        2 => p.flag_threat_dist2,
+        3 => p.flag_threat_dist3,
         4 => 200,
         5 => 170,
         6 => 140,

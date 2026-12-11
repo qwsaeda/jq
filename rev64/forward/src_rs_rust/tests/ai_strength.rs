@@ -36,49 +36,14 @@
 //!   - 胜率/和棋数/营内率 = 时均口径统计——**信息性报告**，不作硬门禁：
 //!     ROUND_51 威胁系统让炸弹更主动猎杀强子（吃子 24 全强子、真暴露仅 2），营内率 68.3%
 //!     是**正当消耗**（炸弹在杀强子），非纪律丢失。
+mod common;
+
+use common::has_non_suicidal_alternative;
 use junqi_rs::ai::ai_pick;
 use junqi_rs::board::is_camp;
 use junqi_rs::rules;
-use junqi_rs::state::{rank_of, Stage, Winner, SIDE_BLUE, RANK_BOMB, State};
+use junqi_rs::state::{rank_of, Stage, Winner, SIDE_BLUE, RANK_BOMB};
 use std::time::Instant;
-
-/// ★ ROUND_52d：判断某方是否有**非自杀**的替代着法（合法非自杀走子或翻棋）。
-///   用于区分"可避免送死"（纪律失败）与"被迫全送死"（P0-1 兜底，合法终局）。
-///   口径 = gen_moves 纪律过滤的补集：存在任一合法着法（规则层允许）且
-///   （非弱撞强 或 翻棋）→ 有替代。
-fn has_non_suicidal_alternative(st: &State) -> bool {
-    let me = st.turn;
-    // 翻棋永远是非自杀替代
-    for i in 0..60 {
-        if rules::can_flip(st, i) {
-            return true;
-        }
-    }
-    // 走子：存在非弱撞强的规则合法着法
-    for i in 0..60 {
-        let c = &st.cells[i];
-        if c.is_empty() || c.side != me || !c.revealed {
-            continue;
-        }
-        let ar = i32::from(rank_of(c));
-        if ar == 12 || ar == 11 {
-            continue; // 旗/雷源不可走
-        }
-        for t in 0..60 {
-            if t == i || !rules::can_move(st, i, t) {
-                continue;
-            }
-            let d = &st.cells[t];
-            let suicidal = !d.is_empty() && d.side != me && d.revealed
-                && ar != RANK_BOMB.0 as i32
-                && i32::from(rank_of(d)) > 0 && ar > i32::from(rank_of(d));
-            if !suicidal {
-                return true;
-            }
-        }
-    }
-    false
-}
 
 #[test]
 #[ignore]
@@ -221,23 +186,12 @@ fn level4_not_weaker_than_level3_30() {
     let mut losses = 0i32; // level3 方（红）胜
     let mut draws = 0i32;
     for seed in 0..30u64 {
-        let mut st = junqi_rs::state::State::random_flip_layout(seed);
-        st.cfg = [1, 1, 1, 1, 1];
-        st.turn = SIDE_BLUE;
-        st.stage = Stage::Play;
-        st.winner = Winner::None;
-        let mut guard = 0;
-        while st.stage == Stage::Play && guard < 300 {
-            guard += 1;
-            let lvl = if st.turn == SIDE_BLUE { 4 } else { 3 };
-            let Some(mv) = ai_pick(&st, lvl) else { break };
-            if mv.is_flip {
-                if rules::flip(&mut st, mv.from).is_none() { break; }
-            } else if rules::try_move(&mut st, mv.from, mv.to).is_err() {
-                break;
-            }
-        }
-        match st.winner {
+        // 复用 tests/common 自对弈驱动（开局/推进/终局/统计与 ai_strength 同口径）。
+        let mut cfg = common::GameCfg::new(seed);
+        cfg.level_blue = 4;
+        cfg.level_red = 3;
+        let r = common::play_game(cfg);
+        match r.winner {
             Winner::Blue => wins += 1,
             Winner::Red => losses += 1,
             _ => draws += 1,

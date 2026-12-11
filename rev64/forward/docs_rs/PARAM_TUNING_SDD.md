@@ -38,3 +38,38 @@ ROOT_CAMP_BONUS_IDLE / WORKER_K / HUNT_K / DIG_K / FLAG_THREAT_DIST1..3 / MINE_C
 - Elo 差在 100 局内只能检出粗差异，小改动可能需要数千局。
 - 和棋占比高会压低信息量（军棋 70 步判和）。
 - 参数调优不能突破搜索深度地平线（depth4 看不到多步组合），真正的量级提升仍需 MCTS/PIMC。
+
+## 实施记录（2026-12-11）
+
+### 落地清单（`rev64/forward/src_rs_rust/`）
+| 文件 | 作用 |
+|---|---|
+| `src/ai/params.rs` | `AiParams`（9 参数，`BASELINE` 直接引用原评估常量 = 零行为变化）+ thread-local 注入（`set_params`/`with_params`/`current_params`）+ `k=v,k=v` 解析 + JSON |
+| `src/ai/evaluate.rs` / `src/ai/greedy.rs` | 评估读取注入参数（dig_k/hunt_k/mine_clear_bonus/worker_k/flag_threat_dist1..3/root_camp_bonus_idle/flip_explore_k）；规则层不动 |
+| `tests/common/mod.rs` | 自对弈驱动（开局/推进/终局/统计）：每步按行棋方注入参数，先验 `ai_pick None ⟺ 规则层无合法着`，累计可避免送死/炸弹吃弱子；`ai_strength.rs` 复用同一驱动与纪律口径 |
+| `tests/param_tuning.rs` | `#[ignore]` A/B 框架：同种子染色互换（候选蓝/基线红 → 候选红/基线蓝），每对 1 分（胜 1 / 和 0.5 / 负 0），Bradley-Terry Elo + bootstrap 95% CI，输出单行 `PARAM_TUNING_JSON` |
+| `tests/tactical_bank.rs` | 9 个已修缺陷局面（送死×2 / 炸弹撞弱子×3 / 炸弹该炸强子×2 / 有营不占 / 被压制逃命 / 工兵挖雷），候选参数下必须全命中 |
+| `scripts/tune.py` | 坐标下降：战术题库 → A/B 评分 → 独立复算 Elo 并与 Rust 对账 → **Elo 下界 > 0 且门禁通过**才接受，否则回退；结果写 `target/param_tuning_result.json` |
+
+### 运行方式
+```bash
+cd rev64/forward/src_rs_rust
+# 单候选（1 对 = 2 局）：
+JQ_AI_PARAMS="dig_k=10,hunt_k=8" JQ_TUNE_PAIRS=4 \
+  cargo test --release --test param_tuning -- --ignored --nocapture
+# 坐标下降（真实调参建议 --release + 大 --pairs）：
+python3 scripts/tune.py --pairs 100 --release
+# 战术题库（默认基线）：
+cargo test --test tactical_bank
+```
+
+### 判据落地
+- `param_tuning_ab_framework_runs` → `tests/param_tuning.rs::param_tuning_ab_framework_runs`（1 对即 2 局，产出 JSON 分数；实测 debug 下 1 对 ~10s）。
+- `candidate_never_breaks_rules` → 驱动每步断言 `ai_pick None ⟺ rules_has_move`（违反即 `rules_violations>0`，测试 FAIL；JSON 先输出便于定位）。
+- `discipline_gates_hold` → 驱动累计可避免送死 / 炸弹吃弱子，非 0 即 FAIL（与 `ai_strength` 同口径）。
+- `tactical_bank_all_pass` → `tests/tactical_bank.rs::tactical_bank_all_pass`；tune.py 在评分前先跑。
+
+### 首轮实测与负结果（不假绿）
+- `cargo test --lib`：276 全绿（新增 5 条参数层判据，含"注入是活的"：同一局面 `dig_k=0` 与默认评估差值 = `12×14`）。
+- 冒烟：`tune.py --pairs 1 --rounds 1 --keys dig_k --max-evals 2` → `dig_k±4` 均为 2 和、Elo 0、下界 0 → **拒绝回退**。1 对样本 CI 退化，只能证明框架闭环，**不能**据此说 `dig_k` 无优化空间；真实结论需大样本。
+- 默认参数 = 原常量（`AiParams::BASELINE` 引用原常量，`baseline_default_matches_legacy_values` 锁定），未调参时行为零变化。

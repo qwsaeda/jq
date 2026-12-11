@@ -75,6 +75,12 @@
 - 真机时间预算下 depth5 可能回到 depth4（fail-soft，安全但不更强）。
 - 人机成就感 = 难度分档真实有效（OPT-5）+ 搜索/评估质量，需逐步验证，不靠参数堆砌。
 
+## OPT-4 实施记录（2026-12-11）
+
+- 评估参数已收进 `AiParams`（默认 = 现值，零行为变化），自对弈 A/B + Elo 调参框架落地
+  （`tests/param_tuning.rs` / `tests/tactical_bank.rs` / `scripts/tune.py`）。
+- 方法、判据、首轮负结果与诚实边界见 `PARAM_TUNING_SDD.md` §实施记录。
+
 ## OPT-1 实施记录（2026-12-11）
 
 - 起点：暗棋机会节点语义已在 ROUND_47 实现（`src/ai/mod.rs` flip 段：不窥视、等概率先验、邻接火力启发式）。

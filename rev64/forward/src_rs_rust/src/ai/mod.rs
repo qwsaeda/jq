@@ -14,6 +14,7 @@ use crate::state::{rank_of, RANK_BOMB, RANK_EMPTY, RANK_FLAG, RANK_MINE, RANK_TO
 //   root_draw_bonus）。material 改 pub(crate)（evaluate.rs 调）。
 mod evaluate;
 mod greedy;
+mod params;
 mod search;
 pub use greedy::*; // ai_pick/ai_score/ai_turn/ai_enabled/gen_moves/gen_flips/apply 等 re-export（API + search/evaluate/tests 调用）
 pub use search::*; // search_pick/diag_nodes/q_nodes/valve/depth 等 re-export（API + 测试 super::*）
@@ -21,6 +22,8 @@ pub use search::*; // search_pick/diag_nodes/q_nodes/valve/depth 等 re-export�
 //   root_draw_bonus；测试段 `super::*` 需全量 re-export 评估函数）。
 //   glob re-export（search 调用 + 测试 `super::*` 跨模块访问）——模块私有 fn/const 也导出。
 pub use evaluate::*;
+// ★ PARAM_TUNING_SDD：可注入评估参数（AiParams 默认 = 现值；thread-local 作用域覆盖）。
+pub use params::*;
 
 /// 阵营感知 rank 还原（裸 rank_norm：>24 钳 RANK_TOP；>12 还原 -0xc）
 pub(crate) fn rank_norm(v: i32) -> i32 {

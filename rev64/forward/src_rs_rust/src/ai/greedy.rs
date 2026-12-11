@@ -62,7 +62,7 @@ pub(crate) fn flip_info_bonus(st: &State, cell: usize) -> i32 {
     //   FLIP_EXPLORE_K 为**设计参数**（无原版出处）；量级与"弱吃/推进"相当——
     //   让翻牌在有吃子时让位（吃子 reset 和棋计数），无吃子时持续探索。
     if st.mode == crate::state::MODE_FLIP && enemy_flag_pos(st, me).is_none() {
-        v += FLIP_EXPLORE_K;
+        v += super::current_params().flip_explore_k;
     }
     v
 }
