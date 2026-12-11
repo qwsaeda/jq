@@ -343,10 +343,32 @@ fn layouts_store() -> crate::save::LayoutStore {
                         with_lock(|st, u, _c| { u.begin_popup(st); u.set_screen(ui::Screen::ExitConfirm); });
                         crate::log::setprop("jq.ingame_act", "exit");
                     }
-                    Some(2) => { // 电脑变着→难度弹窗
-                        // ★ F2/F5 修：begin_popup 快照（取消回 IngameMenu 而非旧 Menu 丢局）+ 清残留选中
-                        with_lock(|st, u, _c| { u.begin_popup(st); u.set_screen(ui::Screen::Difficulty); });
-                        crate::log::setprop("jq.ingame_act", "difficulty");
+                    Some(2) => { // 电脑变着：电脑替当前回合方走一着（原版业务，非难度弹窗）
+                        // ★ 2026-12-11：旧实现打开难度弹窗（选难度会直接重开一局，丢当前局）=
+                        //   业务错。原版语义（C 时代已实测口径）：ai_pick 当前回合方走子。
+                        //   复用 OnTimer 同一条应着路径：临时把当前方视为 AI 方 → run_ai_reply(true)，
+                        //   走完恢复 vs_ai/ai_side（事件/复盘/守恒全走同一实现）。
+                        let playable = with_lock(|st, _u, _c| st.stage == crate::state::Stage::Play);
+                        if playable {
+                            let (old_vs_ai, old_ai_side) = with_lock(|st, u, _c| {
+                                let old = (u.vs_ai, st.ai_side);
+                                u.vs_ai = true;
+                                st.ai_side = st.turn;
+                                old
+                            });
+                            let (ai_ev, sound_on) = crate::jni::gameplay::run_ai_reply(true);
+                            with_lock(|st, u, _c| {
+                                u.vs_ai = old_vs_ai;
+                                st.ai_side = old_ai_side;
+                                u.set_screen(ui::Screen::Game);
+                            });
+                            if sound_on {
+                                crate::jni::helpers::play_sfx_with_env(env, sound_on, ai_ev);
+                            }
+                        } else {
+                            with_lock(|_st, u, _c| u.set_screen(ui::Screen::Game));
+                        }
+                        crate::log::setprop("jq.ingame_act", "ai_move");
                     }
                     Some(3) => { // 游戏规则 → datah_079 规则正文屏
                         // ★ 2026-12-09 入口对齐 datah_006「Rule=游戏规则」/ datah_079「Title=游戏规则」：
@@ -520,11 +542,10 @@ fn layouts_store() -> crate::save::LayoutStore {
                 return 0;
             }
             ui::Screen::Stats => {
-                // ★ 轮9 datah_050 真值：3 按钮 复盘/删除/返回（720基准 x175-285/305-415/435-545 y745-805
-                //   → view 900系 ×1.25）。点按钮→对应动作，面板外→返回。
+                // ★ 2026-12-11：datah_050 ×1.5 → 3 按钮 x82.5-247.5/277.5-442.5/472.5-637.5，y797.5-887.5。
                 let bx = x * crate::render::coord::VIRTUAL_720; let by = y * crate::render::coord::VIRTUAL_720;
-                let in_btn = |x0: f32, x1: f32| bx >= x0 && bx <= x1 && by >= 745.0 && by <= 805.0;
-                if in_btn(175.0, 285.0) { // 复盘 → Replay 屏
+                let in_btn = |x0: f32, x1: f32| bx >= x0 && bx <= x1 && by >= 797.5 && by <= 887.5;
+                if in_btn(82.5, 247.5) { // 复盘 → Replay 屏
                     save_live_state(); // ★ F-09：进复盘统一存实时局面（原仅此入口内联保存）
                     // ★ ROUND_12 D9-N1：Stats→Replay 补 begin_popup 快照（与 Game→Replay 入口一致）——
                     //   必须在 rewind 之前快照（rewind 会改 g.state），否则 cfg_snap 取自历史态 →
@@ -536,7 +557,7 @@ fn layouts_store() -> crate::save::LayoutStore {
                         g.ui.set_screen(crate::ui::Screen::Replay);
                     });
                     crate::log::setprop("jq.stats_act", "replay");
-                } else if in_btn(305.0, 415.0) { // 删除 → 清复盘记录（诚实：无删除存档，仅清本局复盘）
+                } else if in_btn(277.5, 442.5) { // 删除 → 清复盘记录（诚实：无删除存档，仅清本局复盘）
                     with_game(|g| { g.rp = crate::save::Replay::new(&g.state); });
                     crate::log::setprop("jq.stats_act", "delete");
                 } else { // 返回 / 面板外 → 回 ☰

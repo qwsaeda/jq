@@ -937,28 +937,28 @@ mod rules_popup_tests {
         let (w, _h) = (720usize, 1280usize);
         let rgba = render(false, 0);
         crate::asset::set_ui_fx(crate::asset::UiFx::default()); // 复位全局
-        // 标题黑字（Title color="black"）区 (195,375)-(580,415)
+        // 标题黑字（Title color="black"）区 (113,194)-(690,254)（480 基准 ×1.5）
         let mut black = 0;
-        for y in 375..415 {
-            for x in 195..580 {
+        for y in 194..254 {
+            for x in 113..690 {
                 let i = (y * w + x) * 4;
                 if rgba[i] < 60 && rgba[i + 1] < 60 && rgba[i + 2] < 60 { black += 1; }
             }
         }
         assert!(black > 50, "标题「游戏规则」黑字必须绘制：实测 {}", black);
-        // 正文白字（原版字体，白+黑描边）区 (176..550, 452..880)
+        // 正文白字（原版字体，白+黑描边）区 (75..645, 303..951)
         let mut white = 0;
-        for y in 452..880 {
-            for x in 176..550 {
+        for y in 303..951 {
+            for x in 75..645 {
                 let i = (y * w + x) * 4;
                 if rgba[i] > 240 && rgba[i + 1] > 240 && rgba[i + 2] > 240 { white += 1; }
             }
         }
         assert!(white > 100, "规则正文白字必须绘制：实测 {}", white);
-        // 确定按钮蓝渐变 (270,900)-(450,960)
+        // 确定按钮蓝渐变 (225,981)-(495,1071)
         let mut blue = 0;
-        for y in 905..955 {
-            for x in 275..445 {
+        for y in 985..1065 {
+            for x in 230..490 {
                 let i = (y * w + x) * 4;
                 let (r, b) = (rgba[i], rgba[i + 2]);
                 if b > 150 && b as i32 - r as i32 > 60 { blue += 1; }
@@ -975,8 +975,8 @@ mod rules_popup_tests {
         let p1 = render(false, 1);
         crate::asset::set_ui_fx(crate::asset::UiFx::default());
         let mut diff = 0;
-        for y in 452..880 {
-            for x in 176..550 {
+        for y in 303..951 {
+            for x in 75..645 {
                 let i = (y * w + x) * 4;
                 if p0[i..i + 3] != p1[i..i + 3] { diff += 1; }
             }
@@ -998,11 +998,11 @@ mod setup_bar_tests {
         let vt = ViewTransform::new(w as i32, h as i32);
         popup_setup_bar(&mut buf, &vt);
         let rgba = buf.into_rgba();
-        // 布局(10-94)/出征(104-188)/取消(198-282)/返回(386-470) 四按钮蓝渐变
-        for (k, x0) in [(0usize, 10usize), (1, 104), (2, 198), (3, 386)] {
+        // 布局/出征/取消/返回 四按钮蓝渐变（480 基准 ×1.5：x=15/156/297/579，126×90）
+        for (k, x0) in [(0usize, 15usize), (1, 156), (2, 297), (3, 579)] {
             let mut blue = 0;
-            for y in 710..760usize {
-                for x in x0..x0 + 84 {
+            for y in 1063..1143usize {
+                for x in x0..x0 + 120 {
                     let i = (y * w + x) * 4;
                     let (r, b) = (rgba[i], rgba[i + 2]);
                     if b > 150 && b as i32 - r as i32 > 60 { blue += 1; }
@@ -1029,21 +1029,21 @@ mod layout_popup_tests {
         popup_layout(&mut buf, w, h, &vt);
         crate::asset::set_layout_snap(Vec::new(), None); // 复位全局
         let rgba = buf.into_rgba();
-        // 标题「保存布局」黑字 (215..605, 382..422)
+        // 标题「保存布局」黑字 (143..645, 254..314)（480 基准 ×1.5）
         let mut black = 0;
-        for y in 382..422usize { for x in 215..605usize {
+        for y in 254..314usize { for x in 143..645usize {
             let i = (y * w + x) * 4;
             if rgba[i] < 60 && rgba[i + 1] < 60 && rgba[i + 2] < 60 { black += 1; }
         }}
         assert!(black > 50, "标题必须绘制：{}", black);
-        // 选中行高亮 (180..540, 447..479)：偏蓝（取行右端避开文字字形）
-        let i = (460 * w + 510) * 4;
+        // 选中行高亮 (90..630, 351..399)：偏蓝（取行右端避开文字字形）
+        let i = (375 * w + 600) * 4;
         let (r, b) = (rgba[i], rgba[i + 2]);
         assert!(b as i32 > r as i32 + 30, "选中行须有高亮（蓝系）：({},{})", r, b);
-        // 4 按钮 y827-887：蓝渐变
-        for x0 in [175usize, 270, 365, 460] {
+        // 4 按钮 y921-1011：蓝渐变
+        for x0 in [83usize, 225, 368, 510] {
             let mut blue = 0;
-            for y in 832..882usize { for x in x0..x0 + 85 {
+            for y in 926..1006usize { for x in x0..x0 + 120 {
                 let i = (y * w + x) * 4;
                 let (r, b) = (rgba[i], rgba[i + 2]);
                 if b > 150 && b as i32 - r as i32 > 60 { blue += 1; }

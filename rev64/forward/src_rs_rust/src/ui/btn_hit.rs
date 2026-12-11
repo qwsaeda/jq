@@ -38,10 +38,11 @@ pub fn slider_vol_from_x(x0: f32, x1: f32, track_h720: f32, px: f32) -> u8 {
 pub const SETTINGS_PANEL: Rect = Rect { x: 22, y: 291, w: 675, h: 698 };
 /// ★ 原版 datah_025 退出确认真值（450×220 居中 → 720 偏移 +135,+530，整数化 530）
 /// 确定=退出（Junqi.ExitConfirm「真的要退出吗？」），取消=继续对局
-///   确定 Ok    局部 30,135-210,195 → 720 基准 165,665-345,725
-///   取消 Cancel 局部 240,135-420,195 → 720 基准 375,665-555,725
-pub const EXIT_BTN_QUIT: Rect = Rect { x: 165, y: 665, w: 180, h: 60 };
-pub const EXIT_BTN_STAY: Rect = Rect { x: 375, y: 665, w: 180, h: 60 };
+///   ★ 2026-12-11 基准修正（480×800 → 720×1280 ×1.5，面板居中 (22,475)）：
+///   确定 Confirm 局部 30,135-210,195 → 720 基准 (68,678)-(338,768)
+///   取消 Cancel 局部 240,135-420,195 → 720 基准 (383,678)-(653,768)
+pub const EXIT_BTN_QUIT: Rect = Rect { x: 68, y: 678, w: 270, h: 90 };
+pub const EXIT_BTN_STAY: Rect = Rect { x: 383, y: 678, w: 270, h: 90 };
 pub fn exit_btn_hit(x: f32, y: f32) -> Option<bool> {
     if EXIT_BTN_QUIT.contains(x as i32, y as i32) { Some(true) }  // 退出
     else if EXIT_BTN_STAY.contains(x as i32, y as i32) { Some(false) } // 继续

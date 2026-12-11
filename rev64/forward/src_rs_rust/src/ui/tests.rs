@@ -256,12 +256,12 @@ mod exit_btn_tests {
     use crate::ui::*;
     #[test]
     fn exit_btn_hit_quadrants() {
-        // ★ 原版 datah_025 真值中心：确定(255,695)=退出 / 取消(465,695)=继续
-        assert_eq!(exit_btn_hit(255.0, 695.0), Some(true), "确定=退出");
-        assert_eq!(exit_btn_hit(465.0, 695.0), Some(false), "取消=继续");
+        // ★ 原版 datah_025 真值中心（×1.5 基准）：确定(203,723)=退出 / 取消(518,723)=继续
+        assert_eq!(exit_btn_hit(203.0, 723.0), Some(true), "确定=退出");
+        assert_eq!(exit_btn_hit(518.0, 723.0), Some(false), "取消=继续");
         // 按钮外沿内仍命中（覆盖整块 rect）
-        assert_eq!(exit_btn_hit(170.0, 670.0), Some(true), "确定左上角");
-        assert_eq!(exit_btn_hit(550.0, 720.0), Some(false), "取消右下角");
+        assert_eq!(exit_btn_hit(70.0, 680.0), Some(true), "确定左上角");
+        assert_eq!(exit_btn_hit(650.0, 766.0), Some(false), "取消右下角");
         assert_eq!(exit_btn_hit(450.0, 200.0), None, "面板外");
         // 与 Menu/GameSet 命中同源：均为 720 基准（jni.rs 统一 ×0.8 转入）
     }
@@ -431,12 +431,12 @@ mod completeness_tests {
         children_ok(&SETTINGS_BTNS_ORIG, SETTINGS_PANEL_ORIG, "Settings");
         panel_ok(DIFFICULTY_PANEL, "Difficulty");
         children_ok(&DIFF_BTNS_ORIG, DIFFICULTY_PANEL, "Difficulty");
-        // NewGame 面板 (135,482,450,315)
-        let ng = Rect { x: 135, y: 482, w: 450, h: 315 };
+        // NewGame 面板 (22,404,675,472)（480 基准 ×1.5）
+        let ng = Rect { x: 22, y: 404, w: 675, h: 472 };
         panel_ok(ng, "NewGame");
         children_ok(&NEWGAME_BTNS_ORIG, ng, "NewGame");
-        // ExitConfirm 面板 (135,530,450,220)
-        let ex = Rect { x: 135, y: 530, w: 450, h: 220 };
+        // ExitConfirm 面板 (22,475,675,330)
+        let ex = Rect { x: 22, y: 475, w: 675, h: 330 };
         panel_ok(ex, "ExitConfirm");
         assert!(inside((EXIT_BTN_QUIT.x, EXIT_BTN_QUIT.y, EXIT_BTN_QUIT.x + EXIT_BTN_QUIT.w, EXIT_BTN_QUIT.y + EXIT_BTN_QUIT.h), ex));
         assert!(inside((EXIT_BTN_STAY.x, EXIT_BTN_STAY.y, EXIT_BTN_STAY.x + EXIT_BTN_STAY.w, EXIT_BTN_STAY.y + EXIT_BTN_STAY.h), ex));
