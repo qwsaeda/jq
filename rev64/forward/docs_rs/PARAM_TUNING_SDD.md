@@ -93,3 +93,20 @@ cargo test --test tactical_bank
 和棋占 ~93%（信息量低），100 对只能排除中/大效应；点估计最大的 `dig_k−4`（+5.2 Elo）
 下界仍为负。要真正检出小改进需更决定性的对局（更深搜索/降和棋率）或数千对样本，
 这也印证 SDD 的诚实边界：参数调优不能突破搜索深度地平线。
+
+第二轮（剩余 5 键，同命令换 `--keys root_camp_bonus_idle,flag_threat_dist2,flag_threat_dist3,mine_clear_bonus,flip_explore_k`）：
+
+| 参数 | Δ | Elo 差 | 95% CI | 结论 |
+|---|---:|---:|---:|---|
+| root_camp_bonus_idle | +3 | −5.2 | [−13.9, +3.5] | 拒绝 |
+| root_camp_bonus_idle | −3 | — | — | **战术题库 FAIL**（`camp_first_when_idle`）→ 拒绝 |
+| flag_threat_dist2 | ±150 | 0.0 / −1.7 | [0,0] / [−5.2,0] | 拒绝（无净效应） |
+| flag_threat_dist3 | ±100 | 0.0 | [0,0] | 拒绝（无净效应） |
+| mine_clear_bonus | +50 | +3.5 | [−5.2, +12.2] | 拒绝 |
+| mine_clear_bonus | −50 | **−10.4** | **[−19.1, −3.5]** | 拒绝（CI 全负：基线 250 明确优于 200） |
+| flip_explore_k | +10 / −10 | −3.5 / +3.5 | 均跨 0 | 拒绝 |
+
+**参数空间结论（9/9 键已扫）**：无任何候选达到晋级线 → 保持基线。
+两条有价值的旁证：① `root_camp_bonus_idle=0` 被战术题库当场拦下（题库不是装饰）；
+② `mine_clear_bonus=200` 的 CI 全在 0 以下，是唯一"数据明确支持现值"的参数。
+其余键的 CI 均跨 0 = 100 对样本无法区分，既不能说更好也不能说更坏（不假绿）。
