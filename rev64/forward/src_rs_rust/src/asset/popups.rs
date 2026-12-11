@@ -130,11 +130,8 @@ pub(crate) fn popup_gameset<T: DrawTarget>(t: &mut T, w: usize, h: usize, vt: &V
                       (ok.0 + ok.2) as f32 / 2.0, (ok.1 + ok.3) as f32 / 2.0, 30.0, vt);
             dlg_label(t, DLG::CANCEL_012.0, DLG::CANCEL_012.1, DLG::CANCEL_012.2,
                       (ca.0 + ca.2) as f32 / 2.0, (ca.1 + ca.3) as f32 / 2.0, 30.0, vt);
-            // ★ 2026-12-10 声音设置入口（S5 自设计，UI_SOURCE_TRACE §4.5）：datah_012 无此控件、
-            //   原版入口未知。放在弹窗内、面板下方 (240,895)-(480,955)（不占主菜单原版画面）。
-            let (sx, sy, sw, sh) = base_rect(vt, 240.0, 895.0, 240.0, 60.0);
-            blit_9slice(t, Tex::BtnNormal, sx, sy, sw, sh, 8, 16, 8, 16, [255, 255, 255, 255]);
-            draw_centered_text(t, "声音设置", sx, sy, sw, sh, 30);
+            // ★ 2026-12-11：删除自设计的「声音设置」入口按钮（S5，无原版出处，且压在
+            //   原版确定/取消按钮上 → 用户"功能设置点击进去的UI不对"）。datah_012 无此控件。
     }
 
     /// [Settings] 弹窗覆盖层（从 build_scene 提函数，保绘制顺序，ROUND_重构）。

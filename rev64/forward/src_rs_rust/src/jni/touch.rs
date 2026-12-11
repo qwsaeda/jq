@@ -355,8 +355,8 @@ fn layouts_store() -> crate::save::LayoutStore {
                         crate::log::setprop("jq.ingame_act", "rules");
                     }
                     Some(4) => { // 功能设置 → 4 开关面板（datah_012 游戏设置）
-                        // ★ 2026-12-09：功能开关（和棋/大本营/吃地雷/吃军旗）由本项目承载；
-                        //   声音设置（datah_001）入口移到该面板下方按钮（原版入口未知，登记 S5）。
+                        // ★ 2026-12-09：功能开关（和棋/大本营/吃地雷/吃军旗）由本项目承载。
+                        // ★ 2026-12-11：删除面板下方自设计的「声音设置」按钮（无原版出处）。
                         with_lock(|st, u, _c| { u.begin_popup(st); u.set_screen(ui::Screen::GameSet); });
                         crate::log::setprop("jq.ingame_act", "gameset");
                     }
@@ -406,12 +406,6 @@ fn layouts_store() -> crate::save::LayoutStore {
                 // ★ 原版真值：GameSet=datah_012 / Settings=datah_001；MotionEvent 900×1600 → ×0.8 转 720 基准
                 let is_gameset = screen == ui::Screen::GameSet;
                 let (bx, by) = (x * crate::render::coord::VIRTUAL_720, y * crate::render::coord::VIRTUAL_720);
-                // ★ 2026-12-10 声音设置入口（S5）：游戏设置弹窗内、面板下方按钮。
-                if is_gameset && (240.0..=480.0).contains(&bx) && (895.0..=955.0).contains(&by) {
-                    with_lock(|_st, u, _c| { u.set_screen(ui::Screen::Settings); });
-                    crate::log::setprop("jq.popup_act", "sound");
-                    return 1;
-                }
                 match ui::settings_btn_hit(bx, by, is_gameset) {
                     None => {
                         with_lock(|st, u, _c| u.cancel_popup(st));
